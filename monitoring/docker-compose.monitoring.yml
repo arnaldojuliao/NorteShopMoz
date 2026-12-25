@@ -1,14 +1,18 @@
 # Monitoring Stack - Prometheus + Grafana + Exporters
-# Usage: GRAFANA_ADMIN_PASSWORD='...' docker compose -f monitoring/docker-compose.monitoring.yml up -d
+# Usage:
+#   docker compose --env-file .env.prod -f monitoring/docker-compose.monitoring.yml up -d
+#   ALERT_WEBHOOK_URL='https://…' docker compose --env-file .env.prod \
+#     -f monitoring/docker-compose.monitoring.yml --profile alerting up -d
 #
 # SEGURANÇA: esta stack corre num VPS com portas na internet. Por isso todas as
 # portas ficam ligadas a 127.0.0.1 (acesso por túnel SSH), o Grafana exige
 # password (sem valor por omissão) e o Prometheus não tem admin API nem
 # lifecycle. Não reponha bindings 0.0.0.0 sem pôr autenticação à frente.
 #
-# Os exporters apontam para a stack de desenvolvimento por omissão (via
-# host.docker.internal). Em produção, aponte-os para os serviços de produção
-# e forneça as credenciais por ambiente (nunca as deixe no ficheiro).
+# Os exporters PostgreSQL/Redis usam DB_URL/REDIS_* do .env.prod (Supabase e
+# Upstash, fora deste compose). Passe `--env-file .env.prod` ao `docker compose`;
+# nunca deixe credenciais no ficheiro. Prometheus continua a recolher a API e os
+# exporters publicados em 127.0.0.1 (via host.docker.internal no Linux).
 
 # Limite de logs (ver a nota longa em docker-compose.prod.yml): um contentor de
 # monitorização saudável também pode encher o disco do servidor sem isto.
@@ -178,7 +182,12 @@ services:
     ports:
       - "127.0.0.1:9187:9187"
     environment:
-      DATA_SOURCE_NAME: "postgresql://${DB_USER:-postgres}:${DB_PASSWORD:-postgres}@host.docker.internal:5434/${DB_NAME:-norteshopmoz}?sslmode=disable"
+      # Supabase: DATA_SOURCE_NAME aceita a connection string postgresql:// do
+      # painel (Session Pooler :5432, ?sslmode=require). Passe --env-file .env.prod
+      # ao `docker compose` para o interpolation usar o .env.prod.
+      DATA_SOURCE_NAME: "${DB_URL:?DB_URL em falta — use --env-file .env.prod}"
+      # Se DB_USER/DB_PASSWORD forem definidos separadamente no .env.prod, a URI
+      # já os inclui por omissão; não são necessários aqui.
       PG_EXPORTER_DISABLE_DEFAULT_METRICS: "false"
       PG_EXPORTER_EXTEND_QUERY_PATH: "/etc/postgres-exporter/queries.yaml"
     volumes:
@@ -198,7 +207,11 @@ services:
     ports:
       - "127.0.0.1:9121:9121"
     environment:
-      REDIS_ADDR: redis://host.docker.internal:6381
+      # Upstash Redis com TLS (rediss://). User/password vão em variáveis
+      # próprias para não partir a URI se a password tiver caracteres especiais.
+      REDIS_ADDR: "rediss://${REDIS_HOST:?REDIS_HOST em falta — use --env-file .env.prod}:${REDIS_PORT:-6379}"
+      REDIS_USER: "${REDIS_USERNAME:-default}"
+      REDIS_PASSWORD: "${REDIS_PASSWORD:?REDIS_PASSWORD em falta — use --env-file .env.prod}"
     # Ver a nota em prometheus: sem isto o nome não resolve em Linux e o exporter
     # fica sempre em baixo (falso "Redis indisponível").
     extra_hosts:

@@ -1,8 +1,16 @@
 #!/bin/bash
 set -euo pipefail
 
-# NorteShopMoz - Restore Script
-# Usage: ./restore.sh [backup_file] [target_db] [target_user]
+# NorteShopMoz - Restore Script (PostgreSQL LOCAL / self-hosted)
+#
+# AVISO: desde a migração de produção para o Supabase (PostgreSQL gerido), este
+# script NÃO restaura o Supabase. Faz DROP/CREATE DATABASE e usa pg_isready em
+# host/porta — operações que o pooler gerido não permite. Para o Supabase use o
+# painel (Database > Backups / PITR) ou psql contra DB_URL num projeto/base
+# limpo (ver README > Backups). Alvos *.supabase.com / *.supabase.co são
+# recusados de propósito.
+#
+# Uso: ./restore.sh [backup_file] [target_db] [target_user]
 
 # Uso: ./restore.sh <backup_file> [target_db] [target_user]
 # (antes o DB_USER recebia o 2.º argumento e o DB_NAME o 3.º — ou seja, o
@@ -12,6 +20,12 @@ DB_NAME="${2:-norteshopmoz}"
 DB_USER="${3:-norteshopmoz}"
 DB_HOST="${DB_HOST:-localhost}"
 DB_PORT="${DB_PORT:-5432}"
+
+if [[ "$DB_HOST" == *supabase.co* || "$DB_HOST" == *supabase.com* ]]; then
+    echo "ERRO: restore.sh não suporta o PostgreSQL gerido do Supabase (alvo: ${DB_HOST})." >&2
+    echo "Use o painel do Supabase (Backups/PITR) ou psql contra DB_URL num projeto/base limpo." >&2
+    exit 1
+fi
 
 RED='\033[0;31m'
 GREEN='\033[0;32m'

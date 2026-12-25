@@ -18,7 +18,7 @@ import org.springframework.test.context.ActiveProfiles;
 
 /**
  * Idle timeout de sessão ponta a ponta (com Redis real, que no perfil de testes
- * é o Redis do docker-compose, porta 6381).
+ * está em localhost:6379).
  *
  * <p>Antes: o "timeout de 30 minutos" só existia no cliente — o cookie do access
  * token era válido 7 dias e o {@code /api/auth/refresh} (30 dias) renovava a

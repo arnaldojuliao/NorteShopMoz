@@ -25,8 +25,8 @@ Plataforma de **e-commerce / dropshipping** moderna, totalmente responsiva e oti
 |---|---|
 | Backend | Java 21 · Spring Boot 4.1 · Maven |
 | Frontend | Next.js 16 · React 19 · Tailwind CSS |
-| Base de dados | PostgreSQL 16 |
-| Cache / carrinho | Redis 7 |
+| Base de dados | PostgreSQL 16 (Supabase gerido) |
+| Cache / carrinho | Redis 7 (Upstash gerido, TLS) |
 | Proxy reverso | Nginx |
 | Monitorização | Prometheus · Grafana · node/postgres/redis exporters · cAdvisor |
 | CI/CD | GitHub Actions → imagens Docker no GHCR |
@@ -41,7 +41,7 @@ NorteShopMoz/
 ├── nginx/                    # Configuração do proxy reverso
 ├── monitoring/               # Stack Prometheus + Grafana
 ├── scripts/                  # Backup, restore, PITR, cron jobs
-├── docker-compose.yml        # Desenvolvimento (db + redis; api com profile "full")
+├── docker-compose.yml        # Desenvolvimento (só API; Supabase + Upstash externos)
 ├── docker-compose.prod.yml   # Produção (api + frontend + nginx)
 ├── docker-compose.local-prod.yml
 ├── deploy.sh                 # Deploy em produção
@@ -55,25 +55,31 @@ NorteShopMoz/
 - JDK 21+ e Maven (`mvn -v`)
 - Node.js 20+ e npm
 - Docker e Docker Compose
+- Projeto Supabase (PostgreSQL) e base Upstash (Redis) — ver abaixo
 
-### 1. Infraestrutura (PostgreSQL + Redis)
+### 1. Serviços externos (Supabase + Upstash)
+
+O projeto **não usa contentores locais** de PostgreSQL/Redis: a base de dados é
+gerida no **Supabase** e o Redis no **Upstash**, também em desenvolvimento.
 
 ```bash
-docker compose up -d          # sobe db (:5434) e redis (:6381)
-cp .env.example .env          # ajusta as variáveis se necessário
+cp .env.example .env           # preencha DB_URL (Supabase) e REDIS_* (Upstash)
 ```
 
-> As portas locais alinham-se com os valores por omissão do backend:
-> Postgres `5434` · Redis `6381`.
->
-> Depois de subir a stack (sobretudo após um reboot da máquina ou do Docker),
-> confirme que os contentores ficaram **ligados à rede** — um contentor pode
-> ficar a correr sem rede e continuar a dizer `healthy`: `./scripts/docker-net-check.sh`.
+- `DB_URL`: URI do **Session Pooler** do Supabase (`:5432`, `?sslmode=require`).
+  O backend aceita `postgresql://` e converte-a para JDBC.
+- `REDIS_HOST`/`REDIS_PORT`/`REDIS_USERNAME`/`REDIS_PASSWORD`/`REDIS_SSL`:
+  credenciais do Upstash (`username` é `default`; TLS obrigatório).
+- O passo a passo de criação destes serviços está em
+  [Produção → Configurar o Supabase](#configurar-o-supabase) e
+  [Configurar o Upstash](#configurar-o-upstash) (use projetos separados para
+  desenvolvimento e produção, se possível).
 
 ### 2. Backend (porta 8080)
 
 ```bash
 cd backend
+# Defina no ambiente DB_URL e REDIS_* (os mesmos valores do .env)
 mvn spring-boot:run           # http://localhost:8080
 ```
 
@@ -87,11 +93,15 @@ npm install
 npm run dev                   # http://localhost:3000
 ```
 
-Alternativa — subir tudo com Docker:
+Alternativa — subir só a API com Docker (contra Supabase + Upstash externos):
 
 ```bash
-docker compose --profile full up -d --build
+docker compose up -d --build
 ```
+
+> Depois de subir a API (sobretudo após um reboot da máquina ou do Docker),
+> confirme que o contentor ficou **ligado à rede** — um contentor pode ficar a
+> correr sem rede e continuar a dizer `healthy`: `./scripts/docker-net-check.sh`.
 
 ## ⚙️ Variáveis de ambiente
 
@@ -100,7 +110,8 @@ As mais importantes:
 
 | Variável | Descrição |
 |---|---|
-| `DB_URL`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` | Ligação ao PostgreSQL |
+| `DB_URL`, `DB_USER`, `DB_PASSWORD` | Ligação ao PostgreSQL. Em produção: URI do **Supabase** (Session Pooler :5432, `?sslmode=require`); o backend aceita `postgresql://` e converte para JDBC. `DB_USER`/`DB_PASSWORD` só são precisos se a URI não os incluir |
+| `REDIS_HOST`, `REDIS_PORT`, `REDIS_USERNAME`, `REDIS_PASSWORD`, `REDIS_SSL` | Redis. Em produção: **Upstash** (`REDIS_SSL=true`, username `default`). `CACHE_REDIS_*` é opcional; vazio usa a mesma ligação principal |
 | `JWT_SECRET` | Segredo dos tokens (**mín. 32 caracteres**) |
 | `CORS_ALLOWED_ORIGINS` | Origens permitidas (ex.: `https://norteshop.com`). Em dev inclua **as duas** formas do host local (`http://localhost:3000` **e** `http://127.0.0.1:3000`) — ver [Resolução de problemas](#-resolução-de-problemas) |
 | `RESEND_API_KEY`, `RESEND_FROM` | Email transacional. Em produção o `RESEND_FROM` **tem de usar um domínio verificado** no Resend — `…@resend.dev` é o domínio de teste e só entrega ao dono da conta (os clientes não recebem confirmações). O arranque em `prod` avisa se detetar `resend.dev` |
@@ -135,7 +146,8 @@ As mais importantes:
 ## 🧪 Testes
 
 ```bash
-# Backend (requer db :5434 e redis :6381 ativos)
+# Backend (H2 em memória + Redis local em localhost:6379 nos testes de
+# contexto; Testcontainers/Docker nos testes de integração)
 cd backend && mvn test
 
 # Frontend — unitários e E2E
@@ -153,24 +165,61 @@ O pipeline (`.github/workflows/ci.yml`) corre em cada push/PR para `main`/`devel
 
 | Job | O que faz |
 |---|---|
-| Backend – Test & Build | `mvn test` + package com Postgres/Redis reais |
+| Backend – Test & Build | `mvn test` + package (H2 em memória + Redis efémero do CI) |
 | Frontend – Test & Build | Lint + Vitest + build Next.js |
 | CodeQL (java/javascript) | Análise estática de segurança |
 | Secret Scanning | TruffleHog no histórico completo |
 | Security Scans | Trivy + OWASP Dependency Check → GitHub Security |
-| Validate Docker Compose | Validação dos ficheiros compose (com `--profile full`) + `scripts/hardening-check.sh` |
-| Integration – E2E & API contract | Sobe a stack real (Postgres + Redis + API + build do Next), corre os **7 specs do Playwright** e o `backend/scripts/validate-api.mjs` contra a API |
+| Validate Docker Compose | Validação dos ficheiros compose + `scripts/hardening-check.sh` |
+| Integration – E2E & API contract | Sobe PostgreSQL + Redis efémeros do CI, a API e o build do Next; corre os **7 specs do Playwright** e o `backend/scripts/validate-api.mjs` contra a API |
 | Build & Push Docker | Publica imagens em `ghcr.io/<owner>/norteshopmoz-{api,frontend}` |
 
-## 🚢 Produção
+## 🚢 Produção (VPS + Supabase + Upstash)
 
 ```bash
 cp .env.prod.example .env.prod    # preenche TODAS as variáveis obrigatórias
-./deploy.sh                       # build + backup + up (docker-compose.prod.yml)
+./deploy.sh prod                  # build + backup + up (docker-compose.prod.yml)
 ```
 
-Serviços: `nginx` (80/443) → `frontend` (:3000) + `api` (:8080) → `db` + `redis`
-(estado) + `redis-cache` (cache, `allkeys-lru`).
+Arquitetura:
+
+- **VPS**: `nginx` (80/443) → `frontend` (Next.js :3000) + `api` (Spring Boot
+  :8080). A API fica publicada só em `127.0.0.1:8080`; o acesso público é pelo
+  nginx em `/api/...`.
+- **Base de dados**: PostgreSQL gerido no **Supabase** (`DB_URL`). Não há
+  contentor `db` no VPS.
+- **Redis**: **Upstash** (`REDIS_HOST/REDIS_PORT/REDIS_PASSWORD`, TLS
+  obrigatório). Não há contentor `redis`/`redis-cache` no VPS.
+
+### Configurar o Supabase
+
+1. Crie o projeto no Supabase.
+2. Em **Connect → Connection string**, copie a URI do **Session Pooler**
+   (porta **5432**, host `aws-0-…pooler.supabase.com`) e substitua a password.
+   - Use o Session Pooler e **não** o Transaction Pooler (`6543`): o Flyway
+     precisa de sessão para executar as migrações.
+   - Evite a ligação direta `db.<ref>.supabase.co`: costuma ser só IPv6.
+3. Coloque a URI em `DB_URL` no `.env.prod` (ex.:
+   `postgresql://postgres.<ref>:<password>@aws-0-<região>.pooler.supabase.com:5432/postgres?sslmode=require`).
+   Deixe `DB_USER`/`DB_PASSWORD` vazios quando a URI já tem as credenciais —
+   se os definir, têm de coincidir (variáveis separadas ganham à URI).
+
+### Configurar o Upstash
+
+1. Crie a base Redis no Upstash (região mais próxima do VPS).
+2. Em **Connect**, copie o endpoint (`REDIS_HOST`), a porta (`REDIS_PORT`,
+   normalmente `6379`) e a password (`REDIS_PASSWORD`); o username é `default`.
+3. Defina `REDIS_SSL=true`. Para a instância de **estado** (refresh tokens,
+   idempotência, rate limit), mantenha a política de eviction em `noeviction`/
+   `false` para o Upstash não descartar chaves.
+4. Opcional: para separar a cache do catálogo, crie uma segunda base Upstash e
+   preencha `CACHE_REDIS_HOST/PORT/USERNAME/PASSWORD` (database `0`). Se ficar
+   vazia, a cache usa a ligação principal.
+
+O `deploy.sh` faz o dump pré-deploy via `pg_dump` contra `DB_URL` (usa o
+`pg_dump` do host ou, se faltar, a imagem `postgres:17-alpine` via Docker) e só
+arranca a API depois de o backup/off-site estar confirmado. O VPS precisa de
+saída para `*.pooler.supabase.com:5432` e `*.upstash.io:<porta>`.
 
 ### Deploy na Vercel
 
@@ -229,23 +278,20 @@ header e fugir ao rate limit. No Railway, `CLIENT_IP_HEADER=X-Real-IP`.
 
 Todos os serviços têm limite de log (`max-size: 10m`, `max-file: 5` → 50 MB máx.
 por contentor). O driver `json-file` do Docker **não tem limite por omissão**, e o
-nginx escreve uma linha por pedido: a ~10 req/s são ~170 MB/dia no mesmo disco do
-`pgdata` e dos backups. Quando o disco enche, o PostgreSQL não consegue escrever
-WAL e a loja deixa de aceitar pedidos — é a avaria em que tudo *parece* bem até
-não dar para vender. O alerta `NsmDiscoACurtas` cobre-o, mas não substitui o teto.
+nginx escreve uma linha por pedido: a ~10 req/s são ~170 MB/dia no disco do VPS
+(partilhado com uploads e backups). Quando o disco enche, uploads e backups
+falham e os contentores começam a ser reiniciados; o `NsmDiscoACurtas` cobre-o,
+mas não substitui o teto.
 
-O PostgreSQL tem `shm_size: 256m`: com o valor por omissão (64 MB) os workers
-paralelos falham em consultas maiores.
-
-O `deploy.sh` falha cedo em vez de deixar uma configuração incoerente passar:
-valida as variáveis críticas, **verifica se as portas publicadas estão livres**
-(uma porta ocupada faz o Docker arrancar o contentor sem rede — ver
-[Resolução de problemas](#-resolução-de-problemas); escape: `SKIP_PORT_CHECK=1`),
-exige a conf SSL do nginx quando `APP_BASE_URL` é `https://` (ver abaixo), faz um
-**dump pré-deploy** da base de dados e espera por cada serviço com teto de tempo —
-antes, um `until … sleep` sem limite pendurava o deploy quando o Redis estava em
-baixo. No fim, avisa se o `/actuator/health/readiness` ficar DOWN (a API não
-alcança o Redis/BD e fica a degradar).
+A base de dados é gerida no Supabase (o `shm_size`/WAL do PostgreSQL local não
+se aplicam ao VPS). O `deploy.sh` falha cedo em vez de deixar uma configuração
+incoerente passar: valida as variáveis críticas, **verifica se as portas
+publicadas estão livres** (uma porta ocupada faz o Docker arrancar o contentor
+sem rede — ver [Resolução de problemas](#-resolução-de-problemas); escape:
+`SKIP_PORT_CHECK=1`), exige a conf SSL do nginx quando `APP_BASE_URL` é
+`https://` (ver abaixo), faz um **dump pré-deploy** da base gerida e espera pela
+API com teto de tempo. No fim, avisa se o `/actuator/health/readiness` ficar
+DOWN (a API não alcança o Supabase/Upstash e fica a degradar).
 
 ### HTTPS
 
@@ -260,7 +306,7 @@ certbot certonly --webroot -w ./certbot/www -d loja.exemplo.com
 APP_DOMAIN=loja.exemplo.com ./deploy.sh prod
 ```
 
-O `deploy.sh`** valida os certificados** (`fullchain.pem`/`privkey.pem`), renderiza
+O `deploy.sh` **valida os certificados** (`fullchain.pem`/`privkey.pem`), renderiza
 `nginx/nginx.conf.template` (substituindo `${APP_DOMAIN}`) para
 `nginx/.generated/default.conf` e monta-o. A conf SSL deixou de ter domínio fixo:
 antes apontava para `norteshopmoz.com` e, com outro domínio, o nginx não arrancava.
@@ -268,14 +314,18 @@ antes apontava para `norteshopmoz.com` e, com outro domínio, o nginx não arran
 ### Monitorização
 
 ```bash
-# Dashboards
-GRAFANA_ADMIN_PASSWORD='...' docker compose -f monitoring/docker-compose.monitoring.yml up -d
+# Dashboards — passe o .env.prod para os exporters usarem Supabase/Upstash
+docker compose --env-file .env.prod -f monitoring/docker-compose.monitoring.yml up -d
 
 # + alertas (recomendado em produção): qualquer webhook serve
 # (Slack, Discord, ntfy.sh, endpoint próprio)
-GRAFANA_ADMIN_PASSWORD='...' ALERT_WEBHOOK_URL='https://…' \
-  docker compose -f monitoring/docker-compose.monitoring.yml --profile alerting up -d
+ALERT_WEBHOOK_URL='https://…' docker compose --env-file .env.prod \
+  -f monitoring/docker-compose.monitoring.yml --profile alerting up -d
 ```
+
+`GRAFANA_ADMIN_PASSWORD`, `DB_URL`, `REDIS_HOST` e `REDIS_PASSWORD` vêm do
+`.env.prod`; o exporter PostgreSQL usa `DB_URL` (a URI `postgresql://` do
+Supabase) e o exporter Redis usa `rediss://<REDIS_HOST>:<porta>`.
 
 Prometheus recolhe métricas da API, PostgreSQL, Redis, nodes e containers. As
 portas do Grafana/Prometheus/exporters ficam **ligadas a 127.0.0.1** (acesso por
@@ -314,8 +364,9 @@ uma falsa sensação de estar a monitorizar.
 
 ### Backups
 
-**Instale os cron jobs** — o modelo em `scripts/cron_jobs` não é instalado por
-ninguém, e sem isto não há backups automáticos:
+**Instale os cron jobs** — `scripts/cron_jobs` é só um modelo de referência; o
+instalador gera `/etc/cron.d/norteshop-backups` com o caminho real do projeto.
+Sem isto não há backups automáticos:
 
 ```bash
 sudo ./scripts/install-backup-cron.sh   # /etc/cron.d/norteshop-backups
@@ -323,9 +374,26 @@ sudo ./scripts/backup.sh full 30        # teste imediato
 ./scripts/backup.sh --verify-only       # confirma que o último dump abre e tem conteúdo
 ```
 
-O `backup.sh` corre o `pg_dump` **dentro do contentor** (`MODE=docker`), por isso
-não precisa de cliente PostgreSQL nem de password no host. Também disponíveis:
-`restore.sh`, `pitr_setup.sh`, `backup_status.sh`.
+O `backup.sh` corre o `pg_dump` contra o `DB_URL` do Supabase (`MODE=url`, o
+valor por omissão): usa o `pg_dump` do host ou, se não existir, a imagem
+`postgres:17-alpine` via Docker; a password é lida do `.env.prod` e passada por
+ambiente (nunca é escrita no ficheiro do cron nem nos argumentos do processo).
+O `MODE=docker` continua disponível apenas para um PostgreSQL local/self-hosted
+num contentor próprio (com `COMPOSE_FILE`/`DB_SERVICE` apontados para esse
+stack) — não se aplica ao Supabase.
+
+O `backup_status.sh` consulta os dumps locais, o destino off-site configurado e
+a ligação ao Supabase via `DB_URL` (sem imprimir credenciais). O `restore.sh` e
+o `pitr_setup.sh` continuam orientados ao PostgreSQL local e **não** se aplicam
+ao Supabase; para o Supabase use o painel (**Database → Backups / PITR**) ou,
+para um restauro lógico num projeto/base limpo, `psql` contra `DB_URL`:
+
+```bash
+# Exporte a DB_URL na shell atual (aspas simples: a password pode ter $ ou &)
+export DB_URL='postgresql://postgres.<ref>:<password>@aws-0-<regiao>.pooler.supabase.com:5432/postgres?sslmode=require'
+# Exemplo (só num projeto/base limpo — não apaga nem substitui schema existente):
+gunzip -c backups/norteshop_full_YYYYMMDD_HHMMSS.sql.gz | psql "$DB_URL" -v ON_ERROR_STOP=1
+```
 
 ### Verificação de robustez
 
@@ -360,83 +428,61 @@ curl -s -o /dev/null -D - -H 'Origin: http://127.0.0.1:3000' \
 
 Correção: acrescentar a origem usada (exatamente como aparece na barra de
 endereços, incluindo `localhost` vs `127.0.0.1`) a `CORS_ALLOWED_ORIGINS` e
-recriar o contentor da API (`docker compose --profile full up -d --force-recreate api`)
+recriar o contentor da API (`docker compose up -d --force-recreate api`)
 — a variável é lida no arranque do contentor, não em cada pedido.
 
-**2. A API está a responder 500 a tudo (Redis inacessível).** Ver o ponto seguinte.
+**2. A API está a responder 500 ou o readiness está `DOWN` (Supabase/Upstash
+inacessível).** Ver o ponto seguinte.
 
-### A API responde 500 em todos os pedidos e o `/actuator/health` fica `DOWN`
+### A API responde 500 e o `/actuator/health/readiness` fica `DOWN`
 
-Com `Failed to resolve 'redis'` nos logs (`docker logs nsm-api`), o contentor do
-Redis está **a correr sem endpoint de rede**: continua `Up (healthy)` — o
-healthcheck corre *dentro* do contentor — e responde a um `PING` local, mas já
-não está ligado à rede do compose, não tem o alias `redis` e a porta publicada
-fica fechada no host. Para os vizinhos, o serviço simplesmente desapareceu.
-
-A origem é o Docker falhar o mapeamento da porta no arranque do contentor e
-**reverter o endpoint** (o contentor fica a correr «saudável mas invisível»):
-
-```
-failed to set up container networking: driver failed programming external
-connectivity on endpoint nsm-redis (...): failed to bind host port
-0.0.0.0:6381/tcp: address already in use
-```
-
-Muito típico quando um outro processo já tem a porta (em **21 de agosto** foi
-assim: o `nsm-redis-prod` a tentar a `127.0.0.1:6379`, já ocupada pelo Redis do
-sistema) ou quando dois arranques do mesmo contentor se sobrepõem. Note que a
-porta ocupada **impede também** que o contentor seja exposto — o serviço não fica
-só sem DNS interno.
-
-> **Em produção esta classe de falha já não existe**: o `docker-compose.prod.yml`
-> não publica portas para `db`, `redis` e `redis-cache` — a API chega-lhes pela
-> rede do compose (`db:5432`, `redis:6379`, `redis-cache:6379`). Nada precisava
-> dessas portas no host; publicá-las era só uma forma de deixar a loja dependente
-> de uma porta estar livre. O `deploy.sh` continua a verificar as portas que
-> **restam** (`127.0.0.1:8080` da API e `80`/`443` do nginx) e o `--preflight`
-> distingue «a nossa stack já a publica» (re-deploy normal, ✔) de «outro stack
-> publica a mesma porta» (✘ — o contentor arrancaria sem rede).
+Em produção a base é gerida no **Supabase** e o Redis no **Upstash**: não há
+contentores locais `db`/`redis` nos ficheiros compose. A API denuncia a falha no
+arranque (e a cada minuto, `REDIS_PROBE_INTERVAL_MS`):
 
 ```bash
-# Deteção e reparação automáticas (rede, alias e portas publicadas):
-./scripts/docker-net-check.sh              # 1 linha por contentor: ✔ ou ✘
-./scripts/docker-net-check.sh --fix        # reconecta com o alias do serviço (sem perder dados)
-./scripts/docker-net-check.sh --preflight  # antes do 'up': alguma porta do compose está ocupada?
-
-# Equivalente manual — diagnóstico:
-docker exec nsm-api getent hosts redis
-docker network inspect norteshopmoz_default \
-  --format '{{range .Containers}}{{.Name}} {{.IPv4Address}}{{println}}{{end}}'
-docker port nsm-redis                      # vazio = a porta publicada não foi programada
-
-# Equivalente manual — correção sem perder o estado do Redis (rate limit, sessões):
-docker network connect --alias redis norteshopmoz_default nsm-redis
-
-# Alternativa (recria o contentor, perde o conteúdo em memória do Redis):
-docker compose --profile full up -d --force-recreate redis
+docker compose -f docker-compose.prod.yml logs api | grep -E 'Redis INACESSÍVEL|Flyway|Hikari|\[PROD\]'
+curl -s http://localhost:8080/actuator/health/readiness
 ```
 
-O `--alias redis` é o ponto essencial: sem ele o contentor fica na rede mas o nome
-configurado em `REDIS_HOST=redis` continua por resolver.
+Se o Redis (Upstash) estiver inacessível, a API **degrada em vez de cair**:
+login, catálogo e checkout continuam a funcionar, mas rate limit, lockout,
+idempotência, idle timeout de sessão, revogação de refresh tokens e cache do
+catálogo ficam desligados (fail-open) e o *readiness* fica DOWN. Confirme:
 
-A API também **denuncia isto sozinha**: no arranque (e a cada minuto,
-`REDIS_PROBE_INTERVAL_MS`) o `RedisConnectivityProbe` escreve um `ERROR` com o
-diagnóstico separado por causa — «o nome `redis` não se resolve» (contentor fora
-da rede, com as instruções de correção) ou «resolve mas não aceita ligações»
-(serviço parado) — e avisa que a loja ficou em modo degradado. Sem esta sonda, um
-Redis inacessível não produzia nenhum erro no arranque: só degradação silenciosa.
+- `DB_URL` usa o **Session Pooler** (`:5432`) e `?sslmode=require`; a password
+  especial tem de estar percent-encoded na URI (ou use `DB_PASSWORD`).
+- `REDIS_HOST`/`REDIS_PORT`/`REDIS_PASSWORD` são os do Upstash, o username é
+  `default` e `REDIS_SSL=true`.
+- O VPS tem saída TCP para `*.pooler.supabase.com:5432` e
+  `*.upstash.io:<porta>` e o DNS resolve esses nomes.
 
-> Se for preciso perceber *o que* ocupou a porta, o daemon do Docker corre com
-> `log-level: error` (`/var/snap/docker/current/config/daemon.json`), por isso os
-> arranques bem-sucedidos não ficam registados: suba o nível para `warn` ou `info`
-> antes de reproduzir o problema.
+Testes rápidos (dentro do contentor da API, ajuste o nome se necessário):
 
-> Note-se que a API **deve** degradar em vez de morrer sem Redis: o rate limit, a
+```bash
+docker exec nsm-api-prod getent hosts SEU-ENDPOINT.upstash.io
+docker compose -f docker-compose.prod.yml logs --tail=100 api
+```
+
+Se o erro for rede do **próprio contentor** (ficou sem endpoint após uma colisão
+de porta publicada), continua `healthy` porque o healthcheck corre lá dentro.
+Detete e corrija com:
+
+```bash
+./scripts/docker-net-check.sh              # 1 linha por contentor: ✔ ou ✘
+./scripts/docker-net-check.sh --fix        # reconecta com o alias do serviço
+./scripts/docker-net-check.sh --preflight  # antes do 'up': portas livres?
+```
+
+> Se for preciso perceber *o que* ocupou uma porta, o daemon do Docker pode estar
+> com `log-level: error` (`/var/snap/docker/current/config/daemon.json`); suba
+> para `warn` ou `info` antes de reproduzir o problema.
+
+> A API **deve** degradar em vez de morrer sem Redis: o rate limit, a
 > idempotência e o idle de sessão falham abertos (com aviso) e o `/actuator/health`
-> de *readiness* reporta o serviço em baixo para o orquestrador — assim o
-> orquestrador pára de enviar tráfego em vez de servir 500. Se um blip do Redis
-> conseguir derrubar o login ou o catálogo, é uma regressão: o CI cobre-a em
-> `RateLimitFilterTest`/`RateLimiterTest` e o `./scripts/hardening-check.sh`
+> de *readiness* reporta o serviço em baixo para o orquestrador. Se um blip do
+> Redis conseguir derrubar o login ou o catálogo, é uma regressão: o CI cobre-a
+> em `RateLimitFilterTest`/`RateLimiterTest` e o `./scripts/hardening-check.sh`
 > verifica que a cache do catálogo também falha aberta.
 
 ### `docker compose build` falha com `TLS handshake timeout` ou `failed to resolve source metadata`
@@ -446,7 +492,7 @@ as variáveis `HTTP(S)_PROXY` do teu shell (as dos contentores, essas, estão no
 `docker-compose.yml`). Numa rede com saída forçada por proxy:
 
 ```bash
-sudo systemctl edit docker     # Environment="HTTP_PROXY=..." "HTTPS_PROXY=..." "NO_PROXY=localhost,127.0.0.1,db,redis,api"
+sudo systemctl edit docker     # Environment="HTTP_PROXY=..." "HTTPS_PROXY=..." "NO_PROXY=localhost,127.0.0.1,api"
 sudo systemctl restart docker  # reinicia os contentores
 ```
 
@@ -467,7 +513,8 @@ USER spring
 cd backend && mvn -q -B -DskipTests package && cd ..
 docker build -f backend/Dockerfile.prebuilt -t norteshopmoz-api:patched backend
 docker tag norteshopmoz-api:patched norteshopmoz-api:latest
-docker compose --profile full up -d --force-recreate api
+docker compose up -d --force-recreate api
+# Em produção: docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --force-recreate api
 curl -s localhost:8080/actuator/health          # {"status":"UP"}
 ```
 

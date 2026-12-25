@@ -6,17 +6,14 @@
 # do contentor, devolve
 #
 #   failed to set up container networking: ... failed to bind host port
-#   0.0.0.0:6381/tcp: address already in use
+#   0.0.0.0:8080/tcp: address already in use
 #
 # e deixa o contentor A CORRER com o endpoint de rede revertido. Como o
 # healthcheck corre DENTRO do contentor, continua "healthy" — e o serviço
 # desaparece silenciosamente:
-#   · o nome do serviço (ex.: `redis`) deixa de resolver-se para os vizinhos;
+#   · o nome do serviço deixa de resolver-se para os vizinhos;
 #   · a porta publicada fica fechada no host;
 #   · o `docker compose ps` mostra tudo a correr.
-# Numa loja de desenvolvimento isto traduziu-se em 12 h de respostas 500 em todos
-# os pedidos (o rate limit por Redis corre antes de tudo) sem nenhum sinal
-# visível fora do `docker logs`.
 #
 # Uso:
 #   ./scripts/docker-net-check.sh                    # verifica (docker-compose.yml)
@@ -228,8 +225,8 @@ for line in "${containers[@]}"; do
         fi
     fi
 
-    # Portas publicadas: o mapeamento pode existir e não estar escutado — foi
-    # exactamente o caso do Redis (6381 fechado no host, contentor "healthy").
+    # Portas publicadas: o mapeamento pode existir e não estar escutado — o
+    # contentor fica "healthy" com a porta fechada no host.
     mapfile -t hostports < <(docker inspect -f \
         '{{range $p, $conf := .HostConfig.PortBindings}}{{$p}}={{range $conf}}{{.HostPort}} {{end}}{{end}}' \
         "$cid" 2>/dev/null | sed -E 's#^[^=]*=##; s/ /\n/g' | grep -E '^[0-9]+$')

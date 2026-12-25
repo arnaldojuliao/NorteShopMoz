@@ -1,6 +1,10 @@
 #!/bin/bash
-# NorteShopMoz - Point-in-Time Recovery (PITR) Setup
-# Configura WAL archiving para Point-in-Time Recovery
+# NorteShopMoz - Point-in-Time Recovery (PITR) Setup (PostgreSQL LOCAL)
+#
+# NÃO se aplica ao Supabase: em produção a base é gerida (PostgreSQL no
+# Supabase) e o PITR/backups são configurados no painel (Database > Backups).
+# Este script configura WAL archiving no PostgreSQL self-hosted/local
+# (servidor PostgreSQL próprio; os compose do projeto usam Supabase externo).
 
 set -euo pipefail
 

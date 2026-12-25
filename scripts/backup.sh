@@ -10,15 +10,25 @@ set -euo pipefail
 #   ./scripts/backup.sh --verify-only         # verifica o último dump e sai
 #
 # Variáveis de ambiente:
-#   MODE            docker (omissão) | host
-#                   docker → dump DENTRO do contentor do PostgreSQL: não precisa
-#                            de pg_dump no host nem de password em claro, e a
-#                            versão do cliente é sempre igual à do servidor;
-#                   host   → pg_dump do host (requer PGPASSWORD ou ~/.pgpass).
-#   COMPOSE_FILE    (omissão ./docker-compose.prod.yml)
-#   ENV_FILE        (omissão .env.prod) — só para o `docker compose`
-#   DB_SERVICE      (omissão db)
+#   MODE            url (omissão) | docker | host
+#                   url    → pg_dump contra DB_URL (Supabase Session Pooler ou
+#                            JDBC). Usa o pg_dump do host ou, se faltar, a
+#                            imagem PG_DUMP_IMAGE via Docker. É o modo de
+#                            produção; DB_USER/DB_PASSWORD explícitos ganham à
+#                            URI e a password é passada por ambiente (nunca em
+#                            argumentos).
+#                   docker → dump DENTRO de um contentor PostgreSQL local/
+#                            self-hosted (COMPOSE_FILE/DB_SERVICE apontados
+#                            para esse stack; não se aplica ao Supabase);
+#                   host   → pg_dump do host com DB_HOST/DB_PORT/DB_USER/DB_NAME
+#                            (requer PGPASSWORD ou ~/.pgpass).
+#   ENV_FILE        (omissão <repo>/.env.prod) — lido em modo seguro (nunca é
+#                   executado como shell); variáveis já no ambiente ganham.
+#   DB_URL          connection string do Supabase (modo url); pode incluir a
+#                   password ou usar DB_PASSWORD/PGPASSWORD.
 #   DB_NAME/DB_USER/DB_PASSWORD, DB_HOST/DB_PORT (modo host)
+#   PG_DUMP_IMAGE   (omissão postgres:17-alpine) — usada se não houver pg_dump
+#   COMPOSE_FILE, DB_SERVICE (modo docker)
 #   BACKUP_DIR      (omissão /backups/norteshop)
 #   BACKUP_S3_BUCKET   destino OFF-SITE (OBRIGATÓRIO — requer o CLI 'aws')
 #                      ou OFFSITE_BACKUP_CMD='<comando que recebe o dump em $1>'
@@ -30,15 +40,88 @@ set -euo pipefail
 # cron usa para garantir que os backups existem e abrem.
 # =============================================================================
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
+
+# Carrega variables do .env.prod SEM executar o ficheiro. Só preenche o que não
+# vier já definido no ambiente (um override explícito do cron/shell ganha).
+load_env_defaults() {
+    local file="$1" line key value dq='"' sq="'"
+    [[ -f "$file" ]] || return 0
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        line="${line%$'\r'}"
+        line="${line#"${line%%[![:space:]]*}"}"
+        [[ -z "$line" || "$line" == \#* ]] && continue
+        [[ "$line" == export[[:space:]]* ]] && line="${line#export }"
+        [[ "$line" == *=* ]] || continue
+        key="${line%%=*}"
+        value="${line#*=}"
+        key="${key//[[:space:]]/}"
+        [[ "$key" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || continue
+        [[ -n "${!key+x}" ]] && continue
+        if [[ ${#value} -ge 2 ]]; then
+            if [[ "${value:0:1}" == "$dq" && "${value: -1}" == "$dq" ]]; then value="${value:1:${#value}-2}"; fi
+            if [[ "${value:0:1}" == "$sq" && "${value: -1}" == "$sq" ]]; then value="${value:1:${#value}-2}"; fi
+        fi
+        printf -v "$key" '%s' "$value"
+        export "$key"
+    done < "$file"
+}
+
+# Decodifica %XX de user/password da URI (o '+' é literal em passwords).
+percent_decode() {
+    local input="$1" output="" hex
+    while [[ "$input" == *%* ]]; do
+        output+="${input%%\%*}"
+        input="${input#*\%}"
+        if [[ "${input:0:2}" =~ ^[0-9A-Fa-f]{2}$ ]]; then
+            printf -v hex '\\x%s' "${input:0:2}"
+            output+="$(printf '%b' "$hex")"
+            input="${input:2}"
+        else
+            output+='%'
+        fi
+    done
+    printf '%s%s' "$output" "$input"
+}
+
+# Prepara alvo do pg_dump sem password na linha de comando. Aceita a URI do
+# Supabase ou JDBC; DB_USER/DB_PASSWORD explícitos ganham à URI.
+# Resultado em NSM_PG_URL / NSM_PG_USER / NSM_PG_PASSWORD.
+prepare_pg_dump_target() {
+    NSM_PG_URL="${DB_URL#jdbc:}"
+    NSM_PG_USER=""
+    NSM_PG_PASSWORD=""
+    local scheme="" userinfo="" rest="" uri_user="" uri_pass=""
+    if [[ "$NSM_PG_URL" =~ ^(postgres|postgresql)://([^/@]*)@(.*)$ ]]; then
+        scheme="${BASH_REMATCH[1]}"
+        userinfo="${BASH_REMATCH[2]}"
+        rest="${BASH_REMATCH[3]}"
+        NSM_PG_URL="${scheme}://${rest}"
+        uri_user="${userinfo%%:*}"
+        if [[ "$userinfo" == *:* ]]; then
+            uri_pass="${userinfo#*:}"
+        fi
+        uri_user="$(percent_decode "$uri_user")"
+        uri_pass="$(percent_decode "$uri_pass")"
+    fi
+    NSM_PG_USER="${DB_USER:-$uri_user}"
+    NSM_PG_PASSWORD="${DB_PASSWORD:-$uri_pass}"
+}
+
+ENV_FILE="${ENV_FILE:-${PROJECT_DIR}/.env.prod}"
+load_env_defaults "$ENV_FILE"
+
 BACKUP_DIR="${BACKUP_DIR:-/backups/norteshop}"
-MODE="${MODE:-docker}"
-COMPOSE_FILE="${COMPOSE_FILE:-./docker-compose.prod.yml}"
-ENV_FILE="${ENV_FILE:-.env.prod}"
+MODE="${MODE:-url}"
+COMPOSE_FILE="${COMPOSE_FILE:-${PROJECT_DIR}/docker-compose.prod.yml}"
 DB_SERVICE="${DB_SERVICE:-db}"
 DB_NAME="${DB_NAME:-norteshopmoz}"
 DB_USER="${DB_USER:-postgres}"
 DB_HOST="${DB_HOST:-localhost}"
 DB_PORT="${DB_PORT:-5432}"
+DB_URL="${DB_URL:-}"
+PG_DUMP_IMAGE="${PG_DUMP_IMAGE:-postgres:17-alpine}"
 RETENTION_DAYS="7"
 
 RED='\033[0;31m'
@@ -100,7 +183,37 @@ mkdir -p "${BACKUP_DIR}"
 # -----------------------------------------------------------------------------
 # Dump
 # -----------------------------------------------------------------------------
-log "Iniciando backup ${BACKUP_TYPE} de ${DB_NAME} (modo ${MODE})..."
+log "Iniciando backup ${BACKUP_TYPE} (modo ${MODE})..."
+
+dump_database_url() {
+    prepare_pg_dump_target
+
+    if command -v pg_dump >/dev/null 2>&1; then
+        (
+            [[ -n "$NSM_PG_USER" ]] && export PGUSER="$NSM_PG_USER"
+            [[ -n "$NSM_PG_PASSWORD" ]] && export PGPASSWORD="$NSM_PG_PASSWORD"
+            exec pg_dump "$NSM_PG_URL" --no-owner --no-privileges
+        )
+        return
+    fi
+
+    # `-e VAR` passa a variável do ambiente ao contentor sem a pôr nos
+    # argumentos do processo (a password nunca fica visível em `ps`).
+    (
+        export PG_DUMP_URL="$NSM_PG_URL"
+        local -a env_args=(-e PG_DUMP_URL)
+        if [[ -n "$NSM_PG_USER" ]]; then
+            export PGUSER="$NSM_PG_USER"
+            env_args+=(-e PGUSER)
+        fi
+        if [[ -n "$NSM_PG_PASSWORD" ]]; then
+            export PGPASSWORD="$NSM_PG_PASSWORD"
+            env_args+=(-e PGPASSWORD)
+        fi
+        docker run --rm "${env_args[@]}" "$PG_DUMP_IMAGE" sh -c \
+            'exec pg_dump "$PG_DUMP_URL" --no-owner --no-privileges'
+    )
+}
 
 dump_to_stdout() {
     if [[ "$MODE" == "docker" ]]; then
@@ -110,10 +223,20 @@ dump_to_stdout() {
         fi
         docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" \
             exec -T "$DB_SERVICE" pg_dump -U "$DB_USER" -d "$DB_NAME" --no-owner --no-privileges
+    elif [[ "$MODE" == "url" ]]; then
+        if [[ -z "$DB_URL" ]]; then
+            error "DB_URL vazio em ${ENV_FILE} — obrigatório no modo url (produção/Supabase)."
+            exit 1
+        fi
+        if [[ "$DB_URL" != postgres://* && "$DB_URL" != postgresql://* && "$DB_URL" != jdbc:postgresql://* ]]; then
+            error "DB_URL inválida para pg_dump (use postgresql://… ou jdbc:postgresql://…)."
+            exit 1
+        fi
+        dump_database_url
     else
         if [[ -z "${PGPASSWORD:-}" && ! -f "${HOME}/.pgpass" ]]; then
             error "Modo host sem PGPASSWORD nem ~/.pgpass — o pg_dump vai falhar a pedir password."
-            error "Exporte PGPASSWORD no ambiente (ou use MODE=docker, o valor por omissão)."
+            error "Exporte PGPASSWORD no ambiente (ou use MODE=url com DB_URL)."
             exit 1
         fi
         pg_dump -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" --no-owner --no-privileges

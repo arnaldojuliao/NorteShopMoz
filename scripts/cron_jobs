@@ -1,51 +1,42 @@
-# NorteShopMoz - Cron Jobs para Backups Automatizados
-# Instalar: crontab -e
-# Ou copiar para /etc/cron.d/norteshop-backups
-
-# Variáveis de ambiente
-PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-SHELL=/bin/bash
-MAILTO="devops@norteshop.com"
-
-# === BACKUPS DIÁRIOS ===
-# Backup completo diário às 02:30 (baixo tráfego)
-30 2 * * * root /home/killer/Área de trabalho/NorteShopMoz/scripts/backup.sh full 7 >> /var/log/norteshop-backup.log 2>&1
-
-# Backup incremental a cada 6 horas (02:00, 08:00, 14:00, 20:00)
-0 */6 * * * root /home/killer/Área de trabalho/NorteShopMoz/scripts/backup.sh incremental 1 >> /var/log/norteshop-backup-incremental.log 2>&1
-
-# === LIMPEZA SEMANAL ===
-# Limpeza de backups antigos (domingo 03:00)
-0 3 * * 0 root find /backups/norteshop -name "norteshop_*.sql.gz" -type f -mtime +30 -delete >> /var/log/norteshop-cleanup.log 2>&1
+# NorteShopMoz - Cron Jobs para Backups Automatizados (MODELO)
+#
+# NÃO instale este ficheiro diretamente: tem caminhos/credenciais de exemplo.
+# O instalador gera /etc/cron.d/norteshop-backups com o caminho real do projeto
+# e o destino off-site lido do .env.prod:
+#
+#   sudo ./scripts/install-backup-cron.sh
+#
+# Produção usa o Supabase (PostgreSQL gerido) via DB_URL e Upstash (Redis). O
+# scripts/backup.sh lê o .env.prod em segurança (MODE=url por omissão) e usa o
+# pg_dump do host ou a imagem postgres:17-alpine via Docker. As credenciais não
+# são escritas neste ficheiro nem no cron instalado.
+#
+# Para um PostgreSQL self-hosted num contentor próprio (fora do Supabase e
+# destes compose), pode usar MODE=docker com COMPOSE_FILE/DB_SERVICE no
+# ambiente do cron.
+#
+# === BACKUP DIÁRIO ===
+# Backup completo diário às 02:30 (baixo tráfego), retenção 30 dias.
+# O backup também falha se a cópia off-site (BACKUP_S3_BUCKET ou
+# OFFSITE_BACKUP_CMD no .env.prod) não for confirmada.
+30 2 * * * root '/caminho/real/do/projeto/scripts/backup.sh' full 30 >> /var/log/norteshop-backup.log 2>&1
 
 # === VERIFICAÇÃO DE INTEGRIDADE DIÁRIA ===
-# Verificar integridade dos backups (04:00)
-0 4 * * * root /home/killer/Área de trabalho/NorteShopMoz/scripts/backup.sh full 1 --verify-only >> /var/log/norteshop-verify.log 2>&1
+# O dump mais recente existe, abre (gunzip -t) e tem conteúdo (>= 1 KB).
+0 4 * * * root '/caminho/real/do/projeto/scripts/backup.sh' --verify-only >> /var/log/norteshop-verify.log 2>&1
 
-# === MONITORAMENTO WAL ARCHIVE ===
-# Verificar se WAL archive está funcionando (a cada 15 min)
-*/15 * * * * root test -d /backups/wal_archive && find /backups/wal_archive -name "*.backup" -mmin +60 -delete 2>/dev/null; echo "$(date): WAL archive OK" >> /var/log/norteshop-wal-monitor.log 2>&1
+# === LIMPEZA SEMANAL ===
+# Remove dumps com mais de 30 dias (a retenção principal é feita no backup.sh).
+0 3 * * 0 root find '/backups/norteshop' -name '*.sql.gz' -type f -mtime +30 -delete >> /var/log/norteshop-cleanup.log 2>&1
 
-# === RESTORE TEST MENSAL ===
-# Test restore no primeiro domingo do mês às 04:00
-0 4 1 * * root /home/killer/Área de trabalho/NorteShopMoz/scripts/restore.sh /backups/norteshop/latest.sql.gz norteshopmoz_test norteshopmoz_test --verify-only >> /var/log/norteshop-restore-test.log 2>&1
-
-# === LIMPEZA DE LOGS ANTIGOS ===
-# Limpar logs de backup mais antigos que 90 dias
-0 5 * * * root find /var/log -name "norteshop-*.log" -type f -mtime +90 -delete
-
-# === NOTIFICAÇÃO DE STATUS ===
-# Relatório diário de status (06:00)
-0 6 * * * root /home/killer/Área de trabalho/NorteShopMoz/scripts/backup_status.sh >> /var/log/norteshop-status.log 2>&1
-
-# === VARIÁVEIS DE AMBIENTE PARA CRON ===
-# BACKUP_DIR=/backups/norteshop
-# DB_HOST=localhost
-# DB_PORT=5432
-# DB_NAME=norteshopmoz
-# DB_USER=norteshopmoz
-# BACKUP_S3_BUCKET=norteshop-backups-prod   # OBRIGATÓRIO (backup off-site)
-# OFFSITE_BACKUP_CMD='rclone copy "$1" remote:norteshop'   # alternativa ao S3
-# SKIP_OFFSITE_BACKUP=1                      # permite backup só local (NÃO recomendado)
-# SLACK_WEBHOOK_URL=https://hooks.slack.com/services/...
-# AWS_DEFAULT_REGION=us-east-1
+# === RELATÓRIO DE ESTADO (opcional) ===
+# Estado dos dumps, off-site e conectividade ao Supabase.
+# 0 6 * * * root '/caminho/real/do/projeto/scripts/backup_status.sh' >> /var/log/norteshop-status.log 2>&1
+#
+# Notas:
+# - "incremental" não existe no PostgreSQL sem WAL archiving; o backup.sh faz
+#   sempre dump completo.
+# - PITR/WAL archiving é gerido pelo Supabase (painel > Database > Backups/PITR);
+#   scripts/pitr_setup.sh destina-se apenas a PostgreSQL self-hosted/local.
+# - scripts/restore.sh destina-se ao PostgreSQL local; para o Supabase use o
+#   painel (Backups/PITR) ou psql contra DB_URL (ver README > Backups).

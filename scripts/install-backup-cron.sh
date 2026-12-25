@@ -38,7 +38,7 @@ if [[ ! -f "${PROJECT_DIR}/scripts/backup.sh" ]]; then
 fi
 
 if [[ ! -f "${PROJECT_DIR}/.env.prod" ]]; then
-    warn "Não existe ${PROJECT_DIR}/.env.prod — confirme DB_NAME/DB_USER antes de confiar nos backups."
+    warn "Não existe ${PROJECT_DIR}/.env.prod — o backup precisa de DB_URL (Supabase) e do destino off-site."
 fi
 
 # Carrega .env.prod SEM o executar como shell (mesma política do deploy.sh).
@@ -97,12 +97,11 @@ cat > "$TARGET" <<EOF
 # NorteShopMoz — backups automáticos (gerado por scripts/install-backup-cron.sh)
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 SHELL=/bin/bash
-# O dump corre DENTRO do contentor do PostgreSQL (MODE=docker), por isso não é
-# preciso pg_dump no host nem password no ambiente.
-MODE=docker
-COMPOSE_FILE='${PROJECT_DIR}/docker-compose.prod.yml'
+# O dump usa MODE=url contra o Supabase (DB_URL no .env.prod). O script lê o
+# .env.prod em segurança — nenhuma password é escrita neste ficheiro de cron.
+MODE=url
 ENV_FILE='${PROJECT_DIR}/.env.prod'
-BACKUP_DIR=/backups/norteshop
+BACKUP_DIR='${BACKUP_DIR:-/backups/norteshop}'
 # Destino off-site obrigatório (ver backup.sh). Escolhido a partir de .env.prod
 # no momento da instalação; o backup diário FALHA se não conseguir copiar para fora.
 ${OFFSITE_TAG}
@@ -114,7 +113,7 @@ ${OFFSITE_TAG}
 0 4 * * * root '${PROJECT_DIR}/scripts/backup.sh' --verify-only >> ${LOG_DIR}/norteshop-verify.log 2>&1
 
 # Limpeza semanal de dumps antigos (retenção principal fica no backup.sh).
-0 3 * * 0 root find /backups/norteshop -name '*.sql.gz' -type f -mtime +30 -delete >> ${LOG_DIR}/norteshop-cleanup.log 2>&1
+0 3 * * 0 root find '${BACKUP_DIR:-/backups/norteshop}' -name '*.sql.gz' -type f -mtime +30 -delete >> ${LOG_DIR}/norteshop-cleanup.log 2>&1
 EOF
 
 chmod 0644 "$TARGET"

@@ -12,8 +12,8 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 
 /**
  * Sonda de conectividade ao Redis. O que importa garantir: distingue «o nome não
- * resolve» (contentor fora da rede) de «resolve mas não responde» — a correção é
- * diferente —, e nunca propaga a exceção (a loja degrada, não morre).
+ * resolve» de «resolve mas não responde» — a correção é diferente —, e nunca
+ * propaga a exceção (a loja degrada, não morre).
  */
 class RedisConnectivityProbeTest {
 
@@ -32,7 +32,7 @@ class RedisConnectivityProbeTest {
     @Test
     void redisSaudavelNaoTemProblema() {
         pingReturns("PONG");
-        RedisConnectivityProbe probe = new RedisConnectivityProbe(redis, "localhost", 6381);
+        RedisConnectivityProbe probe = new RedisConnectivityProbe(redis, "localhost", 6379);
 
         assertThat(probe.diagnose()).isNull();
     }
@@ -40,23 +40,22 @@ class RedisConnectivityProbeTest {
     @Test
     void redisQueRespondeVazioEUmProblema() {
         pingReturns(null);
-        RedisConnectivityProbe probe = new RedisConnectivityProbe(redis, "localhost", 6381);
+        RedisConnectivityProbe probe = new RedisConnectivityProbe(redis, "localhost", 6379);
 
         assertThat(probe.diagnose()).contains("PING");
     }
 
     @Test
     void redisQueNaoAceitaLigacoesTemDiagnosticoProprio() {
-        pingThrows(new RedisConnectionException("Unable to connect to redis/localhost:6381"));
-        RedisConnectivityProbe probe = new RedisConnectivityProbe(redis, "localhost", 6381);
+        pingThrows(new RedisConnectionException("Unable to connect to redis/localhost:6379"));
+        RedisConnectivityProbe probe = new RedisConnectivityProbe(redis, "localhost", 6379);
 
         assertThat(probe.diagnose()).contains("resolve mas não aceita ligações");
     }
 
     /**
-     * O caso do incidente: o contentor do Redis a correr sem endpoint de rede. O
-     * diagnóstico tem de apontar para o problema de rede — não para «Redis em
-     * baixo» — porque a correção é reconectar o contentor com o alias.
+     * O diagnóstico distingue um nome que não resolve (DNS/host errado) de um
+     * Redis que resolve mas não aceita ligações — a correção é diferente.
      */
     @Test
     void nomeQueNaoResolveApontaParaOContentorForaDaRede() {
@@ -69,8 +68,8 @@ class RedisConnectivityProbeTest {
     /** Uma falha nunca pode escapar da sonda: o arranque tem de continuar. */
     @Test
     void sondaDoArranqueNuncaLancaEDegrada() {
-        pingThrows(new RedisConnectionException("Unable to connect to redis/localhost:6381"));
-        RedisConnectivityProbe probe = new RedisConnectivityProbe(redis, "localhost", 6381);
+        pingThrows(new RedisConnectionException("Unable to connect to redis/localhost:6379"));
+        RedisConnectivityProbe probe = new RedisConnectivityProbe(redis, "localhost", 6379);
 
         probe.probeOnStartup();
 

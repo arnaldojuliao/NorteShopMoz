@@ -1,4 +1,12 @@
-# NorteShopMoz - Production Docker Compose (VPS único, modo IP/HTTP)
+# NorteShopMoz - Production Docker Compose (VPS + Supabase + Upstash)
+#
+# Arquitetura:
+#   nginx (80/443) → frontend (Next.js) + api (Spring Boot)
+#   api → Supabase PostgreSQL (DB_URL, Session Pooler :5432)
+#   api → Upstash Redis (REDIS_HOST/PORT/PASSWORD, TLS obrigatório)
+#   api → uploads (volume local; Cloudinary é opcional)
+# Os serviços geridos (Supabase/Upstash) NÃO são contentores deste compose:
+# têm de estar configurados no .env.prod.
 #
 # Usage:
 #   ./deploy.sh prod
@@ -43,123 +51,17 @@ x-logging: &default-logging
     max-file: "5"
 
 services:
-  # ─── PostgreSQL ────────────────────────────────────────────────────────────
-  db:
-    image: postgres:16-alpine
-    container_name: nsm-db-prod
-    environment:
-      POSTGRES_DB: ${DB_NAME:-norteshopmoz}
-      POSTGRES_USER: ${DB_USER:-postgres}
-      POSTGRES_PASSWORD: ${DB_PASSWORD}
-    # SEM portas publicadas no host, de propósito. O `api` chega à base de dados
-    # por `db:5432` na rede do compose (DB_URL=jdbc:postgresql://db:5432/...).
-    #
-    # Porque é que isto importa: quando o Docker não consegue programar uma porta
-    # publicada no arranque (outro processo a ocupá-la — um PostgreSQL do sistema
-    # na 5432, por exemplo) devolve
-    #   "failed to set up container networking: ... failed to bind host port ...
-    #    address already in use"
-    # e deixa o contentor A CORRER com o endpoint de rede revertido. O healthcheck
-    # corre DENTRO do contentor, por isso continua `healthy`; o `depends_on:
-    # service_healthy` passa; e o nome `db` deixa de resolver-se para a API. O
-    # resultado é a loja inteira avariada com o `docker compose ps` a mostrar tudo
-    # verde — já aconteceu com o Redis de produção (ver README, resolução de
-    # problemas). Sem portas publicadas, esta classe de falha desaparece.
-    #
-    # Precisa de acesso ao psql do host (apoio pontual)? Use um túnel, sem
-    # alterar este ficheiro:
-    #   docker compose -f docker-compose.prod.yml exec db psql -U $DB_USER -d $DB_NAME
-    # /dev/shm em Docker tem 64 MB por omissão. Os workers paralelos do
-    # PostgreSQL falham com «could not resize shared memory segment … No space
-    # left on device» — e as agregações do painel (séries diárias, top de
-    # produtos, contagens por estado) são o tipo de consulta que o planeador
-    # paraleliza. O erro só aparece quando a tabela cresce, ou seja em produção e
-    # nunca em desenvolvimento.
-    shm_size: 256mb
-    volumes:
-      - pgdata:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-postgres} -d ${DB_NAME:-norteshopmoz}"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-      start_period: 10s
-    restart: unless-stopped
-    logging: *default-logging
-    deploy:
-      resources:
-        limits:
-          memory: 1G
-        reservations:
-          memory: 512M
-
-  # ─── Redis ─────────────────────────────────────────────────────────────────
-  redis:
-    image: redis:7-alpine
-    container_name: nsm-redis-prod
-    # Autenticação obrigatória: sem `--requirepass` o Redis (que guarda cache,
-    # rate limits, tokens de refresh e idempotência) ficava aberto a qualquer
-    # processo na rede. `${REDIS_PASSWORD:?…}` falha o arranque se faltar no
-    # .env.prod, em vez de subir sem password em silêncio.
-    #
-    # Política noeviction (e não allkeys-lru): com LRU, sob pressão de memória o
-    # Redis descartava silenciosamente refresh tokens (utilizadores expulsos),
-    # chaves de idempotência (pedidos duplicados) e buckets de rate limit
-    # (proteção desligada). Todas as chaves têm TTL, pelo que o uso de memória é
-    # limitado no tempo; 400mb é folgado para cache + sessões num único VPS.
-    command: redis-server --appendonly yes --maxmemory 400mb --maxmemory-policy noeviction --requirepass ${REDIS_PASSWORD:?REDIS_PASSWORD em falta no .env.prod}
-    environment:
-      # O healthcheck autentica-se por REDISCLI_AUTH (evita password na linha
-      # de comando, visível em `docker inspect`/`ps`).
-      REDISCLI_AUTH: ${REDIS_PASSWORD:?REDIS_PASSWORD em falta no .env.prod}
-    # SEM portas publicadas: a 6379 é a porta por omissão de qualquer Redis do
-    # sistema (`apt install redis-server`) e foi exactamente a colisão que deixou
-    # este contentor "healthy mas sem rede" em produção (21/ago). A API chega-lhe
-    # por `redis:6379` na rede do compose.
-    volumes:
-      - redisdata:/data
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 10s
-      timeout: 3s
-      retries: 5
-      start_period: 5s
-    restart: unless-stopped
-    logging: *default-logging
-    deploy:
-      resources:
-        limits:
-          memory: 640M
-        reservations:
-          memory: 256M
-
-  # ─── Redis da CACHE (instância dedicada) ───────────────────────────────────
-  # Separada do Redis de estado: aqui a cache pode evictar livremente
-  # (allkeys-lru) porque é descartável, sem nunca descartar refresh tokens,
-  # chaves de idempotência ou buckets de rate limit. Sem persistência
-  # (appendonly no) — é só cache.
-  redis-cache:
-    image: redis:7-alpine
-    container_name: nsm-redis-cache-prod
-    command: redis-server --appendonly no --maxmemory 200mb --maxmemory-policy allkeys-lru --requirepass ${REDIS_PASSWORD:?REDIS_PASSWORD em falta no .env.prod}
-    environment:
-      REDISCLI_AUTH: ${REDIS_PASSWORD:?REDIS_PASSWORD em falta no .env.prod}
-    # SEM portas publicadas (ver o serviço `db`): a API chega-lhe por
-    # `redis-cache:6379` na rede do compose.
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 10s
-      timeout: 3s
-      retries: 5
-      start_period: 5s
-    restart: unless-stopped
-    logging: *default-logging
-    deploy:
-      resources:
-        limits:
-          memory: 256M
-        reservations:
-          memory: 64M
+  # ─── Base de dados e Redis geridos (externos) ──────────────────────────────
+  # PostgreSQL: Supabase (DB_URL no .env.prod). Use o Session Pooler na porta
+  # 5432 — não o Transaction Pooler (6543), porque o Flyway precisa de sessão
+  # para executar DDL.
+  # Redis: Upstash (REDIS_HOST/REDIS_PORT/REDIS_PASSWORD no .env.prod) com
+  # REDIS_SSL=true (TLS obrigatório no Upstash).
+  #
+  # Não há serviços locais `db`, `redis` ou `redis-cache` neste ficheiro:
+  # publicar portas locais no VPS era o que deixava contentores "healthy" e
+  # sem rede quando a porta colidia. O stack de desenvolvimento/local continua
+  # em docker-compose.yml / docker-compose.local-prod.yml.
 
   # ─── Backend API (Spring Boot) ─────────────────────────────────────────────
   api:
@@ -168,24 +70,32 @@ services:
       dockerfile: Dockerfile
     container_name: nsm-api-prod
     environment:
-      # Database
-      DB_URL: jdbc:postgresql://db:5432/${DB_NAME:-norteshopmoz}
-      DB_USER: ${DB_USER:-postgres}
-      DB_PASSWORD: ${DB_PASSWORD}
+      # Database — Supabase PostgreSQL (gerido, fora do compose).
+      # DB_URL aceita a URI postgresql:// do painel (Session Pooler, porta 5432):
+      # o backend converte-a para JDBC; DB_USER/DB_PASSWORD são opcionais quando
+      # a URI já inclui user:password.
+      DB_URL: ${DB_URL:?DB_URL em falta no .env.prod}
+      DB_USER: ${DB_USER:-}
+      DB_PASSWORD: ${DB_PASSWORD:-}
 
-      # Redis de ESTADO: refresh tokens, idempotência e rate limit (noeviction).
-      REDIS_HOST: redis
-      REDIS_PORT: 6379
+      # Upstash Redis (estado: refresh tokens, idempotência, rate limit).
+      # TLS obrigatório no Upstash — o perfil prod assume ssl.enabled=true.
+      REDIS_HOST: ${REDIS_HOST:?REDIS_HOST em falta no .env.prod}
+      REDIS_PORT: ${REDIS_PORT:-6379}
+      REDIS_USERNAME: ${REDIS_USERNAME:-default}
       REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD em falta no .env.prod}
-      # O Redis deste compose é local (sem TLS). O perfil prod assume TLS para
-      # o Upstash; sem estes dois interruptores todas as operações de estado
-      # falhavam em silêncio (fail-open).
-      REDIS_SSL: "false"
-      # Redis de CACHE (instância dedicada, allkeys-lru). Ver redis-cache.
-      CACHE_REDIS_HOST: redis-cache
-      CACHE_REDIS_PORT: 6379
-      CACHE_REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD em falta no .env.prod}
-      CACHE_REDIS_SSL: "false"
+      REDIS_SSL: ${REDIS_SSL:-true}
+
+      # Cache do catálogo (opcional). CACHE_REDIS_HOST vazio = usa a ligação
+      # principal (mesma instância Upstash; as chaves de cache têm namespace
+      # próprio). Para uma 2ª base Upstash dedicada, defina CACHE_REDIS_HOST,
+      # CACHE_REDIS_PORT, CACHE_REDIS_USERNAME e CACHE_REDIS_PASSWORD.
+      CACHE_REDIS_HOST: ${CACHE_REDIS_HOST:-}
+      CACHE_REDIS_PORT: ${CACHE_REDIS_PORT:-0}
+      CACHE_REDIS_USERNAME: ${CACHE_REDIS_USERNAME:-default}
+      CACHE_REDIS_PASSWORD: ${CACHE_REDIS_PASSWORD:-}
+      CACHE_REDIS_DATABASE: ${CACHE_REDIS_DATABASE:-0}
+      CACHE_REDIS_SSL: ${CACHE_REDIS_SSL:-true}
 
       # JWT
       JWT_SECRET: ${JWT_SECRET}
@@ -274,6 +184,13 @@ services:
       # resto para metaspace, threads e off-heap.
       JAVA_TOOL_OPTIONS: "-Djava.net.preferIPv4Stack=true -XX:MaxRAMPercentage=75.0"
 
+      # Proxy de saída para as chamadas HTTP do backend (Resend, Google,
+      # Facebook). Vazio = direto. O Redis/PostgreSQL falam por TLS direto
+      # (não passam por HTTP_PROXY).
+      HTTPS_PROXY: ${HTTPS_PROXY:-}
+      HTTP_PROXY: ${HTTP_PROXY:-}
+      NO_PROXY: ${NO_PROXY:-localhost,127.0.0.1}
+
       # Logging
       # Inatividade máxima de uma sessão (minutos), imposta pelo SERVIDOR.
       # Deve ser >= NEXT_PUBLIC_SESSION_TIMEOUT_MINUTES (30) para o cliente não
@@ -289,13 +206,6 @@ services:
       # Loopback apenas: deploy.sh (health check) e Prometheus (host.docker.internal)
       # Acesso público à API é feito pelo nginx em http://SERVIDOR/api/...
       - "127.0.0.1:8080:8080"
-    depends_on:
-      db:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-      redis-cache:
-        condition: service_healthy
     restart: unless-stopped
     logging: *default-logging
     volumes:
@@ -424,8 +334,6 @@ services:
     logging: *default-logging
 
 volumes:
-  pgdata:
-  redisdata:
   # Uploads locais (ver o serviço api). Persistente entre deploys.
   uploads:
 

@@ -9,7 +9,7 @@ class DbUrlEnvironmentPostProcessorTest {
 
     /** Emula os placeholders de application-prod.yml (o MockEnvironment não tem ficheiros YAML). */
     private static void emularApplicationProd(MockEnvironment env) {
-        env.setProperty("spring.datasource.url", "${DB_URL:${DATABASE_URL:jdbc:postgresql://localhost:5434/norteshopmoz}}");
+        env.setProperty("spring.datasource.url", "${DB_URL:${DATABASE_URL:jdbc:postgresql://localhost:5432/norteshopmoz}}");
         env.setProperty("spring.datasource.username", "${DB_USER:}");
         env.setProperty("spring.datasource.password", "${DB_PASSWORD:}");
         env.setProperty("spring.flyway.url", "${FLYWAY_URL:${DB_URL:${DATABASE_URL}}}");
@@ -52,17 +52,17 @@ class DbUrlEnvironmentPostProcessorTest {
     @Test
     void jdbcExplícitoNaoÉAlterado() {
         MockEnvironment env = new MockEnvironment()
-                .withProperty("DB_URL", "jdbc:postgresql://localhost:5434/norteshopmoz")
+                .withProperty("DB_URL", "jdbc:postgresql://localhost:5432/norteshopmoz")
                 .withProperty("DATABASE_URL", "postgresql://postgres:x@host:5432/db");
         emularApplicationProd(env);
 
         new DbUrlEnvironmentPostProcessor().postProcessEnvironment(env, null);
 
         assertThat(env.getProperty("spring.datasource.url"))
-                .isEqualTo("jdbc:postgresql://localhost:5434/norteshopmoz");
+                .isEqualTo("jdbc:postgresql://localhost:5432/norteshopmoz");
         assertThat(env.getProperty("spring.datasource.username")).isEmpty();
         assertThat(env.getProperty("spring.flyway.url"))
-                .isEqualTo("jdbc:postgresql://localhost:5434/norteshopmoz");
+                .isEqualTo("jdbc:postgresql://localhost:5432/norteshopmoz");
     }
 
     @Test

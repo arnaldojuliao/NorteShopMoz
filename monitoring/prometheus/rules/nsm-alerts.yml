@@ -46,11 +46,10 @@ groups:
         annotations:
           summary: "A API está de pé mas não alcança o Redis ou a base de dados"
           description: >
-            /actuator/health/readiness está DOWN há 2 minutos. Provável contentor
-            a correr SEM endpoint de rede (o Docker reverteu-o por causa de uma
-            porta já ocupada — ver README). A loja serve, mas rate limit,
-            bloqueio de brute-force e revogação de sessões estão desligados.
-            Diagnóstico e correção: ./scripts/docker-net-check.sh --fix
+            /actuator/health/readiness está DOWN há 2 minutos. A loja serve, mas
+            rate limit, bloqueio de brute-force e revogação de sessões estão
+            desligados. Verifique DB_URL/DB_PASSWORD (Supabase), REDIS_HOST/
+            REDIS_PASSWORD/REDIS_SSL (Upstash) e a saída do VPS para ambos.
 
   # ── Erros e latência ────────────────────────────────────────────────────────
   - name: nsm-erros
@@ -125,8 +124,10 @@ groups:
           severity: critical
           team: nsm
         annotations:
-          summary: "O PostgreSQL não responde"
-          description: "A loja não consegue ler nem gravar. Verifique o contentor db."
+          summary: "O PostgreSQL (Supabase) não responde"
+          description: >
+            A loja não consegue ler nem gravar. Verifique DB_URL/DB_PASSWORD e a
+            conectividade do VPS ao Session Pooler do Supabase (:5432, TLS).
 
   # ── Redis ───────────────────────────────────────────────────────────────────
   - name: nsm-redis
@@ -138,13 +139,12 @@ groups:
           severity: critical
           team: nsm
         annotations:
-          summary: "O Redis não responde"
+          summary: "O Redis (Upstash) não responde"
           description: >
             A aplicação degrada em vez de cair (rate limit, idempotência e idle
             de sessão passam a falhar abertos) — ou seja, a loja continua a
-            vender SEM as proteções. Restaure o Redis; se o contentor estiver
-            "healthy", verifique o endpoint de rede
-            (./scripts/docker-net-check.sh).
+            vender SEM as proteções. Verifique REDIS_HOST/REDIS_PASSWORD e
+            REDIS_SSL=true; restaure o serviço no Upstash se necessário.
 
       - alert: NsmRedisSemMemoria
         expr: redis_memory_used_bytes{job="redis-exporter"} / clamp_min(redis_config_maxmemory{job="redis-exporter"}, 1) > 0.9

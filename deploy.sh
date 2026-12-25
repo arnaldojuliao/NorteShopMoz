@@ -31,8 +31,9 @@ BACKUP_DIR="${BACKUP_DIR:-./backups}"
 # Teto de espera por serviço (segundos). Antes os `until … sleep` não tinham
 # limite: com o Redis em baixo (o /actuator/health dependia dele) o deploy ficava
 # pendurado indefinidamente.
-DB_WAIT_SECONDS="${DB_WAIT_SECONDS:-120}"
 API_WAIT_SECONDS="${API_WAIT_SECONDS:-300}"
+# Imagem usada para pg_dump quando o VPS não tem o cliente PostgreSQL instalado.
+PG_DUMP_IMAGE="${PG_DUMP_IMAGE:-postgres:17-alpine}"
 
 # Cores
 RED='\033[0;31m'
@@ -84,7 +85,7 @@ host_of_url() {
 # Verificações prévias
 # -----------------------------------------------------------------------------
 if [[ ! -f "$ENV_FILE" ]]; then
-    err "Ficheiro $ENV_FILE não encontrado. Copie .env.prod.template para $ENV_FILE e preencha."
+    err "Ficheiro $ENV_FILE não encontrado. Copie .env.prod.example para $ENV_FILE e preencha."
     exit 1
 fi
 
@@ -97,7 +98,8 @@ fi
 load_env_file "$ENV_FILE"
 critical_vars=(
     "JWT_SECRET"
-    "DB_PASSWORD"
+    "DB_URL"
+    "REDIS_HOST"
     "REDIS_PASSWORD"
     "RESEND_API_KEY"
     "CLOUDINARY_CLOUD_NAME"
@@ -114,6 +116,18 @@ for var in "${critical_vars[@]}"; do
         exit 1
     fi
 done
+
+# A base é gerida (Supabase): as credenciais podem vir dentro da DB_URL
+# (postgresql://user:pass@host:5432/db) ou em DB_USER/DB_PASSWORD separados.
+if [[ -z "${DB_PASSWORD:-}" && ! "$DB_URL" =~ ^(postgres|postgresql)://[^/@]+:[^/@]+@ ]]; then
+    err "DB_URL não contém user:password e DB_PASSWORD está vazio em $ENV_FILE."
+    err "Use a connection string completa do Supabase (Session Pooler, porta 5432) ou defina DB_USER/DB_PASSWORD."
+    exit 1
+fi
+if [[ "$DB_URL" == jdbc:* && -z "${DB_USER:-}" ]]; then
+    err "DB_URL é JDBC e DB_USER está vazio em $ENV_FILE."
+    exit 1
+fi
 
 # -----------------------------------------------------------------------------
 # Coerência TLS ↔ cookies
@@ -191,6 +205,7 @@ wait_for() {
         if (( waited >= max_seconds )); then
             err "Timeout à espera de: $description (${max_seconds}s). Deploy abortado."
             compose ps >&2 || true
+            compose logs --tail=80 api >&2 || true
             exit 1
         fi
         sleep 3
@@ -243,6 +258,81 @@ offsite_backup() {
     log "Backup off-site confirmado (s3://$BACKUP_S3_BUCKET)."
 }
 
+# Decodifica %XX de user/password da URI (o '+' é literal em passwords).
+percent_decode() {
+    local input="$1" output="" hex
+    while [[ "$input" == *%* ]]; do
+        output+="${input%%\%*}"
+        input="${input#*\%}"
+        if [[ "${input:0:2}" =~ ^[0-9A-Fa-f]{2}$ ]]; then
+            printf -v hex '\\x%s' "${input:0:2}"
+            output+="$(printf '%b' "$hex")"
+            input="${input:2}"
+        else
+            output+='%'
+        fi
+    done
+    printf '%s%s' "$output" "$input"
+}
+
+# Prepara alvo do pg_dump sem password na linha de comando. Aceita a URI do
+# Supabase (postgresql://user:pass@host:5432/db) ou JDBC (jdbc:postgresql://…);
+# DB_USER/DB_PASSWORD explícitos ganham às credenciais embutidas na URI.
+# Resultado em NSM_PG_URL / NSM_PG_USER / NSM_PG_PASSWORD.
+prepare_pg_dump_target() {
+    NSM_PG_URL="${DB_URL#jdbc:}"
+    NSM_PG_USER=""
+    NSM_PG_PASSWORD=""
+    local scheme="" userinfo="" rest="" uri_user="" uri_pass=""
+    if [[ "$NSM_PG_URL" =~ ^(postgres|postgresql)://([^/@]*)@(.*)$ ]]; then
+        scheme="${BASH_REMATCH[1]}"
+        userinfo="${BASH_REMATCH[2]}"
+        rest="${BASH_REMATCH[3]}"
+        NSM_PG_URL="${scheme}://${rest}"
+        uri_user="${userinfo%%:*}"
+        if [[ "$userinfo" == *:* ]]; then
+            uri_pass="${userinfo#*:}"
+        fi
+        uri_user="$(percent_decode "$uri_user")"
+        uri_pass="$(percent_decode "$uri_pass")"
+    fi
+    NSM_PG_USER="${DB_USER:-$uri_user}"
+    NSM_PG_PASSWORD="${DB_PASSWORD:-$uri_pass}"
+}
+
+# Dump da base gerida (Supabase). Usa o pg_dump do host quando existe; no VPS
+# sem cliente PostgreSQL corre a imagem oficial (sem instalar pacotes). A
+# password vai por variável de ambiente, nunca na linha de comando.
+dump_database_to_stdout() {
+    prepare_pg_dump_target
+
+    if command -v pg_dump >/dev/null 2>&1; then
+        (
+            [[ -n "$NSM_PG_USER" ]] && export PGUSER="$NSM_PG_USER"
+            [[ -n "$NSM_PG_PASSWORD" ]] && export PGPASSWORD="$NSM_PG_PASSWORD"
+            exec pg_dump "$NSM_PG_URL" --no-owner --no-privileges
+        )
+        return
+    fi
+
+    # DB_URL/DB_USER/DB_PASSWORD foram exportados por load_env_file; `-e VAR`
+    # passa-os ao contentor sem os expor nos argumentos do processo.
+    (
+        export PG_DUMP_URL="$NSM_PG_URL"
+        local -a env_args=(-e PG_DUMP_URL)
+        if [[ -n "$NSM_PG_USER" ]]; then
+            export PGUSER="$NSM_PG_USER"
+            env_args+=(-e PGUSER)
+        fi
+        if [[ -n "$NSM_PG_PASSWORD" ]]; then
+            export PGPASSWORD="$NSM_PG_PASSWORD"
+            env_args+=(-e PGPASSWORD)
+        fi
+        docker run --rm "${env_args[@]}" "$PG_DUMP_IMAGE" sh -c \
+            'exec pg_dump "$PG_DUMP_URL" --no-owner --no-privileges'
+    )
+}
+
 backup_before_deploy() {
     if [[ "${SKIP_BACKUP:-0}" == "1" ]]; then
         warn "SKIP_BACKUP=1 — a avançar SEM backup. As migrações não têm rollback."
@@ -252,10 +342,10 @@ backup_before_deploy() {
     local file="${BACKUP_DIR}/pre-deploy_$(date +%Y%m%d_%H%M%S).sql.gz"
     log "Backup pré-deploy da base de dados → $file"
 
-    if ! compose exec -T db pg_dump -U "${DB_USER:-postgres}" -d "${DB_NAME:-norteshopmoz}" \
-            --no-owner --no-privileges 2>/dev/null | gzip > "$file"; then
+    if ! dump_database_to_stdout | gzip > "$file"; then
         rm -f "$file"
         err "Falha no backup pré-deploy — a abortar (use SKIP_BACKUP=1 para forçar)."
+        err "Verifique DB_URL/DB_USER/DB_PASSWORD e se o VPS alcança o Supabase (Session Pooler :5432)."
         exit 1
     fi
     # Um dump truncado não é um backup: só conta depois de abrir.
@@ -272,7 +362,8 @@ backup_before_deploy() {
     fi
 
     offsite_backup "$file" || exit 1
-    log "Para repor o dump: gunzip -c $file | compose exec -T db psql ..."
+    warn "Dump guardado em $file. Para repor no Supabase use o painel/psql com DB_URL;"
+    warn "o scripts/restore.sh continua orientado ao PostgreSQL local (ver README > Backups)."
 }
 
 # -----------------------------------------------------------------------------
@@ -297,12 +388,8 @@ fi
 log "A fazer build das imagens..."
 compose build --pull
 
-log "A subir serviços de estado (db, redis, redis-cache)..."
-compose up -d db redis redis-cache
-
-wait_for "base de dados saudável" "$DB_WAIT_SECONDS" \
-    compose exec -T db pg_isready -U "${DB_USER:-postgres}" -d "${DB_NAME:-norteshopmoz}"
-
+# A base (Supabase) e o Redis (Upstash) são geridos e externos ao compose:
+# não há serviços de estado locais para subir nem esperar por healthcheck.
 backup_before_deploy
 
 log "A subir API (aplica as migrações Flyway no arranque)..."
@@ -326,10 +413,10 @@ wait_for "API saudável (liveness)" "$API_WAIT_SECONDS" \
 if curl -sf --max-time 5 http://localhost:8080/actuator/health/readiness >/dev/null 2>&1; then
     log "Dependências alcançáveis a partir da API (readiness UP)"
 else
-    warn "readiness DOWN: a API não alcança o Redis ou a base de dados."
+    warn "readiness DOWN: a API não alcança o Supabase (PostgreSQL) ou o Upstash (Redis)."
     warn "Continue: rate limit, bloqueio de brute-force e revogação de sessões DESLIGADOS."
-    warn "Suspeita de contentor 'healthy' mas fora da rede. Diagnóstico: ./scripts/docker-net-check.sh"
-    warn "Correção sem perder dados: ./scripts/docker-net-check.sh --fix"
+    warn "Verifique DB_URL/DB_PASSWORD, REDIS_HOST/REDIS_PASSWORD e REDIS_SSL=true;"
+    warn "se um contentor estiver fora da rede: ./scripts/docker-net-check.sh -f $COMPOSE_FILE"
 fi
 
 # Bloqueio de negócio silencioso — tem de estar no output do deploy, onde alguém
@@ -364,7 +451,7 @@ echo "  1. Configurar os backups automáticos COM destino off-site (scripts/inst
 echo "  2. Monitorizar logs: docker compose -f $COMPOSE_FILE logs -f"
 echo "  3. Rever os avisos [PROD] do arranque da API: docker compose -f $COMPOSE_FILE logs api | grep '\[PROD\]'"
 echo "  4. Subir a monitorização COM alertas — sem destino, as regras disparam e ninguém é avisado:"
-echo "       ALERT_WEBHOOK_URL='<webhook>' docker compose -f monitoring/docker-compose.monitoring.yml --profile alerting up -d"
+echo "       GRAFANA_ADMIN_PASSWORD='<password>' ALERT_WEBHOOK_URL='<webhook>' docker compose --env-file .env.prod -f monitoring/docker-compose.monitoring.yml --profile alerting up -d"
 echo "     (a aplicação degrada em vez de cair: uma avaria parcial só se vê nos alertas)"
 echo "  5. Confirmar o travão do checkout (ORDERS_MAX_PER_CONTACT / ORDERS_MAX_GLOBAL_PER_HOUR) e a retenção"
 echo "     de pedidos — ORDERS_RETENTION_DAYS (por omissão 730 dias; 0 = desligado, nunca apaga pedidos em curso)"

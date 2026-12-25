@@ -19,8 +19,11 @@ spring:
       max-request-size: 20MB
 
   datasource:
-    # Padrão alinhado com o docker-compose (host 5434). Em produção defina DB_URL.
-    url: ${DB_URL:jdbc:postgresql://localhost:5434/norteshopmoz}
+    # Em Supabase defina DB_URL com a URI postgresql:// do Session Pooler
+    # (:5432, ?sslmode=require): o DbUrlEnvironmentPostProcessor converte-a
+    # para JDBC e extrai user/password. O fallback abaixo é só para um
+    # PostgreSQL local de desenvolvimento/testes.
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/norteshopmoz}
     username: ${DB_USER:postgres}
     password: ${DB_PASSWORD:postgres}
     # Dimensionamento do pool JDBC. Sem isto, o Hikari usa 10 ligações por omissão
@@ -77,17 +80,25 @@ spring:
 
   data:
     redis:
+      # Redis externo (Upstash no .env): REDIS_HOST/PORT/credenciais. Em
+      # dev/testes sem .env usa-se um Redis local em localhost:6379.
       host: ${REDIS_HOST:localhost}
-      port: ${REDIS_PORT:6381}
-      # Em produção o Redis exige password (--requirepass no docker-compose.prod.yml).
-      # Vazio (dev/testes) → ligação sem AUTH.
+      port: ${REDIS_PORT:6379}
+      # Upstash usa username `default` + password; vazio = sem AUTH (local/testes).
+      username: ${REDIS_USERNAME:}
       password: ${REDIS_PASSWORD:}
+      database: 0
+      # Upstash exige TLS (REDIS_SSL=true no .env). O perfil prod já assume
+      # true por omissão; false serve o Redis local dos testes.
+      ssl:
+        enabled: ${REDIS_SSL:false}
       # 1s e não 2s: este valor é o custo de CADA chamada quando o Redis está
       # "pendurado" (não recusa ligações, apenas não responde) e o circuit
-      # breaker só abre ao fim de algumas falhas seguidas. Na rede local do
-      # compose, um PING saudável leva menos de 1 ms — 1 s é folgado para o
-      # tráfego normal e corta para metade a janela em que a API espera por um
-      # Redis avariado (a partir daí o breaker falha aberto sem tocar no Redis).
+      # breaker só abre ao fim de algumas falhas seguidas. Contra um Redis
+      # próximo (local/Upstash na mesma região), um PING saudável leva poucos
+      # ms — 1 s é folgado para o tráfego normal e corta para metade a janela em
+      # que a API espera por um Redis avariado (a partir daí o breaker falha
+      # aberto sem tocar no Redis).
       timeout: ${REDIS_TIMEOUT:1s}
 
   cache:
@@ -135,22 +146,21 @@ management:
         http.server.requests: 0.5,0.95,0.99
 
 app:
-  # Instância Redis DEDICADA à cache. Vazio (omissão) = usa a mesma instância
-  # do restante estado (dev/testes). Em produção (ver docker-compose.prod.yml)
-  # aponta para `redis-cache`, que corre com allkeys-lru: a cache evicta
-  # livremente sob pressão de memória, enquanto a instância do estado (refresh
-  # tokens, idempotência, rate limit) fica em noeviction e nunca perde dados.
+  # Instância Redis OPCIONAL dedicada à cache. Vazio (omissão) = usa a mesma
+  # ligação principal (Upstash). Para separar, aponte para uma 2ª base Upstash
+  # (database 0 e TLS): a cache pode então usar allkeys-lru e evictar
+  # livremente, enquanto a instância do estado (refresh tokens, idempotência,
+  # rate limit) fica em noeviction e nunca perde dados.
   cache:
     redis:
       host: ${CACHE_REDIS_HOST:}
       port: ${CACHE_REDIS_PORT:0}
-      username: ${CACHE_REDIS_USERNAME:}
+      username: ${CACHE_REDIS_USERNAME:${REDIS_USERNAME:default}}
       password: ${CACHE_REDIS_PASSWORD:}
-      # Índice da base de dados (útil quando partilha a instância; -1 = padrão).
-      # Upstash só suporta a base 0 — em produção deixar 0.
-      database: ${CACHE_REDIS_DATABASE:-1}
-      # Upstash exige TLS. Desligado por omissão para o Redis local do compose.
-      ssl: ${CACHE_REDIS_SSL:false}
+      # Upstash só suporta a base 0.
+      database: ${CACHE_REDIS_DATABASE:0}
+      # Upstash exige TLS.
+      ssl: ${CACHE_REDIS_SSL:true}
   jwt:
     # Default apenas para desenvolvimento local/testes — é público (está no
     # repositório). Em produção defina JWT_SECRET (mín. 32 caracteres, ex.:

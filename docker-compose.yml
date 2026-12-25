@@ -1,78 +1,68 @@
-# NSM · NorteShopMoz — Infraestrutura
+# NSM · NorteShopMoz — API (desenvolvimento/local com Supabase + Upstash externos)
 #
 # Uso:
-#   docker compose up -d                       # só PostgreSQL + Redis
-#   docker compose --profile full up -d --build # + API Spring Boot
+#   cp .env.example .env        # configure DB_URL (Supabase) e REDIS_* (Upstash)
+#   docker compose up -d --build
+#   docker compose up -d        # sobe só a API; PostgreSQL e Redis são externos
 #
-# ⚠️  PRODUÇÃO: Todas as variáveis marcadas com ${VAR} SÃO OBRIGATÓRIAS.
-#    Não há fallbacks inseguros. Configure no .env.prod ou secrets manager.
+# Não há contentores locais db/redis/redis-cache: a base é PostgreSQL gerido no
+# Supabase (DB_URL) e o Redis é Upstash (REDIS_HOST/REDIS_PASSWORD, TLS).
+#
+# ⚠️  PRODUÇÃO: use docker-compose.prod.yml / ./deploy.sh prod (stack completa
+#    com frontend + nginx e perfil Spring `prod`).
 services:
-  db:
-    image: postgres:16-alpine
-    container_name: nsm-db
-    environment:
-      POSTGRES_DB: ${DB_NAME:-norteshopmoz}
-      POSTGRES_USER: ${DB_USER:-norteshopmoz}
-      POSTGRES_PASSWORD: ${DB_PASSWORD}  # OBRIGATÓRIO - sem fallback
-    ports:
-      - "5434:5432"
-    volumes:
-      - pgdata:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-norteshopmoz} -d ${DB_NAME:-norteshopmoz}"]
-      interval: 5s
-      timeout: 5s
-      retries: 12
-
-  redis:
-    image: redis:7-alpine
-    container_name: nsm-redis
-    # Em produção, use Redis com ACL/password: command: redis-server --requirepass ${REDIS_PASSWORD}
-    ports:
-      - "6381:6379"
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 5s
-      timeout: 3s
-      retries: 12
-
   api:
-    profiles: ["full"]
     build:
       context: ./backend
     container_name: nsm-api
     ports:
       - "8080:8080"
     environment:
-      DB_URL: jdbc:postgresql://db:5432/${DB_NAME:-norteshopmoz}
-      DB_USER: ${DB_USER:-norteshopmoz}
-      DB_PASSWORD: ${DB_PASSWORD}  # OBRIGATÓRIO
-      REDIS_HOST: redis
-      REDIS_PORT: 6379
-      # REDIS_PASSWORD: ${REDIS_PASSWORD}  # Descomente se usar Redis com password
+      # Base de dados — Supabase (Session Pooler :5432, ?sslmode=require).
+      # O backend aceita a URI postgresql:// e converte-a para JDBC; DB_USER/
+      # DB_PASSWORD podem ficar vazios quando a URI inclui user:password.
+      DB_URL: ${DB_URL}
+      DB_USER: ${DB_USER:-}
+      DB_PASSWORD: ${DB_PASSWORD:-}
+
+      # Redis — Upstash (TLS obrigatório). application.yaml lê estas variáveis
+      # (host/porta/username/password/ssl).
+      REDIS_HOST: ${REDIS_HOST}
+      REDIS_PORT: ${REDIS_PORT:-6379}
+      REDIS_USERNAME: ${REDIS_USERNAME:-default}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      REDIS_SSL: ${REDIS_SSL:-true}
+
+      # Cache do catálogo (opcional). Vazio = usa a ligação principal.
+      CACHE_REDIS_HOST: ${CACHE_REDIS_HOST:-}
+      CACHE_REDIS_PORT: ${CACHE_REDIS_PORT:-0}
+      CACHE_REDIS_USERNAME: ${CACHE_REDIS_USERNAME:-default}
+      CACHE_REDIS_PASSWORD: ${CACHE_REDIS_PASSWORD:-}
+      CACHE_REDIS_DATABASE: ${CACHE_REDIS_DATABASE:-0}
+      CACHE_REDIS_SSL: ${CACHE_REDIS_SSL:-true}
+
       JWT_SECRET: ${JWT_SECRET}  # OBRIGATÓRIO - mínimo 32 chars (openssl rand -base64 48)
-      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS}  # OBRIGATÓRIO - ex: https://norteshop.com,https://www.norteshop.com
-      # Email transacional (Resend) — OBRIGATÓRIO em produção
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS}  # ex: https://loja.mz,https://www.loja.mz
+      # Email transacional (Resend)
       RESEND_API_KEY: ${RESEND_API_KEY}
       RESEND_FROM: ${RESEND_FROM}
-      APP_BASE_URL: ${APP_BASE_URL}  # OBRIGATÓRIO - ex: https://norteshop.com
-      # Imagens de produto (Cloudinary) — OBRIGATÓRIO em produção
+      APP_BASE_URL: ${APP_BASE_URL}  # ex: https://loja.mz
+      # Imagens de produto (Cloudinary)
       CLOUDINARY_CLOUD_NAME: ${CLOUDINARY_CLOUD_NAME}
       CLOUDINARY_API_KEY: ${CLOUDINARY_API_KEY}
       CLOUDINARY_API_SECRET: ${CLOUDINARY_API_SECRET}
       # Gateway de pagamentos: simulated (padrão, sem cobrança) ou live (real)
       PAYMENTS_MODE: ${PAYMENTS_MODE:-simulated}
-      # Credenciais da PaySuite (só usadas com PAYMENTS_MODE=live).
       PAYMENTS_BASE_URL: ${PAYMENTS_BASE_URL:-https://paysuite.tech/api/v1}
       PAYMENTS_API_KEY: ${PAYMENTS_API_KEY:-}
       PAYMENTS_WEBHOOK_SECRET: ${PAYMENTS_WEBHOOK_SECRET:-}
       PAYMENTS_WEBHOOK_URL: ${PAYMENTS_WEBHOOK_URL:-}
       PAYMENTS_RETURN_URL: ${PAYMENTS_RETURN_URL:-}
-      # Login social (Google/Facebook) — OPCIONAL mas recomendado
+      # Login social (Google/Facebook)
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID}
       FACEBOOK_APP_ID: ${FACEBOOK_APP_ID}
       FACEBOOK_APP_SECRET: ${FACEBOOK_APP_SECRET}
-      # Cookies seguros
+      # Cookies
       APP_COOKIE_SECURE: ${APP_COOKIE_SECURE:-true}
       APP_COOKIE_DOMAIN: ${APP_COOKIE_DOMAIN:-}
       # Força IPv4 na JVM: em redes sem rota IPv6, o DNS pode devolver apenas
@@ -80,19 +70,11 @@ services:
       # com "Network is unreachable".
       JAVA_TOOL_OPTIONS: "-Djava.net.preferIPv4Stack=true"
       # Proxy de saída para as chamadas HTTP do backend (Resend, Google,
-      # Facebook) — lido por EmailService/SocialAuthService. Vazio = direto.
-      # Em produção normal deixe vazio.
+      # Facebook). Vazio = direto.
       HTTPS_PROXY: ${HTTPS_PROXY:-}
       HTTP_PROXY: ${HTTP_PROXY:-}
-      NO_PROXY: ${NO_PROXY:-localhost,127.0.0.1,db,redis}
-    depends_on:
-      db:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-
-volumes:
-  pgdata:
+      NO_PROXY: ${NO_PROXY:-localhost,127.0.0.1}
+    restart: unless-stopped
 
 # Rede com MTU reduzido: nesta rede o path MTU real é <1300 e o ICMP de
 # fragmentação está filtrado — com o padrão 1500, o handshake TLS dos

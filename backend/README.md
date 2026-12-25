@@ -14,11 +14,11 @@ Todos os preços são em **Metical (MT)** e o conteúdo é 100% em português.
 |-------------|-------------------------------------------------------|
 | Framework   | Spring Boot 4.1.0 (Spring Framework 7 / MVC)          |
 | Linguagem   | Java 21                                               |
-| Base dados  | PostgreSQL 16 (JPA / Hibernate, colunas JSONB)        |
-| Cache       | Redis 7 (Spring Cache, TTL 15 min)                    |
+| Base dados  | PostgreSQL 16 gerido no Supabase (JPA / Hibernate, JSONB) |
+| Cache       | Redis 7 gerido no Upstash (Spring Cache, TTL 15 min, TLS) |
 | Segurança   | Spring Security + JWT (jjwt 0.12, BCrypt)             |
 | Build       | Maven 3.9+ (`mvnw` incluído)                          |
-| Infra       | Docker Compose (db + redis + api)                     |
+| Infra       | Docker Compose (só API; Supabase + Upstash externos)  |
 
 > Nota: o Boot 4 usa **Jackson 3** (`tools.jackson`) para o HTTP e o serializer do
 > cache Redis usa **Jackson 2** (`com.fasterxml.jackson`) com `JavaTimeModule` —
@@ -88,18 +88,21 @@ backend/src/main/java/mz/norteshopmoz/api/
 ### Opção 1 — Docker Compose (recomendado)
 
 ```bash
-docker compose up -d db redis api
+cp .env.example .env            # DB_URL do Supabase + REDIS_* do Upstash
+docker compose up -d --build    # sobe só a API; BD/Redis são externos
 ```
 
-Levanta: PostgreSQL (`localhost:5434`), Redis (`localhost:6381`) e a API (`http://localhost:8080`).
+A base de dados é PostgreSQL gerido no **Supabase** (`DB_URL`, Session Pooler
+`:5432`) e o Redis é **Upstash** (`REDIS_HOST/PORT/USERNAME/PASSWORD`, TLS
+obrigatório). Não há contentores locais `db`/`redis` no `docker-compose.yml`.
+A API fica em `http://localhost:8080`.
 Na primeira subida o `DataSeeder` semeia **10 categorias, 44 produtos e 88 avaliações**
 a partir de `backend/src/main/resources/seed/catalog.json` (gerado do catálogo real do frontend).
 
 ### Opção 2 — Desenvolvimento local
 
 ```bash
-# 1) Base de dados + Redis
-docker compose up -d db redis
+# 1) Defina DB_URL (Supabase) e REDIS_* (Upstash) no ambiente — ver .env.example
 
 # 2) API (Spring Boot)
 cd backend
@@ -123,9 +126,12 @@ cd backend && mvn -B -DskipTests package
 | Variável                | Padrão                                         | Descrição                             |
 |-------------------------|------------------------------------------------|---------------------------------------|
 | `PORT`                  | `8080`                                          | Porta HTTP                            |
-| `DB_URL`                | `jdbc:postgresql://localhost:5434/norteshopmoz`| URL PostgreSQL                        |
-| `DB_USER` / `DB_PASSWORD` | `postgres` / `postgres`                      | Credenciais da base                    |
-| `REDIS_HOST` / `REDIS_PORT` | `localhost` / `6381`                       | Ligação Redis                          |
+| `DB_URL`                | `jdbc:postgresql://localhost:5432/norteshopmoz` | URL PostgreSQL (em produção: URI `postgresql://` do Supabase Session Pooler `:5432`; convertida para JDBC) |
+| `DB_USER` / `DB_PASSWORD` | `postgres` / `postgres`                      | Credenciais da base (opcionais se `DB_URL` incluir user:password) |
+| `REDIS_HOST` / `REDIS_PORT` | `localhost` / `6379`                       | Ligação Redis (Upstash: host e porta do painel) |
+| `REDIS_USERNAME` / `REDIS_PASSWORD` | —                                   | Credenciais Redis (Upstash: `default` + password) |
+| `REDIS_SSL`             | `false` (perfil `prod`: `true`)                 | TLS nas ligações ao Redis (Upstash exige `true`) |
+| `CACHE_REDIS_HOST/PORT/USERNAME/PASSWORD/DATABASE/SSL` | vazio               | Cache opcional numa 2ª base Upstash (vazio = ligação principal; database `0`, TLS) |
 | `JWT_SECRET`            | valor de dev (⚠️ trocar em produção, ≥32 chars)| Chave de assinatura HS256              |
 | `JWT_EXPIRATION`        | `3600` (1 hora)                                 | Validade do access token em segundos; a sessão longa é suportada pelo refresh token (`JWT_REFRESH_EXPIRATION`, 30 dias). Os tokens viajam apenas em cookies HttpOnly |
 | `CORS_ALLOWED_ORIGINS`  | `http://localhost:3000`                        | Origens permitidas (vírgula separa)    |
@@ -486,7 +492,9 @@ DELETE FROM users WHERE email = 'admin@norteshopmoz.com';
 
 - Cache ativado via `@Cacheable` em `CatalogService` (produtos, produto, categorias, reviews).
 - TTL: **15 minutos**; `disableCachingNullValues()`.
-- Chaves: `products::<ProductQuery>`, `product::<slug>`, `categories::all`, `reviews::<productId>`.
+- Chaves: `nsm:<hash>:products::<ProductQuery>`, `nsm:<hash>:product::<slug>`,
+  `nsm:<hash>:categories::all`, `nsm:<hash>:reviews::<productId>` (o `<hash>`
+  identifica a base de dados; evita que dev/testes partilhem entradas).
 - O serializer usa `DefaultTyping.EVERYTHING` + `As.PROPERTY` (hint `@class`) e regista o
   `JavaTimeModule` — necessário para campos `Instant` (ex.: `Review.date`).
 - **Falha aberta**: a cache tem um `CacheErrorHandler` próprio — com o Redis em baixo,
@@ -495,7 +503,10 @@ DELETE FROM users WHERE email = 'admin@norteshopmoz.com';
   ser guardado). Sem isto, o `SimpleCacheErrorHandler` do Spring relançava a exceção e
   **todo o catálogo respondia 500**, com o contentor saudável (o healthcheck usa o
   liveness, que não vê o Redis).
-- ⚠️ Após atualizar o modelo de dados, limpe o cache: `docker exec nsm-redis redis-cli FLUSHDB`.
+- ⚠️ Após atualizar o modelo de dados, limpe a cache no **console do Upstash**
+  (Data Browser, chaves com prefixo `nsm:*`) ou com `redis-cli --tls`. Evite
+  `FLUSHDB` na instância de estado: apagaria também refresh tokens,
+  idempotência e rate limit.
 
 ### Redis em baixo: o que continua a funcionar
 
@@ -591,6 +602,6 @@ API_BASE=http://localhost:8080 node backend/scripts/validate-api.mjs
 > **newsletter** e **endereços**. Corra-o **duas vezes seguidas** para exercitar a
 > leitura do cache Redis na 2ª execução.
 >
-> ⚠️ Ao alterar o modelo de dados: limpe o cache Redis
-> (`docker exec nsm-redis redis-cli FLUSHDB`) e faça `mvn -B -DskipTests package`
-> para o jar incluir as alterações antes de o correr.
+> ⚠️ Ao alterar o modelo de dados: limpe a cache Redis (Upstash → Data Browser,
+> chaves `nsm:*`) e faça `mvn -B -DskipTests package` para o jar incluir as
+> alterações antes de o correr.

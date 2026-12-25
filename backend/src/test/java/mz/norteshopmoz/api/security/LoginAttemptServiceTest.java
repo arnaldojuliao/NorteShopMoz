@@ -18,7 +18,7 @@ import org.springframework.test.context.ActiveProfiles;
  * limite por IP único (20 falhas) que existia antes, as passwords erradas de
  * alguns clientes bloqueavam o login de todos os outros atrás desse IP.
  *
- * <p>Usa o Redis real (perfil {@code unit-test}, porta 6381) para exercitar os
+ * <p>Usa o Redis real (perfil {@code unit-test}, porta 6379) para exercitar os
  * TTL e os contadores a sério; cada teste gera o seu próprio IP/email para não
  * haver partilha de chaves entre execuções.</p>
  */

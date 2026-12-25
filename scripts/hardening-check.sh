@@ -14,9 +14,9 @@
 #                               SSL é um template com ${APP_DOMAIN} (sem domínio
 #                               fixo) e o deploy valida os certificados antes de
 #                               subir o nginx.
-#  4. Backups                 — deploy faz dump pré-deploy; os scripts de backup
-#                               correm no contentor (sem password no host) e o
-#                               --verify-only do cron existe.
+#  4. Backups                 — deploy faz dump pré-deploy via DB_URL (Supabase);
+#                               o backup.sh suporta URL (produção) e contentor
+#                               local, com cópia off-site obrigatória.
 #  5. Idle timeout de sessão  — configurado no backend, não só no cliente.
 #  6. Deploy/TLS              — execução real do deploy.sh (aborta sem certs).
 #  7. Rate limit e tokens     — pedidos autenticados por conta (CGNAT), tokens
@@ -28,15 +28,15 @@
 #                               da API tem o `curl` instalado na imagem e o CSP só
 #                               força HTTPS quando o pedido é HTTPS.
 #  9. Manutenção/estatísticas — manutenção periódica e agregações no SQL.
-# 10. Quedas evitadas         — db/redis/redis-cache sem portas publicadas (o
-#                               conflito no host deixa o contentor "healthy" e
-#                               sem rede), pool JDBC dimensionado, checkout numa
-#                               só passagem ao catálogo, travão do checkout
-#                               público, regras de alerta carregadas/encaminhadas
-#                               e expurgo de pedidos desligado por omissão.
+# 10. Quedas evitadas         — prod sem contentores locais db/redis/redis-cache
+#                               nem portas publicadas para estado; pool JDBC
+#                               dimensionado, checkout numa só passagem ao
+#                               catálogo, travão do checkout público, regras de
+#                               alerta carregadas/encaminhadas e expurgo de
+#                               pedidos desligado por omissão.
 # 11. Disco/memória/CSP       — limite de logs em todos os contentores (o
-#                               json-file enchia o disco do Postgres), shm_size
-#                               no Postgres, rate limit de janela fixa (a
+#                               json-file enchia o disco), shm_size se houver
+#                               Postgres local, rate limit de janela fixa (a
 #                               deslizante esgotava o Redis noeviction com uns
 #                               milhares de IPs), travão nos emails públicos e
 #                               CSP definido num só sítio.
@@ -98,7 +98,7 @@ if has "$APP_YAML" "liveness:" && has "$APP_YAML" "probes:"; then
 else
     fail "sondas liveness/readiness não configuradas em application.yaml"
 fi
-if has "$DEPLOY" "API_WAIT_SECONDS" && has "$DEPLOY" "DB_WAIT_SECONDS"; then
+if has "$DEPLOY" "API_WAIT_SECONDS" && has "$DEPLOY" "wait_for"; then
     pass "deploy.sh com teto de espera (não pendura)"
 else
     fail "deploy.sh sem teto de espera (until … sleep infinito)"
@@ -166,9 +166,14 @@ else
     fail "deploy.sh não faz backup antes de migrar"
 fi
 if has "$BACKUP" "exec -T \"\$DB_SERVICE\" pg_dump"; then
-    pass "backup.sh corre dentro do contentor (sem pg_dump/password no host)"
+    pass "backup.sh mantém modo docker para stack local"
 else
-    fail "backup.sh depende de pg_dump do host"
+    fail "backup.sh perdeu suporte ao contentor PostgreSQL local"
+fi
+if has "$BACKUP" "dump_database_url" && has "$BACKUP" 'MODE:-url' && has "$DEPLOY" "dump_database_to_stdout"; then
+    pass "backup (deploy e diário) usa DB_URL do Supabase (modo url)"
+else
+    fail "deploy/backup não fazem dump da base gerida via DB_URL"
 fi
 if has "$BACKUP" "--verify-only"; then
     pass "backup.sh trata --verify-only (o cron usa-o e antes falhava sempre)"
@@ -218,7 +223,9 @@ cp "$DEPLOY" "$tmp_dir/deploy.sh"
 : > "$tmp_dir/docker-compose.prod.yml"
 cat > "$tmp_dir/.env.prod" <<'ENVFILE'
 JWT_SECRET=segredo_de_teste_suficientemente_longo_1234567890
+DB_URL=postgresql://postgres:dbpass@db.exemplo.com:5432/postgres?sslmode=require
 DB_PASSWORD=dbpass
+REDIS_HOST=redis.exemplo.com
 REDIS_PASSWORD=redispass
 RESEND_API_KEY=re_test
 CLOUDINARY_CLOUD_NAME=cloud
@@ -258,11 +265,17 @@ cat > "$tmp_dir/bin/aws" <<'SHIM'
 #!/bin/sh
 exit 0
 SHIM
-chmod +x "$tmp_dir/bin/docker" "$tmp_dir/bin/curl" "$tmp_dir/bin/aws"
+cat > "$tmp_dir/bin/pg_dump" <<'SHIM'
+#!/bin/sh
+echo 'CREATE TABLE backup_smoke_test (id int);'
+SHIM
+chmod +x "$tmp_dir/bin/docker" "$tmp_dir/bin/curl" "$tmp_dir/bin/aws" "$tmp_dir/bin/pg_dump"
 
 cat > "$tmp_dir/.env.prod" <<'ENVFILE'
 JWT_SECRET=segredo_de_teste_suficientemente_longo_1234567890
+DB_URL=postgresql://postgres:dbpass@db.exemplo.com:5432/postgres?sslmode=require
 DB_PASSWORD=dbpass
+REDIS_HOST=redis.exemplo.com
 REDIS_PASSWORD=redispass
 RESEND_API_KEY=re_test
 CLOUDINARY_CLOUD_NAME=cloud
@@ -294,7 +307,9 @@ fi
 # abortar (e explicar o que falta), não avançar em silêncio.
 cat > "$tmp_dir/.env.prod" <<'ENVFILE'
 JWT_SECRET=segredo_de_teste_suficientemente_longo_1234567890
+DB_URL=postgresql://postgres:dbpass@db.exemplo.com:5432/postgres?sslmode=require
 DB_PASSWORD=dbpass
+REDIS_HOST=redis.exemplo.com
 REDIS_PASSWORD=redispass
 RESEND_API_KEY=re_test
 CLOUDINARY_CLOUD_NAME=cloud
@@ -440,6 +455,20 @@ else
 fi
 
 echo "10) Quedas evitadas: portas, pool JDBC, alertas e checkout público"
+# A produção usa Supabase + Upstash externos: não pode voltar a ter contentores
+# locais de estado (a API passaria a resolver `db`/`redis` inexistentes e a
+# voltar a depender de portas publicadas no VPS).
+if grep -qE '^  (db|redis|redis-cache):' "$PROD"; then
+    fail "docker-compose.prod.yml voltou a definir contentores locais de estado (use Supabase/Upstash)"
+else
+    pass "produção sem contentores locais db/redis/redis-cache (Supabase/Upstash externos)"
+fi
+if has "$PROD" 'DB_URL: ${DB_URL:?' && has "$PROD" 'REDIS_HOST: ${REDIS_HOST:?' \
+        && has "$PROD" 'REDIS_SSL: ${REDIS_SSL:-true}'; then
+    pass "API recebe DB_URL/Redis externos (TLS por omissão) do .env.prod"
+else
+    fail "API sem ligação externa obrigatória a Supabase/Upstash"
+fi
 # As portas de db/redis/redis-cache NÃO podem voltar a ser publicadas no host. Se
 # outra coisa já ocupar a porta, o Docker reverte o endpoint e o contentor fica a
 # correr SEM rede e sem porta — mas "healthy" (o healthcheck corre lá dentro). A
@@ -546,10 +575,10 @@ echo "11) Disco, memória do Redis, email público e CSP"
 # PostgreSQL. O nginx escreve uma linha por pedido: quando o disco enche, o
 # Postgres deixa de escrever WAL e a loja PARA de aceitar pedidos.
 if has "$PROD" "x-logging: &default-logging" && has "$PROD" "max-size:" \
-        && [[ "$(grep -c 'logging: \*default-logging' "$PROD")" -ge 6 ]]; then
+        && [[ "$(grep -c 'logging: \*default-logging' "$PROD")" -ge 3 ]]; then
     pass "limite de logs em todos os serviços de produção (disco não enche)"
 else
-    fail "sem limite de logs: o json-file cresce até encher o disco (o Postgres para de escrever)"
+    fail "sem limite de logs: o json-file cresce até encher o disco"
 fi
 if has "$MON" "x-logging: &default-logging" && has "$MON" "max-size:"; then
     pass "limite de logs na stack de monitorização"
@@ -558,8 +587,12 @@ else
 fi
 # /dev/shm de 64 MB faz os workers paralelos do Postgres falharem nas agregações
 # do painel — e o erro só aparece com a tabela já grande, ou seja em produção.
+# Em produção a base é gerida (Supabase), pelo que não há contentor Postgres
+# local; se voltar a haver um, tem de declarar shm_size.
 if has "$PROD" "shm_size:"; then
-    pass "shm_size definido no PostgreSQL (workers paralelos não falham)"
+    pass "shm_size definido no PostgreSQL local"
+elif lacks "$PROD" "image: postgres:" && has "$PROD" "Supabase"; then
+    pass "PostgreSQL gerido (Supabase): sem contentor local (shm_size não aplicável)"
 else
     fail "Postgres sem shm_size: consultas paralelas falham com /dev/shm de 64 MB"
 fi

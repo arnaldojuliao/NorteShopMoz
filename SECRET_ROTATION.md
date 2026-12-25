@@ -1,12 +1,17 @@
 # NorteShopMoz - Secret Rotation Guide
 
+> Produção corre no VPS (`docker-compose.prod.yml`) com PostgreSQL gerido no
+> **Supabase** e Redis gerido no **Upstash**. O `.env.prod` no VPS (gitignored,
+> permissões `600`) é a fonte de verdade dos segredos; não há contentores locais
+> `db`/`redis`. Não é usado AWS Secrets Manager nem Kubernetes neste deploy.
+
 ## 🔐 Secrets Inventory
 
 | Secret | Rotation Frequency | Last Rotated | Next Rotation | Status |
 |--------|-------------------|--------------|---------------|--------|
 | JWT_SECRET | 90 dias | 2026-08-25 (local) | 2026-11-23 | ✅ Ativo |
-| DB_PASSWORD | 90 dias | 2026-08-25 | 2026-11-23 | ✅ Ativo |
-| REDIS_PASSWORD | 90 dias | 2026-08-25 | 2026-11-23 | ✅ Ativo |
+| Supabase DB password (`DB_URL` / `DB_PASSWORD`) | 90 dias | 2026-08-25 | 2026-11-23 | ✅ Ativo |
+| Upstash Redis password (`REDIS_PASSWORD`) | 90 dias | 2026-08-25 | 2026-11-23 | ✅ Ativo |
 | RESEND_API_KEY | 180 dias | - | - | ⚠️ Pendente (exige console Resend) |
 | CLOUDINARY_API_SECRET | 180 dias | - | - | ⚠️ Pendente (exige console Cloudinary) |
 | GOOGLE_CLIENT_SECRET | 180 dias | - | - | ⚠️ Pendente — `.env.prod` tem placeholder `YOUR_GOOGLE_CLIENT_SECRET_HERE`; login Google falha em prod até ser preenchido |
@@ -21,128 +26,93 @@
 
 ## 🔄 Rotation Procedure
 
+Em todos os casos: editar `.env.prod` no VPS (nunca commitar), recriar a API e
+verificar a saúde. O `deploy.sh` faz backup pré-deploy antes de recriar a API.
+
+```bash
+cd ~/NorteShopMoz
+# depois de atualizar .env.prod:
+docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --force-recreate api
+curl -fsS http://localhost:8080/actuator/health/readiness
+```
+
+Se as credenciais da nova base ainda não funcionarem, o deploy prévio falha —
+para rotação de DB/Redis atualize primeiro o `.env.prod` e use o comando acima
+(ou `./deploy.sh prod` depois de confirmar que o backup pré-deploy consegue
+autenticar-se).
+
 ### 1. JWT_SECRET (Critical - Invalida todos os tokens ativos)
 
 ```bash
 # 1. Gerar novo secret
 NEW_JWT=$(openssl rand -base64 48)
-
-# 2. Atualizar no gerenciador de segredos (AWS Secrets Manager / Vault / GitHub Secrets)
-aws secretsmanager update-secret --secret-id norteshop/jwt-secret --secret-string "$NEW_JWT"
-
-# 3. Deploy rolling restart (zero-downtime)
-kubectl rollout restart deployment/norteshop-api -n production
-
-# 3b. Docker Compose (se não usar k8s)
-docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --force-recreate api
-
-# 4. Verificar saúde
-curl -f https://norteshop.com/actuator/health
+printf 'Novo JWT_SECRET: %s\n' "$NEW_JWT"
+# 2. Atualizar JWT_SECRET no .env.prod do VPS (editor, sem colar em logs)
+# 3. Recriar a API (procedimento acima)
+# 4. Verificar: readiness UP e login a criar nova sessão
 ```
 
-### 2. Database Password (Requer coordenação)
+### 2. Password do PostgreSQL (Supabase — requer coordenação)
 
-```bash
-# 1. Gerar nova senha
-NEW_DB_PASS=$(openssl rand -base64 24)
-
-# 2. Atualizar no PostgreSQL
-docker exec nsm-db psql -U postgres -c "ALTER USER norteshopmoz WITH PASSWORD '$NEW_DB_PASS';"
-
-# 3. Atualizar no gerenciador de segredos
-aws secretsmanager update-secret --secret-id norteshop/db-password --secret-string "$NEW_DB_PASS"
-
-# 3b. Docker Compose
-# Editar .env.prod e reiniciar
-docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --force-recreate api
-
-# 4. Verificar
-curl -f https://norteshop.com/actuator/health
+```text
+1. Supabase Dashboard → Project Settings → Database → Reset database password.
+2. Copiar a nova password. Se tiver caracteres especiais, usar a versão
+   percent-encoded na URI (ex.: @ → %40, : → %3A, # → %23).
+3. Atualizar no .env.prod:
+   - DB_URL=postgresql://postgres.<ref>:<nova_password>@aws-0-<regiao>.pooler.supabase.com:5432/postgres?sslmode=require
+   - (ou manter DB_URL sem credenciais e atualizar DB_PASSWORD/DB_USER)
+4. Recriar a API e verificar /actuator/health/readiness.
+5. Confirmar que o backup pré-deploy seguinte autentica no Supabase.
 ```
 
-### 3. Redis Password
+### 3. Password do Redis (Upstash)
 
-```bash
-# 1. Gerar nova senha
-NEW_REDIS_PASS=$(openssl rand -base64 24)
-
-# 2. Atualizar Redis (requer restart)
-docker exec nsm-redis redis-cli ACL SETUSER default on ">$NEW_REDIS_PASS" ~* +@all
-
-# 3. Atualizar segredo
-aws secretsmanager update-secret --secret-id norteshop/redis-password --secret-string "$NEW_REDIS_PASS"
-
-# 4. Reiniciar API
-docker compose restart api
+```text
+1. Upstash Console → Redis → Details/Connect → reset/copy da password.
+2. Atualizar REDIS_PASSWORD no .env.prod (e CACHE_REDIS_PASSWORD se estiver
+   definida uma instância de cache dedicada).
+3. Recriar a API (as ligações antigas deixam de autenticar).
+4. Verificar /actuator/health/readiness UP e o login/rate limit operacionais.
 ```
 
 ### 4. Chaves Externas (Resend, Cloudinary, OAuth)
 
-```bash
-# Resend
-# 1. Console Resend > API Keys > Create new key
-# 2. Atualizar
-aws secretsmanager update-secret --secret-id norteshop/resend-api-key --secret-string "re_..."
-
-# Cloudinary
-# 1. Console Cloudinary > Security > Regenerate API Secret
-aws secretsmanager update-secret --secret-id norteshop/cloudinary-secret --secret-string "..."
-
-# Google OAuth
-# 1. Google Cloud Console > Credentials > Regenerate secret
-aws secretsmanager update-secret --secret-id norteshop/google-client-secret --secret-string "..."
-
-# Facebook
-# 1. Facebook Developers > Settings > Basic > Reset App Secret
-aws secretsmanager update-secret --secret-id norteshop/facebook-app-secret --secret-string "..."
+```text
+Resend: Console Resend → API Keys → criar nova chave → atualizar RESEND_API_KEY.
+Cloudinary: Console → Security → regenerar API Secret → CLOUDINARY_API_SECRET.
+Google OAuth: Google Cloud Console → Credentials → regenerar client secret.
+Facebook: Facebook Developers → Settings → Basic → reset App Secret.
+Depois de atualizar o .env.prod, recriar a API e testar o fluxo respetivo.
 ```
 
-## 📅 Agendamento Automatizado (AWS EventBridge + Lambda)
+## 📅 Agendamento Automatizado
 
-```yaml
-# EventBridge Rule (cron 0 2 1 * ? *) - todo dia 1 às 02:00
-# Target: Lambda function rotate-secrets
-```
-
-```python
-# Lambda rotation function (pseudocode)
-import boto3
-import secrets
-import base64
-
-def rotate_jwt_secret():
-    client = boto3.client('secretsmanager')
-    new_secret = base64.b64encode(secrets.token_bytes(32)).decode()
-    client.update_secret(SecretId='norteshop/jwt-secret', SecretString=new_secret)
-    # Trigger deployment via webhook/EventBridge
-
-def rotate_db_password():
-    # More complex - requires DB update + secret update + rolling restart
-    pass
-```
+A rotação é manual e registada na tabela acima. Se no futuro for adotado um
+gestor de segredos (ex.: AWS Secrets Manager/SSM), o automatismo tem de
+atualizar o `.env.prod` no VPS e recriar a API — não basta atualizar o cofre.
 
 ## 🚨 Checklist de Rotação
 
 - [ ] Agendar janela de manutenção (baixo tráfego)
 - [ ] Comunicar equipe (Slack/email)
-- [ ] Backup do banco atual
-- [ ] Executar rotação
-- [ ] Verificar health checks
-- [ ] Testar login/registro
-- [ ] Verificar logs de erro
+- [ ] Confirmar backup mais recente (`./scripts/backup_status.sh`) e cópia off-site
+- [ ] Executar rotação na consola do fornecedor (Supabase/Upstash/Resend/…)
+- [ ] Atualizar `.env.prod` (permissões `600`)
+- [ ] Recriar a API e verificar `/actuator/health/readiness`
+- [ ] Testar login/registo/checkout
+- [ ] Verificar logs (`docker logs --tail=100 nsm-api-prod`)
 - [ ] Atualizar documentação (data/próxima rotação)
 - [ ] Notificar equipe conclusão
 
 ## 🚨 Emergência - Comprometimento de Segredo
 
 ```bash
-# ROTAÇÃO IMEDIATA (tempo real)
-# 1. Revogar segredo comprometido IMEDIATAMENTE
-# 2. Gerar novo segredo
-# 3. Atualizar em TODOS os locais (produção, staging, CI/CD)
-# 4. Invalidar sessões ativas (JWT: deploy novo secret)
-# 5. Forçar logout de usuários (opcional)
-# 6. Auditoria de acesso suspeito nos logs
+# ROTAÇÃO IMEDIATA:
+# 1. Revogar o segredo comprometido no fornecedor (Supabase/Upstash/Resend/...)
+# 2. Gerar/obter o novo valor e atualizar o .env.prod no VPS
+# 3. Recriar a API: docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --force-recreate api
+# 4. Se JWT_SECRET mudou: as sessões antigas ficam invalidadas automaticamente
+# 5. Auditoria de acessos suspeitos nos logs do fornecedor e da API
 ```
 
 ## 📋 Auditoria
@@ -150,25 +120,22 @@ def rotate_db_password():
 | Secret | Última Rotação | Próxima | Responsável | Observações |
 |--------|----------------|---------|-------------|-------------|
 | JWT_SECRET | 2026-08-25 | 2026-11-23 | DevOps | Primeira rotação |
-| DB_PASSWORD | 2026-08-25 | 2026-11-23 | DevOps | Primeira rotação |
-| REDIS_PASSWORD | 2026-08-25 | 2026-11-23 | DevOps | Primeira rotação |
-
----
+| Supabase DB password | 2026-08-25 | 2026-11-23 | DevOps | Primeira rotação |
+| Upstash REDIS_PASSWORD | 2026-08-25 | 2026-11-23 | DevOps | Primeira rotação |
 
 ## 📁 Onde os Segredos Estão Armazenados
 
 | Ambiente | Método | Localização |
 |----------|--------|-------------|
-| Produção | AWS Secrets Manager | `norteshop/*` |
-| Staging | GitHub Environments | Repository Settings > Environments |
-| CI/CD | GitHub Secrets | Repository Settings > Secrets |
-| Local/Dev | `.env.local` (gitignored) | `.env`, `.env.prod` (gitignored) |
+| Produção (VPS) | `.env.prod` (gitignored, chmod 600) | `~/NorteShopMoz/.env.prod` |
+| CI/CD | GitHub Secrets | Repository Settings → Secrets |
+| Local/Dev | `.env` (gitignored) | `.env` |
 
 ## 🔐 Boas Práticas
 
 1. **NUNCA** commit segredos no Git
-2. Use **gerenciador de segredos** (AWS Secrets Manager, Vault, 1Password)
-3. **Roteção automática** agendada
-4. **Auditoria** mensal de acesso a segredos
+2. Use **gerenciador de segredos** se disponível, mas mantenha o `.env.prod` do VPS sincronizado
+3. Restrinja permissões do `.env.prod` (`chmod 600 .env.prod`)
+4. **Auditoria** mensal de acessos ao VPS e aos painéis Supabase/Upstash
 5. **Rotação de emergência** documentada e testada
-6. **Mínimo privilégio** - cada serviço só acessa o que precisa
+6. **Mínimo privilégio** — cada serviço só acessa o que precisa

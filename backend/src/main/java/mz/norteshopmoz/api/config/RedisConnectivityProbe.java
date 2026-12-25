@@ -55,7 +55,7 @@ public class RedisConnectivityProbe {
     public RedisConnectivityProbe(
             StringRedisTemplate redis,
             @Value("${spring.data.redis.host:localhost}") String host,
-            @Value("${spring.data.redis.port:6381}") int port) {
+            @Value("${spring.data.redis.port:6379}") int port) {
         this.redis = redis;
         this.host = host;
         this.port = port;
@@ -111,10 +111,10 @@ public class RedisConnectivityProbe {
                 + "cache do catálogo ficam DESLIGADOS (fail-open). O /actuator/health "
                 + "(readiness) fica DOWN.");
         if (problem.startsWith("o nome")) {
-            log.error("Causa mais provável: o contentor do Redis está a correr SEM endpoint na "
-                    + "rede do projeto (o healthcheck do contentor continua 'healthy'). Confirme "
-                    + "com 'docker exec <contentor-da-api> getent hosts {}' e corrija com "
-                    + "'./scripts/docker-net-check.sh --fix'.", host);
+            log.error("Causa mais provável: o nome '{}' não se resolve por DNS a partir da API "
+                    + "(confirme REDIS_HOST e o DNS/saída do VPS; em Upstash o host termina em "
+                    + "*.upstash.io). Teste com 'getent hosts {}' dentro do contentor da API.",
+                    host, host);
         }
     }
 
