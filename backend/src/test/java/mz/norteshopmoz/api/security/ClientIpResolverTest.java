@@ -99,9 +99,9 @@ class ClientIpResolverTest {
 
     @Test
     void usaCabecalhoDaPlataformaQuandoOProxyEstaAutenticado() {
-        ClientIpResolver.configure(List.of(), "segredo-vercel", "X-Real-IP");
+        ClientIpResolver.configure(List.of(), "segredo-proxy", "X-Real-IP");
 
-        MockHttpServletRequest request = request("172.19.0.5", "1.2.3.4, 66.241.124.81", "segredo-vercel");
+        MockHttpServletRequest request = request("172.19.0.5", "1.2.3.4, 66.241.124.81", "segredo-proxy");
         request.addHeader("X-Real-IP", "203.0.113.55");
 
         assertThat(ClientIpResolver.resolve(request)).isEqualTo("203.0.113.55");

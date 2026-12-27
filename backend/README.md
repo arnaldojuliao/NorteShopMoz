@@ -16,7 +16,7 @@ Todos os preços são em **Metical (MT)** e o conteúdo é 100% em português.
 | Linguagem   | Java 21                                               |
 | Base dados  | PostgreSQL 16 gerido no Supabase (JPA / Hibernate, JSONB) |
 | Cache       | Redis 7 gerido no Upstash (Spring Cache, TTL 15 min, TLS) |
-| Segurança   | Spring Security + JWT (jjwt 0.12, BCrypt)             |
+| Segurança   | Spring Security + JWT local (jjwt 0.12, BCrypt) / validação de access tokens Supabase Auth via JWKS |
 | Build       | Maven 3.9+ (`mvnw` incluído)                          |
 | Infra       | Docker Compose (só API; Supabase + Upstash externos)  |
 
@@ -57,8 +57,14 @@ backend/src/main/java/mz/norteshopmoz/api/
 │   └── SessionRevocationService.java # blacklist de sessões no Redis (logout)
 ├── service/
 │   ├── CatalogService.java           # catálogo @Cacheable (Redis), createProduct, reviews
+│   ├── CategoryService.java          # árvore de categorias (3 níveis), DTOs, produtos/filtros
+│   ├── AdminCategoryService.java     # CRUD admin, validação de ciclos/níveis, reordenação
+│   ├── CategoryHierarchyResolver.java# subárvores/paths (evita N+1 e ciclos)
+│   ├── CollectionCatalog / CollectionService.java # coleções dinâmicas (Só para você/Novidades/Em promoção)
 │   ├── ProductQuery / ProductSpecifications.java  # filtros/ordenação/pesquisa
-│   ├── OrderService.java             # pedidos (recalcula totais; timeline de estado)
+│   ├── OrderService.java             # criação de pedidos (recalcula totais)
+│   ├── OrderLifecycleService.java    # cancelamento, timeline, expiração e link de pagamento
+│   ├── OrderQueryService.java        # leituras, paginação, estatísticas e export CSV
 │   ├── OrderIdempotencyService.java  # anti duplo-submit (Idempotency-Key)
 │   ├── PaymentService.java           # registo/validação dos métodos de pagamento
 │   ├── PaymentGateway.java           # contrato de cobrança (interface extensível)
@@ -70,8 +76,11 @@ backend/src/main/java/mz/norteshopmoz/api/
 │   ├── EmailService.java             # Resend (verificação, reset, pedidos, newsletter)
 │   └── CloudinaryService.java        # upload de imagens (fallback local em dev)
 └── web/
-    ├── CatalogController.java        # GET /api/products…, categories, reviews (GET+POST)
-    ├── OrderController.java          # /api/orders (guest checkout) + admin
+    ├── CatalogController.java        # GET /api/products…, reviews (GET+POST)
+    ├── CategoryController.java       # /api/categories (árvore, slug/id, filhos, produtos, pesquisa)
+    ├── AdminCategoryController.java  # /api/admin/categories (CRUD, status, reorder)
+    ├── OrderController.java          # /api/orders (checkout autenticado) + admin
+    ├── OrderCancelController.java    # DELETE /api/orders/{id} (dono ou admin)
     ├── AuthController.java           # /api/auth/register, /login, /me, verify/reset…
     ├── CartController.java           # /api/cart (token ou X-Guest-Id)
     ├── FavoritesController.java      # /api/favorites
@@ -96,7 +105,7 @@ A base de dados é PostgreSQL gerido no **Supabase** (`DB_URL`, Session Pooler
 `:5432`) e o Redis é **Upstash** (`REDIS_HOST/PORT/USERNAME/PASSWORD`, TLS
 obrigatório). Não há contentores locais `db`/`redis` no `docker-compose.yml`.
 A API fica em `http://localhost:8080`.
-Na primeira subida o `DataSeeder` semeia **10 categorias, 44 produtos e 88 avaliações**
+Na primeira subida o `DataSeeder` semeia **489 categorias (23 principais + 284 subcategorias + 182 de 3.º nível), 126 produtos e 252 avaliações** (produtos p-109..p-126 com etiquetas variadas: Mais vendido, Oferta limitada, descontos de 20% a 50%, Oferta especial, Novidade, Tendência e sem etiqueta)
 a partir de `backend/src/main/resources/seed/catalog.json` (gerado do catálogo real do frontend).
 
 ### Opção 2 — Desenvolvimento local
@@ -134,12 +143,22 @@ cd backend && mvn -B -DskipTests package
 | `CACHE_REDIS_HOST/PORT/USERNAME/PASSWORD/DATABASE/SSL` | vazio               | Cache opcional numa 2ª base Upstash (vazio = ligação principal; database `0`, TLS) |
 | `JWT_SECRET`            | valor de dev (⚠️ trocar em produção, ≥32 chars)| Chave de assinatura HS256              |
 | `JWT_EXPIRATION`        | `3600` (1 hora)                                 | Validade do access token em segundos; a sessão longa é suportada pelo refresh token (`JWT_REFRESH_EXPIRATION`, 30 dias). Os tokens viajam apenas em cookies HttpOnly |
+| `SUPABASE_URL`          | vazio                                           | **Opcional**: URL do projeto Supabase Auth (`https://<ref>.supabase.co`). Vazio = validação de tokens Supabase desligada (modo legado de cookies/JWT local). Ativa a validação via JWKS |
+| `SUPABASE_JWKS_URL`     | `<SUPABASE_URL>/auth/v1/.well-known/jwks.json`  | **Opcional**: endpoint JWKS das chaves públicas de assinatura do Supabase |
+| `SUPABASE_ISSUER`       | `<SUPABASE_URL>/auth/v1`                        | **Opcional**: valor esperado no claim `iss` dos access tokens Supabase |
+| `SUPABASE_JWT_AUDIENCE` | `authenticated`                                 | **Opcional**: valor esperado no claim `aud` dos access tokens Supabase |
+| `SUPABASE_SERVICE_ROLE_KEY` | vazio                                       | **Reservada** para operações administrativas futuras no backend. Secreta; nunca no frontend |
 | `CORS_ALLOWED_ORIGINS`  | `http://localhost:3000`                        | Origens permitidas (vírgula separa)    |
 | `PAYMENTS_MODE`         | `simulated`                                    | Gateway de pagamentos (`simulated`/`live`) |
 | `PAYMENTS_API_KEY`      | —                                              | Token da PaySuite (obrigatório com `live`) |
 | `PAYMENTS_BASE_URL`     | `https://paysuite.tech/api/v1`                 | Raiz da API (`paysuite.test/api/v1` = sandbox) |
 | `PAYMENTS_WEBHOOK_SECRET` | —                                            | Assina as notificações (`X-Signature`)  |
 | `PAYMENTS_WEBHOOK_URL` / `PAYMENTS_RETURN_URL` | —                       | URLs públicos enviados em cada pagamento |
+| `WHATSAPP_PROVIDER`     | `generic`                                       | Canal WhatsApp: `generic` (POST `{to, message}`) ou `cloud` (WhatsApp Cloud API oficial da Meta) |
+| `WHATSAPP_API_URL` / `WHATSAPP_API_TOKEN` | —                             | Em `generic`: endpoint e Bearer opcional. Em `cloud`: `WHATSAPP_API_TOKEN` é o token da Meta; `WHATSAPP_API_URL` é opcional (substitui `https://graph.facebook.com`) |
+| `WHATSAPP_PHONE_NUMBER_ID` / `WHATSAPP_API_VERSION` | — / `v21.0`           | Modo `cloud`: ID do número (Meta → WhatsApp → API Setup) e versão do Graph API |
+| `WHATSAPP_TEMPLATE_NAME` / `WHATSAPP_TEMPLATE_LANGUAGE` | — / `pt_PT`         | Modo `cloud`: template aprovado com `{{1}}` (mensagens fora da janela de 24h); vazio = texto livre |
+| `WHATSAPP_ADMIN_PHONE`  | —                                              | Número do admin (só dígitos, com indicativo) para avisos de pedidos sem link de pagamento |
 
 ---
 
@@ -153,7 +172,30 @@ Envelope de resposta (igual ao frontend `ApiResponse`):
 { "error": "mensagem" }                // erros (400/401/404/409/500)
 ```
 
+### Categorias e coleções — público
+
+**`GET /api/categories`** → raízes ativas (contrato legado com `productCount` agregado da subárvore).
+**`GET /api/categories/tree`** → árvore completa (níveis 1–3) + coleções dinâmicas.
+**`GET /api/categories/slug/{slug}`** e **`GET /api/categories/{id|slug}`** → categoria (UUID público ou slug; inclui `path`/breadcrumb e filhos).
+**`GET /api/categories/{id}/children`** → subcategorias/filhos diretos.
+**`GET /api/categories/{id}/products?page=&size=&sort=&q=&minPrice=&maxPrice=&brand=`** → produtos paginados da categoria (inclui toda a subárvore ativa) ou da coleção.
+**`GET /api/categories/search?q=`** → sugestões de categorias por nome.
+
+Coleções dinâmicas (não são categorias tradicionais; `collection: true` na árvore): `so-para-voce`, `novidades`, `em-promocao` e respetivas subcoleções — resolvidas por regras (`CollectionCatalog`/`CollectionService`) sobre os produtos (novos nos últimos `CATALOG_NEW_DAYS`, promoções/percentagem de desconto, stock baixo, ordenação por vendas/avaliação).
+
+### Categorias — administração (role ADMIN)
+
+- `GET /api/admin/categories` — lista plana (inclui inativas e coleções dinâmicas).
+- `POST /api/admin/categories` — cria (valida `parentSlug`, nível máximo 3, slug único).
+- `PUT /api/admin/categories/{id}` — edita; move de pai (bloqueia ciclos e profundidade > 3).
+- `PATCH /api/admin/categories/{id}/status` — ativa/desativa (`{ "active": false }`).
+- `PATCH /api/admin/categories/reorder` — reordena (`{ "items": [{ "slug": "...", "displayOrder": 0 }] }`).
+- `DELETE /api/admin/categories/{id}` — apaga só se não tiver filhos nem produtos (use `status` para desativar).
+
+A migração **V17** adiciona `public_id`, `parent_slug`, `level`, `display_order`, `active`, `featured`, `collection`, `created_at`, `updated_at` e integridade referencial. O seed `seed/category-tree.json` (20 raízes reais + 284 subcategorias + 182 de 3.º nível; mais as 3 coleções dinâmicas) é idempotente e nunca sobrescreve alterações do admin.
+
 ### Catálogo — público
+
 
 **`GET /api/products`** — lista com filtros e ordenação. `meta.total` é sempre o **nº total de correspondências** (mesmo com `limit`).
 
@@ -215,10 +257,52 @@ não consegue ler os cookies; o cliente HTTP envia-os automaticamente com
 > browser (curl/Postman), use `--cookie-jar`/`-b` ou o header `Authorization: Bearer <jwt>`
 > (aceite como alternativa). Sem sessão → `401 {"error":"Não autenticado…"}`.
 
+#### Supabase Auth (opcional)
+
+Com `SUPABASE_URL` (ou `SUPABASE_JWKS_URL`) definido, o backend aceita também
+access tokens emitidos pelo **Supabase Auth** no header
+`Authorization: Bearer <access_token>`:
+
+- **Validação**: `SupabaseJwtService` obtém as chaves públicas do JWKS do
+  projeto e valida assinatura, `exp`, `iss` (`<SUPABASE_URL>/auth/v1` por
+  omissão) e `aud` (`authenticated` por omissão). São usadas chaves
+  assimétricas (RS256/ES256) do Supabase; o segredo simétrico legado (HS256) não
+  é aceite neste caminho. Falhas de rede/JWKS tratam o pedido como anónimo
+  (`401`) sem derrubar a API.
+- **Resolução para `public.users`**: `SupabaseUserService` procura primeiro a
+  linha local com `id = sub` (conta provisionada/trigger) e, em fallback, por
+  email (contas legadas, ex.: admin semeado). Se não existir, provisiona uma
+  conta `CUSTOMER` com `id = sub` e `password_hash = NULL`. O estado local é
+  lido com cache curta (30 s); `AdminUserService` invalida-a ao mudar role ou
+  bloquear.
+- **Regras locais**: a `role` e o `banned` vêm sempre de `public.users`, não do
+  token. Uma conta bloqueada recebe
+  `403 {"error":"Esta conta está bloqueada. Contacte o suporte."}`. A conta
+  local mantém as FKs de pedidos/favoritos/moradas existentes.
+- **CSRF e precedência**: um Bearer Supabase sem sessão de cookie legacy válida
+  fica isento de CSRF (não há credenciais ambientes de cookie); se existir
+  cookie `nsm_at`/`nsm_rt` válido, o cookie continua a ter precedência e o CSRF
+  é exigido. Um Bearer JWT local legado mantém o contrato de exigir CSRF nas
+  escritas. O rate limit usa o `sub` do token Supabase como identidade (em
+  fallback para IP).
+- **Migração V15** (`V15__supabase_auth_sync.sql`): torna `password_hash`
+  anulável, instala triggers `AFTER INSERT/UPDATE` em `auth.users` (quando o
+  schema existe) para espelhar o perfil em `public.users` e faz backfill das
+  contas já existentes. Contas locais com o mesmo email mantêm o `id` local,
+  `role`, `banned`, preferências e password; o trigger nunca bloqueia o
+  registo no Supabase (erros ficam em WARNING e o backend provisiona no primeiro
+  pedido autenticado). O login local legado recusa contas com
+  `password_hash IS NULL`.
+- `SUPABASE_SERVICE_ROLE_KEY` está reservada para operações administrativas
+  futuras; não é usada no fluxo de autenticação atual nem deve ser exposta ao
+  frontend.
+
 ### Pedidos
 
-**`POST /api/orders`** → 201 — **público (guest checkout)**: o checkout do frontend não exige login.
-Se vier `Authorization: Bearer`, o pedido fica associado ao utilizador.
+**`POST /api/orders`** → 201 — **autenticado**: o checkout exige conta de cliente
+(cookie HttpOnly ou `Authorization: Bearer`), e o pedido fica associado ao
+utilizador autenticado. Com sessão de cookie, a escrita exige CSRF
+(`X-CSRF-Token`); clientes com Bearer ficam isentos (não são suscetíveis a CSRF).
 
 **Métodos de pagamento aceites**: M-Pesa, e-Mola, mKesh e cartão Visa/Mastercard
 (rótulos ou aliases em inglês). Todos são **pagos online** e passam pelo gateway:
@@ -262,7 +346,7 @@ Os totais são **sempre recalculados no servidor a partir do catálogo** — os 
 
 Um item com id/slug fora do catálogo → `400`. O ID do pedido é aleatório de alta entropia
 (`NSM-` + 12 caracteres) — hoje o frontend guarda os pedidos em `localStorage`; na API,
-pedidos de convidados não aparecem na lista de nenhum utilizador e só são consultáveis por ID.
+pedidos sem conta (legado) só são consultáveis por ID + prova de contacto (email/telefone).
 
 ```json
 {
@@ -283,11 +367,14 @@ Resposta: `{ "data": { ..., "status": "Pagamento confirmado", "paymentReference"
 
 **`GET /api/orders`** → pedidos do utilizador → `{ "data": [...] }` (autenticado)
 **`GET /api/orders/{id}`** → um pedido — **público por ID** (IDs de alta entropia
-`NSM-…`): permite acompanhar o estado de um pedido de convidado sem conta.
+`NSM-…`): pedidos ligados a um utilizador exigem ser o dono (ou admin); pedidos
+sem conta (legado) exigem prova de contacto (`?email=` ou telefone).
 Pedidos ligados a um utilizador exigem ser o dono (senão 401).
 
-O pedido guarda `status` inicial **"Pedido recebido"** e segue a timeline do frontend:
-`Pedido recebido → Pagamento confirmado → Em preparação → Enviado → Em trânsito → Entregue`.
+Os pedidos pagos online nascem em **"Aguarda pagamento"** e só passam a
+"Pagamento confirmado" quando o webhook assinado o confirma. A timeline é
+`Aguarda pagamento → Pedido recebido → Pagamento confirmado → Em preparação →
+Enviado → Em trânsito → Entregue` (mais `Cancelado`, terminal).
 
 **`PATCH /api/orders/{id}/status`** → transição de estado (**admin apenas**) → `{ "data": { "id", "status", … } }`
 
@@ -329,8 +416,8 @@ recente ao mais antigo →
 
 **`DELETE /api/orders/{id}`** → cancela o pedido (**dono ou admin**) → `{ "data": { …, "status": "Cancelado" } }`
 
-- Pede **autenticação** (`Authorization: Bearer`): pedidos de convidado só são
-  canceláveis por um admin (sem conta não há dono a validar).
+- Pede **autenticação** (`Authorization: Bearer` ou cookie): pedidos sem conta
+  (legado) só são canceláveis por um admin (sem conta não há dono a validar).
 - Um pedido já **entregue** ou **cancelado** → 400; pedido inexistente → 404;
   outro cliente → 403.
 - Repõe o **stock** e ajusta o contador `sold` de cada item, e envia o email de
@@ -554,7 +641,7 @@ node --input-type=module -e "import { products } from './src/lib/data/products.t
   `specs[]` (JSONB), `badges[]`, `featured`, `bestseller`, `isNew`, `dealOfDay`,
   `variants[]` (JSONB), `deliveryDays[]` (JSONB), `freeShipping`, `tags[]`
 - **Review** — `product` (FK), `author`, `rating`, `date` (Instant), `title`, `comment`, `verified`
-- **UserAccount** — `id` (UUID), `email` (único), `password` (BCrypt), `fullName`, `phone`, `role` (`CUSTOMER` | `ADMIN`)
+- **UserAccount** — `id` (UUID; gerado localmente ou igual ao `sub` do Supabase Auth), `email` (único), `password_hash` (BCrypt, **nullable** para contas só Supabase), `fullName`, `phone`, `avatar`, `emailVerified`, `authProvider`, `role` (`CUSTOMER` | `ADMIN`), `banned`, preferências de notificação. A linha local é a fonte de verdade de role/bloqueio e mantém as FKs de pedidos/favoritos/moradas
 - **Order / OrderItem / OrderAddress** — itens com snapshot de preço/nome/imagem,
   endereço, `paymentMethod`, `status`, `date` (Instant), `paymentReference`
   (referência da cobrança online — null se o gateway não a devolveu),
@@ -594,10 +681,10 @@ node backend/scripts/validate-api.mjs
 API_BASE=http://localhost:8080 node backend/scripts/validate-api.mjs
 ```
 
-> O script valida **117 verificações** de ponta a ponta: catálogo (filtros,
+> O script valida **115 verificações** de ponta a ponta: catálogo (filtros,
 > pesquisa, ordenação, limit), categorias, reviews (GET + submissão), JWT
-> (registo/login/me), favoritos, carrinho, pedidos (totais recalculados, guest
-> checkout, isolamento por utilizador), **pagamentos online** (M-Pesa, e-Mola e
+> (registo/login/me), favoritos, carrinho, pedidos (totais recalculados, checkout
+> autenticado, isolamento por utilizador), **pagamentos online** (M-Pesa, e-Mola e
 > cartão — referência, estado inicial e validações), transições admin da timeline,
 > **newsletter** e **endereços**. Corra-o **duas vezes seguidas** para exercitar a
 > leitura do cache Redis na 2ª execução.

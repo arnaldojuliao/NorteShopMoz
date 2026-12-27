@@ -22,11 +22,10 @@ import org.springframework.transaction.annotation.Transactional;
  * Leitura de pedidos: histórico do cliente, paginação do painel, consulta
  * individual, estatísticas de vendas e linhas do export CSV.
  *
- * <p>Extraído do {@code OrderService}, que acumulava escrita (checkout,
- * cancelamento, transições de estado, reposição de stock, emails) e leitura —
- * 956 linhas em que metade não toca no stock nem cobra nada. Separados, o
- * contrato fica mais claro: quem escreve injecta o {@link OrderService}, quem só
- * mostra injecta este.</p>
+ * <p>Extraído do {@code OrderService}: o checkout/cancelamento/transições vivem
+ * no {@link OrderService} e no {@link OrderLifecycleService}; aqui fica só a
+ * leitura — histórico do cliente, paginação do painel, consulta individual,
+ * estatísticas de vendas e linhas do export CSV.</p>
  *
  * <p>Tudo aqui é {@code readOnly}: nada deste serviço altera um pedido.</p>
  */
@@ -51,12 +50,7 @@ public class OrderQueryService {
      * Estados que contam como receita (pagamento já confirmado). Cancelado e
      * "Pedido recebido" ficam de fora — o pagamento ainda pode não acontecer.
      */
-    private static final List<OrderStatus> REVENUE_STATUSES = List.of(
-            OrderStatus.PAGAMENTO_CONFIRMADO,
-            OrderStatus.EM_PREPARACAO,
-            OrderStatus.ENVIADO,
-            OrderStatus.EM_TRANSITO,
-            OrderStatus.ENTREGUE);
+    private static final List<OrderStatus> REVENUE_STATUSES = OrderStatus.paidStatuses();
 
     /** Teto de linhas do export — protege a memória de um período sem limites. */
     public static final int MAX_EXPORT_ROWS = 10_000;

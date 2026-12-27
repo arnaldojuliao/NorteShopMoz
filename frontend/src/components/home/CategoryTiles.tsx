@@ -1,40 +1,46 @@
-import Image from "next/image";
+"use client";
+
+import { useMemo } from "react";
 import Link from "next/link";
-import { navCategories } from "@/lib/nav-categories";
+import { ProductImage } from "@/components/product/ProductImage";
+import { useCategories } from "@/context/CategoriesContext";
+import { categoryHref } from "@/lib/categories";
+import type { Category } from "@/lib/types";
 
 /**
- * Carril visual de categorias da homepage — círculos (estilo «stories»):
- * foto redonda da categoria com o nome por baixo.
- *
- * Usa a MESMA taxonomia do `/categorias` (`navCategories`) — os 17 destinos
- * (3 vistas + 14 departamentos reais) — para a navegação ser editada num sítio
- * só. Scroll horizontal, sem barra visível.
- *
- * O `id="categorias-home"` é o gatilho da faixa do cabeçalho: o `CategoryStrip`
- * fica oculto no topo da home e só entra quando esta secção é ultrapassada
- * pelo scroll (ver componente).
+ * Carril visual de categorias da homepage — círculos («stories») com as
+ * categorias principais, cada um ligado à respetiva página de categoria.
  */
-export function CategoryTiles() {
+export function CategoryTiles({ categories }: { categories: Category[] }) {
+  const { tree: liveTree } = useCategories();
+  const list = useMemo(() => {
+    const hasChildren = (nodes: Category[]) => nodes.some((c) => (c.children?.length ?? 0) > 0);
+    return hasChildren(liveTree) ? liveTree : categories;
+  }, [liveTree, categories]);
+
+  if (list.length === 0) return null;
+
   return (
     <section id="categorias-home" aria-label="Categorias" className="container-nsm scroll-mt-24">
       <ul className="no-scrollbar flex gap-3 overflow-x-auto pb-1 sm:gap-4">
-        {navCategories.map((cat) => (
+        {list.map((cat) => (
           <li key={cat.slug} className="shrink-0">
             <Link
-              href={cat.primaryHref}
+              href={categoryHref(cat)}
               className="group flex w-[4.5rem] flex-col items-center gap-1.5 sm:w-24"
               title={cat.name}
             >
               <span className="relative block size-[4.5rem] overflow-hidden rounded-full border border-slate-200/70 bg-surface shadow-card transition-all duration-200 group-hover:-translate-y-0.5 group-hover:shadow-card-hover sm:size-24">
-                <Image
+                <ProductImage
                   src={cat.image}
                   alt=""
                   fill
                   sizes="96px"
-                  className="object-cover transition-transform duration-300 group-hover:scale-105"
+                  label={cat.name}
+                  imgClassName="object-cover transition-transform duration-300 group-hover:scale-105"
                 />
               </span>
-              <span className="w-full truncate text-center text-[11px] font-semibold text-slate-700 transition-colors group-hover:text-primary-700 sm:text-xs">
+              <span className="line-clamp-2 w-full text-center text-[11px] font-semibold leading-tight text-slate-700 transition-colors group-hover:text-primary-700 sm:text-xs">
                 {cat.name}
               </span>
             </Link>

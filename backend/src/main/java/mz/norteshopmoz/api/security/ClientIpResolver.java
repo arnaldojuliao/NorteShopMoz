@@ -21,7 +21,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
  *       acrescentado pelo proxy. (O nginx do projeto também sobrescreve o header
  *       com {@code $remote_addr}.)</li>
  *   <li>Quando a plataforma/proxy define um cabeçalho de IP de cliente próprio
- *       (ex.: {@code X-Real-IP} enviado pela Vercel), esse cabeçalho é usado
+ *       (ex.: {@code X-Real-IP} enviado pelo proxy), esse cabeçalho é usado
  *       <strong>depois</strong> de o proxy ser considerado fidedigno. Sem essa
  *       confiança, um cliente que alcance a API diretamente podia forjá-lo.</li>
  * </ul>

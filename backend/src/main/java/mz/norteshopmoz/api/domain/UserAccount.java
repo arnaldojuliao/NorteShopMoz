@@ -2,12 +2,11 @@ package mz.norteshopmoz.api.domain;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
-import jakarta.persistence.GeneratedValue;
-import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.PrePersist;
 import jakarta.persistence.Table;
 import java.time.Instant;
+import java.util.UUID;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Getter;
@@ -24,8 +23,14 @@ import lombok.Setter;
 @AllArgsConstructor
 public class UserAccount {
 
+    /**
+     * Identificador local (UUID em texto). É gerado em {@link #prePersist()}
+     * quando não vem preenchido — contas provisionadas pelo Supabase Auth
+     * mantêm o {@code auth.users.id} para o espelho local ser 1:1. Manter
+     * varchar(255) preserva a compatibilidade com pedidos/favoritos/moradas
+     * antigos, que guardam o id como string.
+     */
     @Id
-    @GeneratedValue(strategy = GenerationType.UUID)
     private String id;
 
     @Column(nullable = false, unique = true, length = 150)
@@ -87,7 +92,12 @@ public class UserAccount {
     @Column
     private Instant resetTokenExpiry;
 
-    @Column(nullable = false, length = 100)
+    /**
+     * Hash BCrypt da palavra-passe local (fluxo legado). Fica {@code null}
+     * nas contas geridas pelo Supabase Auth, onde a credencial vive no
+     * fornecedor de identidade e não há password local.
+     */
+    @Column(length = 100)
     private String passwordHash;
 
     @Column(nullable = false, updatable = false)
@@ -144,6 +154,9 @@ public class UserAccount {
 
     @PrePersist
     public void prePersist() {
+        if (id == null || id.isBlank()) {
+            id = UUID.randomUUID().toString();
+        }
         if (createdAt == null) {
             createdAt = Instant.now();
         }

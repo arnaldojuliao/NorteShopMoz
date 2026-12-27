@@ -57,7 +57,7 @@ public class CsrfProtectionFilter extends OncePerRequestFilter {
 
     /**
      * Isentos apenas quando o pedido é <strong>anónimo</strong> (convidado): o
-     * checkout de convidado e o carrinho de convidado não têm sessão e não podem
+     * checkout e o carrinho de convidado não têm sessão e não podem
      * apresentar token CSRF.
      *
      * <p>Um pedido AUTENTICADO ao mesmo path (ex.: {@code PUT /api/cart} com
@@ -66,7 +66,7 @@ public class CsrfProtectionFilter extends OncePerRequestFilter {
      * autenticados ficavam sem proteção CSRF.</p>
      */
     private static final Set<String> GUEST_EXEMPT_PATHS = Set.of(
-            "/api/orders",                   // POST (guest checkout) - usa Idempotency-Key
+            "/api/orders",                   // POST autenticado (Bearer isento de CSRF) - Idempotency-Key
             "/api/orders/validate-coupon",   // público (convidado valida cupão)
             "/api/cart"                      // PUT (guest cart) - usa X-Guest-Id
     );
@@ -76,7 +76,11 @@ public class CsrfProtectionFilter extends OncePerRequestFilter {
             "/api/auth/me",
             "/api/auth/verify-email-code",   // autenticado + altera estado da conta
             "/api/auth/resend-verification", // idem (envia email)
-            "/api/orders/",
+            // /api/orders (checkout autenticado) e subpaths. Antes só "/api/orders/"
+            // estava na lista: o POST exacto com sessão de cookie não validava o
+            // token CSRF. Clientes só com Bearer continuam isentos (não há cookie
+            // de sessão ambiente que um site terceiro possa enviar).
+            "/api/orders",
             "/api/returns",
             "/api/cart",
             "/api/favorites",
@@ -113,6 +117,24 @@ public class CsrfProtectionFilter extends OncePerRequestFilter {
                 filterChain.doFilter(request, response);
                 return;
             }
+        }
+
+        // Pedidos com Authorization: Bearer Supabase não usam credenciais
+        // ambientes de cookie — um site terceiro não consegue definir o
+        // cabeçalho Authorization cross-origin. Ficam isentos de CSRF desde que
+        // não exista sessão de cookie legacy válida (essa continua a exigir
+        // X-CSRF-Token). Cobre /api/auth/me, /api/favorites, /api/addresses,
+        // /api/admin, etc. no frontend com Supabase.
+        //
+        // Um Bearer JWT local (legado) NÃO é isento: mantém o contrato
+        // histórico de exigir o double-submit nas escritas (ver
+        // OrderPaymentLinkEndpointTest).
+        String bearer = bearerToken(request);
+        if (bearer != null
+                && !isLegacyAccessToken(bearer)
+                && !hasValidSessionCookie(request)) {
+            filterChain.doFilter(request, response);
+            return;
         }
 
         // Isenção só para convidados: sem sessão de COOKIE válida não há token
@@ -167,6 +189,30 @@ public class CsrfProtectionFilter extends OncePerRequestFilter {
         }
         try {
             return "access".equals(jwtService.parseClaims(token).get("typ", String.class));
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** Valor do header {@code Authorization: Bearer <token>} ou {@code null}. */
+    private static String bearerToken(HttpServletRequest request) {
+        String header = request.getHeader("Authorization");
+        if (header == null || !header.startsWith("Bearer ")) {
+            return null;
+        }
+        String token = header.substring(7).trim();
+        return token.isEmpty() ? null : token;
+    }
+
+    /**
+     * O bearer é um access token do JWT local (legado HS256)? Tokens de outro
+     * emissor (ex.: Supabase, RS256/ES256) lançam exceção ao validar aqui e não
+     * são considerados legados.
+     */
+    private boolean isLegacyAccessToken(String token) {
+        try {
+            var claims = jwtService.parseClaims(token);
+            return claims != null && "access".equals(claims.get("typ", String.class));
         } catch (Exception e) {
             return false;
         }

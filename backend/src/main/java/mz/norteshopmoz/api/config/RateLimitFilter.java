@@ -14,6 +14,7 @@ import org.springframework.web.filter.OncePerRequestFilter;
 import java.io.IOException;
 import mz.norteshopmoz.api.security.ClientIpResolver;
 import mz.norteshopmoz.api.security.JwtService;
+import mz.norteshopmoz.api.security.SupabaseJwtService;
 
 /**
  * Filtro de rate limiting aplicado antes da autenticação (CSRF, JWT).
@@ -26,8 +27,8 @@ import mz.norteshopmoz.api.security.JwtService;
  *       {@code LoginAttemptService}, este limite é a segunda barreira);</li>
  *   <li>restantes {@code /api/**} com sessão → bucket {@code api} por
  *       <strong>conta</strong> ({@code uid} do JWT), não por IP;</li>
- *   <li>restantes {@code /api/**} anónimos (checkout de convidado, carrinho,
- *       cupão) → bucket {@code anon-api} por IP, com um limite
+ *   <li>restantes {@code /api/**} anónimos (carrinho de convidado, cupão,
+ *       catálogo) → bucket {@code anon-api} por IP, com um limite
  *       <strong>generoso</strong>;</li>
  *   <li>leituras (GET/HEAD) externas → bucket {@code safe}, também generoso.</li>
  * </ul>
@@ -49,11 +50,14 @@ public class RateLimitFilter extends OncePerRequestFilter {
     private final RateLimiter rateLimiter;
     private final JwtCookieService jwtCookieService;
     private final JwtService jwtService;
+    private final SupabaseJwtService supabaseJwtService;
 
-    public RateLimitFilter(RateLimiter rateLimiter, JwtCookieService jwtCookieService, JwtService jwtService) {
+    public RateLimitFilter(RateLimiter rateLimiter, JwtCookieService jwtCookieService,
+            JwtService jwtService, SupabaseJwtService supabaseJwtService) {
         this.rateLimiter = rateLimiter;
         this.jwtCookieService = jwtCookieService;
         this.jwtService = jwtService;
+        this.supabaseJwtService = supabaseJwtService;
     }
 
     /** Bucket (configuração + chave) a usar para um pedido. */
@@ -162,7 +166,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
             if (userId != null) {
                 return new Bucket("api", "api:u:" + userId);
             }
-            // Sem sessão: checkout de convidado, carrinho de convidado, cupão.
+            // Sem sessão: carrinho de convidado, cupão, catálogo.
             // Não há identidade estável, por isso o limite é por IP — mas
             // deliberadamente alto para sobreviver a um IP partilhado (CGNAT).
             return new Bucket("anon-api", "anon-api:ip:" + ip);
@@ -190,26 +194,39 @@ public class RateLimitFilter extends OncePerRequestFilter {
      * cai no bucket por IP: nunca transforma um pedido inválido em ilimitado.</p>
      */
     private String authenticatedUserId(HttpServletRequest request) {
-        try {
-            String token = jwtCookieService.getAccessToken(request).orElse(null);
-            if (token == null) {
-                String header = request.getHeader("Authorization");
-                if (header != null && header.startsWith("Bearer ")) {
-                    token = header.substring(7);
-                }
+        String bearer = null;
+        String header = request.getHeader("Authorization");
+        if (header != null && header.startsWith("Bearer ")) {
+            bearer = header.substring(7).trim();
+            if (bearer.isEmpty()) {
+                bearer = null;
             }
-            if (token == null || token.isBlank()) {
-                return null;
-            }
-            var claims = jwtService.parseClaims(token);
-            if (!"access".equals(claims.get("typ", String.class))) {
-                return null;
-            }
-            String uid = claims.get("uid", String.class);
-            return uid == null || uid.isBlank() ? null : uid;
-        } catch (Exception e) {
-            // Token ausente/inválido/expirado → trata-se como anónimo.
-            return null;
         }
+        String token = jwtCookieService.getAccessToken(request).orElse(null);
+        if (token == null) {
+            token = bearer;
+        }
+        if (token != null && !token.isBlank()) {
+            try {
+                var claims = jwtService.parseClaims(token);
+                if ("access".equals(claims.get("typ", String.class))) {
+                    String uid = claims.get("uid", String.class);
+                    if (uid != null && !uid.isBlank()) {
+                        return uid;
+                    }
+                }
+            } catch (Exception e) {
+                // Pode ser um access token Supabase (assinatura diferente).
+            }
+        }
+        // Access token Supabase: bucket por `sub` (estável) em vez de IP. A
+        // validação completa (role/ban) continua no JwtAuthenticationFilter.
+        if (bearer != null) {
+            var identity = supabaseJwtService.validate(bearer);
+            if (identity.isPresent()) {
+                return identity.get().sub();
+            }
+        }
+        return null;
     }
 }

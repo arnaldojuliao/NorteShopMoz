@@ -72,7 +72,7 @@ export function OrderTracking({ id, email }: { id: string; email?: string }) {
     }
     if (hasLink && !linkSeen.current) {
       linkSeen.current = true;
-      notify("O seu link de pagamento está pronto — já pode pagar ✅");
+      notify("O seu link de pagamento está pronto — já pode pagar");
       const url = order.checkoutUrl;
       if (isProviderPaymentLink(url)) {
         // queueMicrotask: o projeto evita setState síncrono dentro de efeitos

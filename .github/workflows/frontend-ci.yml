@@ -1,11 +1,10 @@
-# NorteShopMoz - Frontend CI/CD (Vercel Deploy)
+# NorteShopMoz - Frontend CI
 #
-# Required GitHub Secrets:
-# - VERCEL_TOKEN (vercel login → vercel tokens create)
-# - VERCEL_ORG_ID (vercel inspect <deployment> --scope <team> → orgId)
-# - VERCEL_PROJECT_ID (vercel inspect <deployment> → projectId)
+# Lint, testes, build e análise de segurança do frontend. O deploy é feito na
+# VPS via `./deploy.sh prod` (docker-compose.prod.yml) — não há deploy
+# automático para PaaS.
 #
-# Environment Variables (configured in Vercel Dashboard, not here):
+# Environment Variables (build em CI):
 # - NEXT_PUBLIC_API_BASE_URL
 # - NEXT_PUBLIC_API_URL
 # - NEXT_PUBLIC_APP_URL
@@ -16,7 +15,7 @@
 # - NEXT_PUBLIC_SUPPORT_PHONE
 # - NEXT_PUBLIC_SUPPORT_EMAIL
 
-name: Frontend - CI & Deploy Vercel
+name: Frontend - CI
 
 "on":
   push:
@@ -148,42 +147,3 @@ jobs:
         if: always() && hashFiles('frontend/trivy-results.sarif') != ''
         with:
           sarif_file: 'frontend/trivy-results.sarif'
-
-  # ═══════════════════════════════════════════════════════════════════════════
-  # DEPLOY VERCEL (apenas em push para main)
-  # ═══════════════════════════════════════════════════════════════════════════
-  deploy:
-    name: Deploy to Vercel
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    needs: [test, security]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    permissions:
-      contents: read
-    env:
-      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
-      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Skip notice
-        if: env.VERCEL_TOKEN == '' || env.VERCEL_ORG_ID == '' || env.VERCEL_PROJECT_ID == ''
-        run: echo "VERCEL_TOKEN/VERCEL_ORG_ID/VERCEL_PROJECT_ID não configurados — deploy Vercel ignorado."
-
-      - name: Install Vercel CLI
-        if: env.VERCEL_TOKEN != '' && env.VERCEL_ORG_ID != '' && env.VERCEL_PROJECT_ID != ''
-        run: npm install -g vercel@latest
-
-      - name: Pull Vercel Environment Information
-        if: env.VERCEL_TOKEN != '' && env.VERCEL_ORG_ID != '' && env.VERCEL_PROJECT_ID != ''
-        run: vercel pull --yes --environment=production --token="$VERCEL_TOKEN"
-
-      - name: Build Project Artifacts
-        if: env.VERCEL_TOKEN != '' && env.VERCEL_ORG_ID != '' && env.VERCEL_PROJECT_ID != ''
-        run: vercel build --prod --token="$VERCEL_TOKEN"
-
-      - name: Deploy Project Artifacts to Vercel
-        if: env.VERCEL_TOKEN != '' && env.VERCEL_ORG_ID != '' && env.VERCEL_PROJECT_ID != ''
-        run: vercel deploy --prebuilt --prod --token="$VERCEL_TOKEN"

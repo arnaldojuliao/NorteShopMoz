@@ -160,7 +160,7 @@ public class SecurityConfig {
         return (authentication, context) -> {
             HttpServletRequest request = context.getRequest();
             String ip = ClientIpResolver.resolve(request);
-            // Com CLIENT_IP_HEADER configurado (Fly/Vercel), o peer direto é
+            // Com CLIENT_IP_HEADER configurado (proxy de plataforma), o peer direto é
             // sempre o proxy privado da plataforma; o bypass por "rede interna"
             // deixaria /actuator/prometheus público. Nesse caso exige-se admin.
             if (ClientIpResolver.isPrivate(ip) && !ClientIpResolver.hasPlatformClientIpHeader()) {

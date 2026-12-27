@@ -83,12 +83,40 @@ export async function unbanUser(id: string): Promise<AdminUser> {
 
 /* ── Categorias ───────────────────────────────────────────────────────────── */
 
+export interface AdminCategoryPathRef {
+  slug: string;
+  name: string;
+}
+
 export interface AdminCategory {
+  id?: string;
   slug: string;
   name: string;
   emoji?: string | null;
   image?: string | null;
   description?: string | null;
+  parentSlug?: string | null;
+  level?: number;
+  displayOrder?: number;
+  active?: boolean;
+  featured?: boolean;
+  collection?: boolean;
+  productCount?: number;
+  path?: AdminCategoryPathRef[];
+  leaf?: boolean;
+}
+
+export interface CategoryPayload {
+  slug?: string;
+  name?: string;
+  emoji?: string;
+  icon?: string;
+  image?: string;
+  description?: string;
+  parentSlug?: string | null;
+  displayOrder?: number;
+  active?: boolean;
+  featured?: boolean;
 }
 
 export async function listAdminCategories(): Promise<AdminCategory[]> {
@@ -96,22 +124,46 @@ export async function listAdminCategories(): Promise<AdminCategory[]> {
   return data;
 }
 
-export async function createCategory(payload: Omit<AdminCategory, "slug"> & { slug?: string }) {
+export async function createCategory(payload: CategoryPayload): Promise<AdminCategory> {
   const { data } = await apiPost<{ data: AdminCategory }>("/api/admin/categories", payload);
   return data;
 }
 
-export async function updateCategory(slug: string, payload: Omit<AdminCategory, "slug">) {
+export async function updateCategory(
+  idOrSlug: string,
+  payload: CategoryPayload,
+): Promise<AdminCategory> {
   const { data } = await apiPut<{ data: AdminCategory }>(
-    `/api/admin/categories/${encodeURIComponent(slug)}`,
+    `/api/admin/categories/${encodeURIComponent(idOrSlug)}`,
     payload,
   );
   return data;
 }
 
-export async function deleteCategory(slug: string) {
+export async function setCategoryStatus(
+  idOrSlug: string,
+  active: boolean,
+): Promise<AdminCategory> {
+  const { data } = await apiPatch<{ data: AdminCategory }>(
+    `/api/admin/categories/${encodeURIComponent(idOrSlug)}/status`,
+    { active },
+  );
+  return data;
+}
+
+export async function reorderCategories(
+  items: { slug: string; displayOrder: number }[],
+): Promise<AdminCategory[]> {
+  const { data } = await apiPatch<{ data: AdminCategory[] }>(
+    "/api/admin/categories/reorder",
+    { items },
+  );
+  return data;
+}
+
+export async function deleteCategory(idOrSlug: string) {
   const { data } = await apiDelete<{ data: { deleted: boolean } }>(
-    `/api/admin/categories/${encodeURIComponent(slug)}`,
+    `/api/admin/categories/${encodeURIComponent(idOrSlug)}`,
   );
   return data;
 }

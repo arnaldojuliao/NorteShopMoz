@@ -330,7 +330,11 @@ public class AuthService {
                     auditService.logAuthEvent(AuditService.AuthEvent.LOGIN_FAILURE, email, clientIp, userAgent, false, "User not found");
                     return ApiException.unauthorized("Credenciais inválidas");
                 });
-        if (!passwordEncoder.matches(request.password(), user.getPasswordHash())) {
+        // Contas Supabase não têm password local (passwordHash null): o login
+        // por credenciais locais recusa-as como credenciais inválidas.
+        String passwordHash = user.getPasswordHash();
+        if (passwordHash == null || passwordHash.isBlank()
+                || !passwordEncoder.matches(request.password(), passwordHash)) {
             loginAttemptService.recordFailure(clientIp, email);
             auditService.logAuthEvent(AuditService.AuthEvent.LOGIN_FAILURE, email, clientIp, userAgent, false, "Invalid password");
             throw ApiException.unauthorized("Credenciais inválidas");

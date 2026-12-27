@@ -1,11 +1,10 @@
-# NorteShopMoz - Backend CI/CD (Railway Deploy)
+# NorteShopMoz - Backend CI
 #
-# Required GitHub Secrets:
-# - RAILWAY_DEPLOY_HOOK_URL (Railway → Service → Settings → Deploy Hook;
-#   opcional — sem ele o Railway faz deploy automático no push)
-# - RAILWAY_SERVICE_URL (default: https://norteshop-api-production.up.railway.app)
+# Testes/built e análise de segurança do backend. O deploy é feito na VPS via
+# `./deploy.sh prod` (docker-compose.prod.yml) — não há deploy automático para
+# PaaS.
 
-name: Backend - CI & Deploy Railway
+name: Backend - CI
 
 "on":
   push:
@@ -18,9 +17,6 @@ name: Backend - CI & Deploy Railway
     paths:
       - 'backend/**'
   workflow_dispatch:
-
-env:
-  RAILWAY_SERVICE_URL: ${{ secrets.RAILWAY_SERVICE_URL || 'https://norteshop-api-production.up.railway.app' }}
 
 jobs:
   # ═══════════════════════════════════════════════════════════════════════════
@@ -162,37 +158,3 @@ jobs:
         if: always() && hashFiles('backend/trivy-results.sarif') != ''
         with:
           sarif_file: 'backend/trivy-results.sarif'
-
-  # ═══════════════════════════════════════════════════════════════════════════
-  # DEPLOY RAILWAY (apenas em push para main)
-  # ═══════════════════════════════════════════════════════════════════════════
-  deploy:
-    name: Deploy to Railway
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    needs: [test, security]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    permissions:
-      contents: read
-    env:
-      RAILWAY_DEPLOY_HOOK_URL: ${{ secrets.RAILWAY_DEPLOY_HOOK_URL }}
-
-    steps:
-      - name: Skip notice
-        if: env.RAILWAY_DEPLOY_HOOK_URL == ''
-        run: echo "RAILWAY_DEPLOY_HOOK_URL não configurado — deploy Railway ignorado (auto-deploy no push)."
-
-      - name: Trigger Railway deploy hook
-        if: env.RAILWAY_DEPLOY_HOOK_URL != ''
-        run: curl -fsS -X POST "$RAILWAY_DEPLOY_HOOK_URL" >/dev/null
-
-      - name: Verify deployment
-        if: env.RAILWAY_DEPLOY_HOOK_URL != ''
-        run: |
-          for i in $(seq 1 60); do
-            if curl -sf "$RAILWAY_SERVICE_URL/actuator/health" | grep -q '"status":"UP"'; then
-              echo "✓ API healthy"; exit 0
-            fi
-            sleep 10
-          done
-          echo "✗ API unhealthy após 10 min" && exit 1

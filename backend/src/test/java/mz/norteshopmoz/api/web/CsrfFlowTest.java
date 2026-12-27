@@ -104,6 +104,31 @@ class CsrfFlowTest {
     }
 
     @Test
+    void checkoutComSessaoDeCookieExigeHeaderCsrf() throws Exception {
+        MvcResult result = register(uniqueEmail());
+        String token = JsonPath.read(result.getResponse().getContentAsString(), "$.data.csrfToken");
+        Cookie access = result.getResponse().getCookie("nsm_at");
+        Cookie csrf = result.getResponse().getCookie("nsm_csrf");
+
+        // Sessão de cookie + POST /api/orders sem X-CSRF-Token → 403 (CSRF).
+        // Sem isto, o checkout autenticado ficava exposto a CSRF.
+        mockMvc.perform(post("/api/orders")
+                        .cookie(access, csrf)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isForbidden());
+
+        // Com o header CSRF o filtro deixa passar (o erro passa a ser de
+        // validação/autenticação, não CSRF — neste caso 400 por pedido sem itens).
+        mockMvc.perform(post("/api/orders")
+                        .cookie(access, csrf)
+                        .header("X-CSRF-Token", token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
     void endpointCsrfGeraETransmiteUmTokenUtilizavel() throws Exception {
         MvcResult result = mockMvc.perform(get("/api/auth/csrf"))
                 .andExpect(status().isOk())

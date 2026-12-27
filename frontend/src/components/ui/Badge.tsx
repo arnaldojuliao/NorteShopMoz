@@ -44,4 +44,5 @@ export const badgeTone: Record<string, Tone> = {
   OFERTA: "red",
   "MAIS VENDIDO": "amber",
   DESTAQUE: "blue",
+  TENDÊNCIA: "navy",
 };

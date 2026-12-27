@@ -2,9 +2,10 @@
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
-import { Zap, Package } from "lucide-react";
+import { ArrowLeft, ChevronRight, Zap, Package } from "lucide-react";
 import { ProductImage } from "@/components/product/ProductImage";
-import { navCategories, NAV_SPECIAL_SLUGS, type NavCategory } from "@/lib/nav-categories";
+import { useCategories } from "@/context/CategoriesContext";
+import { categoryHref } from "@/lib/categories";
 import { cn } from "@/lib/utils";
 import type { Category, Product } from "@/lib/types";
 
@@ -12,26 +13,34 @@ interface Tile {
   key: string;
   name: string;
   image: string;
-  emoji: string;
   href: string;
   hasDeals?: boolean;
 }
 
+/**
+ * Página `/categorias` (dinâmica — árvore de `GET /api/categories/tree`).
+ *
+ * - Mobile: acordeão expansível por categoria principal (botão Voltar para
+ *   fechar) com as subcategorias em grelha a largura total.
+ * - Tablet/desktop: lista lateral sticky das categorias principais + grelha
+ *   de subcategorias à direita.
+ */
 export default function CategoriesPageClient({
-  initialCategories: _initialCategories,
+  initialTree,
   initialProducts,
 }: {
-  initialCategories: Category[];
+  initialCategories?: Category[];
+  initialTree: Category[];
   initialProducts: Product[];
 }) {
-  // A lista estática (`navCategories`) é a fonte canónica das 17 categorias —
-  // mantém a ordem e mapeia cada uma para um destino seguro (ver nota no ficheiro).
-  void _initialCategories;
+  const { tree: liveTree } = useCategories();
+  // Se o HTML pré-renderizado no build tiver caído no fallback sem filhos,
+  // usa a árvore fresca carregada no cliente para mostrar as subcategorias.
+  const tree = liveTree.some((c) => (c.children?.length ?? 0) > 0) ? liveTree : initialTree;
   const products = initialProducts;
-
   const [selected, setSelected] = useState<string>("todos");
+  const [expanded, setExpanded] = useState<string | null>(null);
 
-  /** Slugs de catálogo (reais) com promoções — deal do dia ou preço antigo. */
   const dealSlugs = useMemo(() => {
     const set = new Set<string>();
     for (const p of products) {
@@ -40,173 +49,211 @@ export default function CategoriesPageClient({
     return set;
   }, [products]);
 
-  const hasNew = useMemo(() => products.some((p) => p.isNew), [products]);
-  const hasDeals = dealSlugs.size > 0;
+  const activeRoot = selected === "todos" ? null : tree.find((c) => c.slug === selected) ?? null;
+  const mobileRoot = expanded ? tree.find((c) => c.slug === expanded) ?? null : null;
 
-  const tiles = useMemo<Tile[]>(() => {
-    if (selected === "todos") {
-      // Visão geral: todos os departamentos (exclui as especiais).
-      return navCategories
-        .filter((c) => !NAV_SPECIAL_SLUGS.has(c.slug))
-        .map((d) => ({
-          key: d.slug,
-          name: d.name,
-          image: d.image,
-          emoji: d.emoji,
-          href: d.primaryHref,
-          hasDeals: d.catalog ? dealSlugs.has(d.catalog) : false,
-        }));
+  const tilesFor = (root: Category | null): Tile[] => {
+    if (!root) {
+      return tree.map((d) => ({
+        key: d.slug,
+        name: d.name,
+        image: d.image,
+        href: categoryHref(d),
+        hasDeals: d.productCount ? d.productCount > 0 && hasDealInTree(d, dealSlugs) : false,
+      }));
     }
-
-    if (selected === "novidades") {
-      if (!hasNew) return [];
-      const c = navCategories.find((n) => n.slug === "novidades") as NavCategory;
+    const children = root.children ?? [];
+    if (children.length === 0) {
       return [
-        { key: "novidades", name: "Produtos recentes", image: c.image, emoji: c.emoji, href: "/explore?new=1" },
+        {
+          key: root.slug,
+          name: root.name,
+          image: root.image,
+          href: categoryHref(root),
+          hasDeals: hasDealInTree(root, dealSlugs),
+        },
       ];
     }
-
-    if (selected === "ofertas") {
-      if (!hasDeals) return [];
-      const c = navCategories.find((n) => n.slug === "ofertas") as NavCategory;
-      return [
-        { key: "ofertas", name: "Produtos em oferta", image: c.image, emoji: c.emoji, href: "/explore?deal=1", hasDeals: true },
-      ];
-    }
-
-    // Categoria: as suas subcategorias (tiles já trazem href seguro).
-    const cat = navCategories.find((n) => n.slug === selected);
-    if (!cat) return [];
-    const parentHasDeals = cat.catalog ? dealSlugs.has(cat.catalog) : false;
-    return cat.subcategories.map((s) => ({
+    return children.map((s) => ({
       key: s.slug,
       name: s.name,
-      image: s.image,
-      emoji: "🛍️",
-      href: s.href,
-      hasDeals: parentHasDeals,
+      image: s.image || root.image,
+      href: categoryHref(s),
+      hasDeals: hasDealInTree(s, dealSlugs),
     }));
-  }, [selected, dealSlugs, hasNew, hasDeals]);
+  };
 
-  const selectedName = navCategories.find((c) => c.slug === selected)?.name ?? "Categorias";
+  const desktopTiles = tilesFor(activeRoot);
+  const selectedName = activeRoot?.name ?? "Categorias";
 
   return (
     <div className="container-nsm py-6 pb-36 sm:pb-28 lg:py-6 lg:pb-4">
-      <div className="flex gap-3 lg:gap-8">
-        {/* ── Carril de categorias ─────────────────────────────────────
-            Fixo (sticky) e com scroll PRÓPRIO: no mobile ocupa uma coluna
-            estreita à esquerda e só ele desliza — a grelha da direita rola a
-            página. A partir de `lg` alarga e passa a lista completa. */}
-        <aside className="w-[92px] shrink-0 sm:w-32 md:w-40 lg:w-56">
+      {/* ── Mobile: acordeão expansível ─────────────────────────────────── */}
+      <div className="lg:hidden">
+        {mobileRoot ? (
+          <>
+            <button
+              type="button"
+              onClick={() => setExpanded(null)}
+              className="mb-4 inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-surface px-3 py-1.5 text-xs font-semibold text-slate-700"
+            >
+              <ArrowLeft className="size-3.5" /> Voltar às categorias
+            </button>
+            <h1 className="font-display text-xl font-extrabold text-slate-900">{mobileRoot.name}</h1>
+            <p className="mb-4 mt-0.5 text-xs text-slate-500">{mobileRoot.description}</p>
+            <SubcategoryGrid tiles={tilesFor(mobileRoot)} />
+          </>
+        ) : (
+          <>
+            <div className="mb-4">
+              <h1 className="font-display text-xl font-extrabold leading-tight text-slate-900">
+                Comprar por categoria
+              </h1>
+              <p className="mt-1 text-xs text-slate-500">
+                Toque numa categoria para ver as subcategorias
+              </p>
+            </div>
+            <ul className="space-y-2">
+              {tree.map((cat) => (
+                <li key={cat.slug}>
+                  <button
+                    type="button"
+                    onClick={() => setExpanded(cat.slug)}
+                    className="flex w-full items-center gap-3 rounded-2xl border border-slate-100 bg-surface p-3 text-left transition hover:border-primary-200"
+                  >
+                    <span className="relative block size-14 shrink-0 overflow-hidden rounded-xl bg-slate-100">
+                      <ProductImage
+                        src={cat.image}
+                        alt=""
+                        fill
+                        sizes="56px"
+                        label={cat.name}
+                        imgClassName="object-cover"
+                      />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-center gap-1.5 font-display text-sm font-bold text-slate-900">
+                        <span className="truncate">{cat.name}</span>
+                      </span>
+                      {cat.children && cat.children.length > 0 && (
+                        <span className="mt-0.5 line-clamp-1 block text-[11px] text-slate-500">
+                          {cat.children.slice(0, 4).map((c) => c.name).join(" · ")}
+                        </span>
+                      )}
+                    </span>
+                    <ChevronRight className="size-4 shrink-0 text-slate-400" aria-hidden />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+      </div>
+
+      {/* ── Desktop/tablet: sidebar + grelha de subcategorias ───────────── */}
+      <div className="hidden gap-8 lg:flex">
+        <aside className="w-56 shrink-0">
           <nav
             aria-label="Categorias"
-            className={cn(
-              // Telemóvel: CARRIL FIXO — preso ao ecrã entre o header e o
-              // BottomNav, sempre visível, com scroll próprio. O <aside> fica
-              // como espaçoçador para o conteúdo continuar à direita.
-              "max-sm:fixed max-sm:bottom-24 max-sm:left-3 max-sm:top-20 max-sm:z-40 max-sm:w-20 max-sm:overflow-y-auto max-sm:overscroll-contain",
-              // Tablet: sticky com altura limitada (não passa por baixo da barra)
-              "sm:sticky sm:top-2 sm:max-h-[calc(100dvh_-_9rem_-_env(safe-area-inset-bottom))] sm:overflow-y-auto sm:overscroll-contain",
-              "rounded-2xl border border-slate-100 bg-slate-50/70 p-1.5 sm:p-2 lg:top-6 lg:max-h-[calc(100dvh_-_6rem)] lg:p-3",
-            )}
+            className="sticky top-6 max-h-[calc(100dvh_-_6rem)] overflow-y-auto rounded-2xl border border-slate-100 bg-slate-50/70 p-3"
           >
-            <ul className="space-y-0.5 lg:space-y-1">
-              {navCategories.map((cat) => {
-                const isActive = cat.slug === selected;
-                const catHasDeals = cat.slug === "ofertas" ? hasDeals : cat.catalog ? dealSlugs.has(cat.catalog) : false;
-                return (
-                  <li key={cat.slug}>
-                    <button
-                      type="button"
-                      onClick={() => setSelected(cat.slug)}
-                      aria-current={isActive ? "true" : undefined}
-                      className={cn(
-                        "relative flex w-full flex-col items-center gap-1 rounded-xl px-1 py-2 text-center transition-colors duration-200 lg:flex-row lg:gap-2 lg:px-3 lg:py-2.5 lg:text-left",
-                        isActive
-                          ? "bg-primary-50 text-primary-700 shadow-sm"
-                          : "text-slate-600 hover:bg-slate-100 hover:text-slate-900",
-                      )}
-                    >
-                      <span className="text-lg leading-none lg:text-xl" aria-hidden>
-                        {cat.emoji}
-                      </span>
-                      <span className="line-clamp-2 text-[11px] font-medium leading-tight lg:min-w-0 lg:truncate lg:text-xs">
-                        {cat.name}
-                      </span>
-                      {catHasDeals && (
-                        <Zap
-                          className="absolute right-1 top-1 size-3 shrink-0 fill-danger text-danger lg:static lg:size-3.5"
-                          aria-label="Tem ofertas"
-                        />
-                      )}
-                    </button>
-                  </li>
-                );
-              })}
+            <button
+              type="button"
+              onClick={() => setSelected("todos")}
+              className={cn(
+                "mb-1 flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs font-semibold transition",
+                selected === "todos"
+                  ? "bg-primary-50 text-primary-700 shadow-sm"
+                  : "text-slate-600 hover:bg-slate-100 hover:text-slate-900",
+              )}
+            >
+              Todas as categorias
+            </button>
+            <ul className="space-y-1">
+              {tree.map((cat) => (
+                <li key={cat.slug}>
+                  <button
+                    type="button"
+                    onClick={() => setSelected(cat.slug)}
+                    aria-current={cat.slug === selected ? "true" : undefined}
+                    className={cn(
+                      "flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs font-medium transition",
+                      cat.slug === selected
+                        ? "bg-primary-50 text-primary-700 shadow-sm"
+                        : "text-slate-600 hover:bg-slate-100 hover:text-slate-900",
+                    )}
+                  >
+                    <span className="min-w-0 truncate">{cat.name}</span>
+                  </button>
+                </li>
+              ))}
             </ul>
           </nav>
         </aside>
 
-        {/* ── Área principal ────────────────────────────────────────── */}
         <main className="min-w-0 flex-1">
           <div className="mb-4">
-            <h1 className="font-display text-xl font-extrabold leading-tight text-slate-900 sm:text-2xl lg:text-3xl">
+            <h1 className="font-display text-2xl font-extrabold leading-tight text-slate-900 sm:text-3xl">
               Comprar por categoria
             </h1>
-            <p className="mt-1 text-xs text-slate-500 sm:text-sm">
+            <p className="mt-1 text-sm text-slate-500">
               {selected === "todos"
                 ? "Explore todas as categorias da loja"
                 : `Subcategorias de ${selectedName}`}
             </p>
           </div>
-
-          {tiles.length === 0 ? (
-            <div className="py-12 text-center">
-              <Package className="mx-auto mb-3 size-10 text-slate-300" />
-              <p className="text-sm text-slate-500">
-                {selected === "novidades"
-                  ? "Ainda não há novidades no catálogo."
-                  : selected === "ofertas"
-                    ? "Sem promoções de momento."
-                    : "Nenhuma subcategoria disponível."}
-              </p>
-            </div>
-          ) : (
-            <div className="grid grid-cols-3 gap-x-2 gap-y-4 sm:grid-cols-4 sm:gap-x-4 sm:gap-y-5 lg:grid-cols-5 xl:grid-cols-6">
-              {tiles.map((tile) => (
-                <Link
-                  key={tile.key}
-                  href={tile.href}
-                  className="group flex flex-col items-center gap-2 text-center focus-visible:outline-none"
-                >
-                  <div className="relative w-full max-w-[7rem]">
-                    <div className="relative aspect-square overflow-hidden rounded-full bg-slate-100 ring-1 ring-slate-100 transition group-hover:ring-primary-200">
-                      <ProductImage
-                        src={tile.image}
-                        alt={tile.name}
-                        fill
-                        sizes="(max-width: 640px) 26vw, (max-width: 1024px) 18vw, 14vw"
-                        emoji={tile.emoji}
-                        label={tile.name}
-                        imgClassName="object-cover transition-transform duration-300 group-hover:scale-105"
-                      />
-                    </div>
-                    {tile.hasDeals && (
-                      <span className="absolute left-1/2 top-0 flex -translate-x-1/2 -translate-y-1/2 items-center gap-0.5 whitespace-nowrap rounded-full bg-danger px-1.5 py-0.5 text-xs font-bold text-white shadow-sm">
-                        <Zap className="size-2.5" aria-hidden />
-                        Ofertas
-                      </span>
-                    )}
-                  </div>
-                  <p className="line-clamp-2 px-0.5 text-[11px] font-medium leading-snug text-slate-700 transition-colors group-hover:text-primary-700 sm:text-xs">
-                    {tile.name}
-                  </p>
-                </Link>
-              ))}
-            </div>
-          )}
+          <SubcategoryGrid tiles={desktopTiles} />
         </main>
       </div>
+    </div>
+  );
+}
+
+function hasDealInTree(category: Category, dealSlugs: Set<string>): boolean {
+  if (dealSlugs.has(category.slug)) return true;
+  return (category.children ?? []).some((c) => hasDealInTree(c, dealSlugs));
+}
+
+function SubcategoryGrid({ tiles }: { tiles: Tile[] }) {
+  if (tiles.length === 0) {
+    return (
+      <div className="py-12 text-center">
+        <Package className="mx-auto mb-3 size-10 text-slate-300" />
+        <p className="text-sm text-slate-500">Nenhuma subcategoria disponível.</p>
+      </div>
+    );
+  }
+  return (
+    <div className="grid grid-cols-3 gap-x-2 gap-y-4 sm:grid-cols-4 sm:gap-x-4 sm:gap-y-5 lg:grid-cols-5 xl:grid-cols-6">
+      {tiles.map((tile) => (
+        <Link
+          key={tile.key}
+          href={tile.href}
+          className="group flex flex-col items-center gap-2 text-center focus-visible:outline-none"
+        >
+          <div className="relative w-full max-w-[7rem]">
+            <div className="relative aspect-square overflow-hidden rounded-full bg-slate-100 ring-1 ring-slate-100 transition group-hover:ring-primary-200">
+              <ProductImage
+                src={tile.image}
+                alt={tile.name}
+                fill
+                sizes="(max-width: 640px) 26vw, (max-width: 1024px) 18vw, 14vw"
+                label={tile.name}
+                imgClassName="object-cover transition-transform duration-300 group-hover:scale-105"
+              />
+            </div>
+            {tile.hasDeals && (
+              <span className="absolute left-1/2 top-0 flex -translate-x-1/2 -translate-y-1/2 items-center gap-0.5 whitespace-nowrap rounded-full bg-danger px-1.5 py-0.5 text-xs font-bold text-white shadow-sm">
+                <Zap className="size-2.5" aria-hidden />
+                Ofertas
+              </span>
+            )}
+          </div>
+          <p className="line-clamp-2 px-0.5 text-[11px] font-medium leading-snug text-slate-700 transition-colors group-hover:text-primary-700 sm:text-xs">
+            {tile.name}
+          </p>
+        </Link>
+      ))}
     </div>
   );
 }

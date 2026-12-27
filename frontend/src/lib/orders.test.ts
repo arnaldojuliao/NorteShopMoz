@@ -81,7 +81,7 @@ describe("submitOrder", () => {
 
   /**
    * Regressão: uma falha de rede criava um pedido local com o mesmo formato
-   * ("NSM-<timestamp>"), o cliente via "Pedido registado com sucesso ✅" e a
+   * ("NSM-<timestamp>"), o cliente via "Pedido registado com sucesso" e a
    * encomenda nunca existia no servidor. Agora tem de falhar de forma visível.
    */
   it("não inventa um pedido quando a API está inacessível", async () => {

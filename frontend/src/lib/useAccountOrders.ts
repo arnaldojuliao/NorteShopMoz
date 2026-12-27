@@ -13,6 +13,7 @@ import {
   ORDERS_KEY,
 } from "@/lib/orders";
 import type { Order } from "@/lib/types";
+import { pushNotification } from "@/lib/notifications";
 
 export type OrdersPhase = "loading" | "ready" | "error";
 
@@ -20,7 +21,7 @@ export type OrdersPhase = "loading" | "ready" | "error";
  * Pedidos da conta — a mesma lógica da página de configurações, extraída para
  * poder ser reutilizada por qualquer ecrã de conta sem a duplicar:
  *
- *  1. pedidos locais (checkout de convidado) + pedidos do servidor, unidos por id;
+ *  1. pedidos locais (histórico de dispositivos anteriores) + pedidos do servidor, unidos por id;
  *  2. o estado REAL de cada pedido no backend (lookup público por id), para o
  *     cartão não mostrar um estado desatualizado do que ficou guardado;
  *  3. cancelamento (o servidor valida a propriedade, repõe o stock e envia email).
@@ -94,15 +95,25 @@ export function useAccountOrders() {
     Promise.all(orders.map((o) => fetchOrderStatus(o.id))).then((results) => {
       if (!alive) return;
       const merged: Record<string, Order> = {};
+      const previousById = new Map(orders.map((o) => [o.id, o.status]));
       for (const order of results) {
-        if (order) merged[order.id] = order;
+        if (!order) continue;
+        merged[order.id] = order;
+        const previous = previousById.get(order.id);
+        if (previous && previous !== order.status) {
+          pushNotification(user?.id ?? null, {
+            id: `order-status:${order.id}:${order.status}`,
+            title: "Atualização do pedido",
+            message: `O pedido ${order.id} está agora: ${order.status}.`,
+          });
+        }
       }
       setLive(merged);
     });
     return () => {
       alive = false;
     };
-  }, [orders]);
+  }, [orders, user?.id]);
 
   /** Estado a mostrar: o real (backend) quando disponível, senão o guardado. */
   const statusOf = useCallback((o: Order) => live[o.id]?.status ?? o.status, [live]);

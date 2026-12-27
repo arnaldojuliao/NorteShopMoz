@@ -3,8 +3,9 @@ import { apiDelete, apiGet, apiPost, apiPatch, ApiError } from "@/lib/api";
 
 /**
  * Camada de pedidos — liga o checkout e a página de conta ao backend
- * Spring Boot (POST /api/orders público — guest checkout; GET /api/orders/{id}
- * público por ID de alta entropia para acompanhar o estado sem conta).
+ * Spring Boot (POST /api/orders autenticado — exige conta; GET /api/orders/{id}
+ * público por ID de alta entropia para acompanhar o estado; pedidos sem conta
+ * legados exigem prova de contacto por email).
  *
  * Sem fallback fictício: se a API estiver indisponível, a submissão levanta erro
  * e o checkout mostra-o ao cliente. Antes criava-se um pedido local
@@ -22,7 +23,7 @@ const USER_KEY = "nsm:user";
 
 /**
  * Chave do localStorage para pedidos — inclui userId para isolar por utilizador.
- * Para guest checkout (sem login), usa chave global antiga para compatibilidade.
+ * Pedidos sem conta (dados legados) usam a chave global antiga para compatibilidade.
  */
 export function getOrdersKey(userId?: string): string {
   return userId ? `nsm:orders:${userId}` : "nsm:orders";
@@ -158,8 +159,9 @@ export interface OrderPayload {
 }
 
 /**
- * Cria o pedido no backend (guest checkout). A fonte de verdade é sempre o
- * servidor: só há pedido quando a API responde, e os totais são recalculados lá.
+ * Cria o pedido no backend (checkout autenticado — exige sessão de cliente). A
+ * fonte de verdade é sempre o servidor: só há pedido quando a API responde, e
+ * os totais são recalculados lá.
  *
  * - Sucesso → pedido real;
  * - Erro de validação do backend (ApiError, ex.: província inválida) → re-lança;
@@ -224,7 +226,7 @@ export async function fetchOrderStatus(id: string, email?: string | null): Promi
 /**
  * Pedido para a página pública de acompanhamento (link do email).
  * Com sessão ativa (cookie HttpOnly), o backend associa à conta;
- * sem sessão, o lookup por ID + email cobre os guest checkouts.
+ * sem sessão, o lookup por ID + email cobre pedidos sem conta (legado).
  */
 export async function fetchOrderTracking(id: string, email?: string | null): Promise<Order | null> {
   try {

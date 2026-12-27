@@ -13,7 +13,8 @@ import {
 } from "react";
 
 import { apiGet } from "@/lib/api";
-import { newCategories as categories } from "@/lib/new-categories";
+import { useCategories } from "@/context/CategoriesContext";
+import { categoryHref } from "@/lib/categories";
 import { products } from "@/lib/data/products";
 import {
   addSearchTerm,
@@ -47,7 +48,7 @@ interface ProductSuggestion {
 interface CategorizedSuggestions {
   products: ProductSuggestion[];
   brands: string[];
-  categories: { name: string; slug: string }[];
+  categories: { name: string; slug: string; href: string; pathLabel?: string }[];
 }
 
 /**
@@ -74,6 +75,7 @@ export function SearchCombobox({
   submitButtonClassName?: string;
 }) {
   const router = useRouter();
+  const { flat: allCategories } = useCategories();
   const listboxId = useId();
 
   const [query, setQuery] = useState("");
@@ -204,14 +206,21 @@ export function SearchCombobox({
       products: [...apiMatches, ...nameMatches, ...tagMatches]
         .slice(0, MAX_SUGGESTIONS),
       brands: [...brandSet].slice(0, 3),
-      categories: categories
-        .filter((c) => c.name.toLowerCase().includes(q))
-        .slice(0, 3)
-        .map((c) => ({ name: c.name, slug: c.slug })),
+      categories: allCategories
+        .filter((c) => c.active !== false && c.name.toLowerCase().includes(q))
+        .slice(0, 5)
+        .map((c) => ({
+          name: c.name,
+          slug: c.slug,
+          href: categoryHref(c),
+          pathLabel: c.path && c.path.length > 1
+            ? c.path.slice(0, -1).map((p) => p.name).join(" › ")
+            : undefined,
+        })),
     };
     // O filtro local dos seeds depende do termo imediato; apiProducts é a
     // camada da API (debounced) que se funde à frente.
-  }, [query, apiProducts]);
+  }, [query, apiProducts, allCategories]);
 
   const hasSuggestions =
     suggestions.products.length > 0 ||
@@ -318,7 +327,7 @@ export function SearchCombobox({
     i -= suggestions.brands.length;
     if (i < suggestions.categories.length) {
       const c = suggestions.categories[i];
-      router.push(`/categoria/${c.slug}`);
+      router.push(c.href);
       setOpen(false);
       return;
     }
@@ -490,7 +499,7 @@ query.trim() === "" ? (
               className="mx-1 flex cursor-pointer items-center gap-3 rounded-lg px-3 py-2 text-sm aria-selected:bg-primary-50"
               onMouseDown={(event) => {
                 event.preventDefault();
-                router.push(`/categoria/${category.slug}`);
+                router.push(category.href);
                 setOpen(false);
               }}
               onMouseEnter={() => setActiveIndex(index)}
@@ -499,8 +508,11 @@ query.trim() === "" ? (
                 aria-hidden="true"
                 className="size-4 shrink-0 text-slate-500"
               />
-              <span className="min-w-0 flex-1 truncate">
-                {category.name}
+              <span className="min-w-0 flex-1">
+                <span className="block truncate">{category.name}</span>
+                {category.pathLabel && (
+                  <span className="block truncate text-[11px] text-slate-400">{category.pathLabel}</span>
+                )}
               </span>
               <span className="shrink-0 text-xs uppercase tracking-wide text-slate-500">
                 Categoria
@@ -566,7 +578,7 @@ query.trim() === "" ? (
           enterKeyHint="search"
           placeholder="Pesquisar produtos, marcas…"
           className={cn(
-            "h-10 w-full rounded-xl border border-slate-300 bg-slate-50/70 text-sm text-slate-900 placeholder:text-slate-400 transition focus:border-primary-500 focus:bg-surface focus:ring-4 focus:ring-primary-500/15 focus:outline-none sm:h-11",
+            "h-10 w-full rounded-xl bg-white text-sm text-slate-900 placeholder:text-slate-400 transition focus:bg-white focus:ring-4 focus:ring-primary-500/15 focus:outline-none sm:h-11",
             // Com o botão de lupa à direita, o ícone decorativo à esquerda sai e o
             // campo recua só o suficiente para o botão não o tapar.
             withSubmitButton ? "pl-3.5 pr-12" : "pl-10 pr-9",
@@ -631,7 +643,7 @@ query.trim() === "" ? (
                     autoComplete="off"
                     enterKeyHint="search"
                     placeholder="Pesquisar produtos, marcas…"
-                    className="h-10 w-full rounded-xl border border-slate-300 bg-slate-50 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-primary-500 focus:bg-surface focus:ring-4 focus:ring-primary-500/15 focus:outline-none"
+                    className="h-10 w-full rounded-xl bg-white pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:bg-white focus:ring-4 focus:ring-primary-500/15 focus:outline-none"
                     value={query}
                     onChange={(event) => {
                       setQuery(event.target.value);

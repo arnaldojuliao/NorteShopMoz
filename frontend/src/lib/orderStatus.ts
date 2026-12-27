@@ -115,7 +115,7 @@ export function tabCounts(orders: Order[]): Record<OrderTabId, number> {
 
 /**
  * O pedido pode ser cancelado? Espelha a regra do backend
- * (`OrderService.cancelOrder` recusa um pedido já entregue ou já cancelado) —
+ * (`OrderLifecycleService.cancelOrder` recusa um pedido já entregue ou já cancelado) —
  * o botão de cancelar só aparece quando o servidor o aceitaria.
  */
 export function canCancelOrder(status: OrderStatus): boolean {

@@ -31,7 +31,7 @@
 # 10. Quedas evitadas         — prod sem contentores locais db/redis/redis-cache
 #                               nem portas publicadas para estado; pool JDBC
 #                               dimensionado, checkout numa só passagem ao
-#                               catálogo, travão do checkout público, regras de
+#                               catálogo, travão do checkout por contacto, regras de
 #                               alerta carregadas/encaminhadas e expurgo de
 #                               pedidos desligado por omissão.
 # 11. Disco/memória/CSP       — limite de logs em todos os contentores (o
@@ -40,11 +40,11 @@
 #                               deslizante esgotava o Redis noeviction com uns
 #                               milhares de IPs), travão nos emails públicos e
 #                               CSP definido num só sítio.
-# 12. Deployment web (Vercel) — a configuração vive em frontend/vercel.json: o
-#                               projeto tem o Root Directory em `frontend/` e o
-#                               build não alcança nada acima dele (nem com `..`),
-#                               por isso um vercel.json/scripts na raiz é lido mas
-#                               executado já dentro de frontend/ → exit 127.
+# 12. Deploy em VPS          — o deploy é feito exclusivamente em VPS
+#                               (nginx + frontend + api no docker-compose.prod.yml
+#                               via deploy.sh). Não pode voltar a haver restos de
+#                               PaaS (Railway/Vercel) nem fluxos de deploy fora
+#                               do VPS que passassem despercebidos.
 # =============================================================================
 
 set -uo pipefail
@@ -337,12 +337,12 @@ if has "$RATELIMIT" "api:u:" && has "$RATELIMIT" "anon-api"; then
 else
     fail "rate limit por IP: clientes atrás de CGNAT partilham a quota e recebem 429"
 fi
-# O bucket anónimo (checkout de convidado) tem de ser generoso — um limite
+# O bucket anónimo (carrinho de convidado, cupão) tem de ser generoso — um limite
 # baixo por IP estrangula todos os clientes que partilham um IP de operadora.
 if has "$APP_YAML" 'anon-api:' && has "$APP_YAML" 'max-requests: ${RATE_LIMIT_ANON_MAX:600}'; then
     pass "bucket anónimo generoso (sobrevive a CGNAT)"
 else
-    fail "sem bucket anónimo generoso: checkout de convidado estrangulado por IP"
+    fail "sem bucket anónimo generoso: carrinho/cupão anónimos estrangulados por IP"
 fi
 if grep -qE "record AuthResponse\(UserDto user, String csrfToken, long expiresInSeconds\)" "$AUTH_DTO"; then
     pass "AuthResponse não devolve tokens no corpo (só cookies HttpOnly)"
@@ -454,7 +454,7 @@ else
     fail "listagem de pedidos sem paginação no SQL (carrega todos os pedidos para memória)"
 fi
 
-echo "10) Quedas evitadas: portas, pool JDBC, alertas e checkout público"
+echo "10) Quedas evitadas: portas, pool JDBC, alertas e checkout"
 # A produção usa Supabase + Upstash externos: não pode voltar a ter contentores
 # locais de estado (a API passaria a resolver `db`/`redis` inexistentes e a
 # voltar a depender de portas publicadas no VPS).
@@ -497,21 +497,22 @@ if has "$APP_YAML" "hikari:" && has "$APP_YAML" "maximum-pool-size:" \
 else
     fail "pool JDBC por omissão (10): a base de dados lenta derruba a API inteira"
 fi
-# O checkout público passou a resolver cada produto UMA vez (era três ciclos
-# sobre os itens, cada um com a sua consulta e a sua ligação ao pool).
+# O checkout passou a resolver cada produto UMA vez (era três ciclos sobre os
+# itens, cada um com a sua consulta e a sua ligação ao pool).
 if has "$ORDER_SVC" "resolveProduct(item, resolved)"; then
     pass "checkout resolve cada produto uma só vez (N consultas e não ~3N)"
 else
     fail "checkout com múltiplas passagens ao catálogo (consultas a multiplicar por pedido)"
 fi
-# O checkout é público e desconta stock real + envia email para o endereço que o
-# cliente indicar: sem travão, um script esgota o catálogo e usa a loja como relay.
+# Cada pedido desconta stock real + envia email para o endereço que o cliente
+# indicar: mesmo exigindo conta, um script com contas descartáveis esgota o
+# catálogo e usa a loja como relay sem este travão por contacto.
 THROTTLE="backend/src/main/java/mz/norteshopmoz/api/service/OrderThrottleService.java"
 if [[ -f "$THROTTLE" ]] && has "$ORDER_SVC" "orderThrottle.assertAllowed" \
         && has "$ORDER_SVC" "orderThrottle.recordCreated"; then
-    pass "checkout público com travão por contacto (stock e abuso de email)"
+    pass "checkout com travão por contacto (stock e abuso de email)"
 else
-    fail "checkout público sem travão: um script esgota o stock e dispara emails em massa"
+    fail "checkout sem travão: um script esgota o stock e dispara emails em massa"
 fi
 # O TTL é definido no MESMO script que faz o INCR (encanamento partilhado em
 # RedisCounterThrottle): um INCR seguido de um EXPIRE em chamadas distintas deixa
@@ -651,59 +652,33 @@ else
     fail "snippet não montado: o 'include' deixa o nginx sem arrancar"
 fi
 
-echo "12) Deployment web (Vercel) ao alcance do Root Directory"
-# O projeto da Vercel tem o Root Directory em `frontend/`. A documentação é
-# explícita — a app «will not be able to access files outside of that directory»
-# e não se pode usar `..` para subir um nível. A configuração do deployment tem,
-# portanto, de viver ao lado do package.json.
-#
-# Enquanto esteve na raiz, o `installCommand` era lido mas executado JÁ dentro de
-# `frontend/` (onde `scripts/` não existe): `bash: scripts/vercel-install.sh: No
-# such file or directory` — exit 127 em todos os deployments.
-VERCEL_CFG="frontend/vercel.json"
-if [[ -f "$VERCEL_CFG" ]]; then
-    pass "configuração do deployment em frontend/vercel.json (ao lado do package.json)"
+echo "12) Deploy exclusivamente em VPS (compose prod + deploy.sh)"
+# O deploy passa por nginx → frontend + api no mesmo compose; qualquer
+# vestígio de PaaS (Railway/Vercel) é configuração morta que induz em erro a
+# operação e pode fazer um deploy silencioso para outro sítio.
+if has "$PROD" "context: ./frontend" && has "$PROD" "context: ./backend" \
+        && has "$PROD" "container_name: nsm-nginx-prod"; then
+    pass "compose de produção constrói frontend + api e serve-os pelo nginx no VPS"
 else
-    fail "frontend/vercel.json em falta: a Vercel cairia nos valores do painel, sem install/buildCommand próprios"
+    fail "docker-compose.prod.yml sem frontend/api/nginx para o deploy em VPS"
 fi
-if [[ -f "vercel.json" ]]; then
-    fail "vercel.json na raiz: inalcançável com o Root Directory=frontend (o build não vê acima dele)"
+if [[ -x "$DEPLOY" ]] && has "$DEPLOY" "COMPOSE_FILE=\"docker-compose.\${ENV}.yml\"" \
+        && has "$DEPLOY" "ENV_FILE=\".env.\${ENV}\""; then
+    pass "deploy.sh é o caminho de deploy (compose + .env por ambiente)"
 else
-    pass "sem vercel.json na raiz (não seria alcançável pelo Root Directory)"
+    fail "deploy.sh em falta ou sem o contrato compose/.env do VPS"
 fi
-# `compgen -G` devolve 1 quando o glob não casa — sem ele, um glob sem
-# correspondência passaria como argumento literal.
-if compgen -G "scripts/vercel-*.sh" > /dev/null; then
-    fail "scripts/vercel-*.sh na raiz: o deployment não os alcança a partir de frontend/ (exit 127)"
-else
-    pass "sem scripts de deployment em scripts/ (não seriam alcançáveis)"
-fi
-if [[ -f "$VERCEL_CFG" ]] && command -v python3 > /dev/null 2>&1; then
-    if python3 -c "import json;json.load(open('$VERCEL_CFG'))" 2> /dev/null; then
-        pass "vercel.json é JSON válido"
+for stale in ".env.railway.example" "backend/railway.json" "deploy-all.sh" "frontend/vercel.json" "vercel.json"; do
+    if [[ -e "$stale" ]]; then
+        fail "vestígio de PaaS em $stale (o deploy é exclusivamente na VPS)"
     else
-        fail "vercel.json inválido: a Vercel ignora o ficheiro e usa os valores do painel"
+        pass "sem vestígios de PaaS ($stale)"
     fi
-fi
-# `tailwind`, `postcss` e `typescript` são devDependencies: com o `npm ci`
-# normal (que as omite quando o ambiente se apresenta como produção) o
-# `next build` falha por falta de módulos.
-if has "$VERCEL_CFG" '"installCommand": "npm ci --include=dev"'; then
-    pass "installCommand instala as devDependencies (tailwind/postcss/typescript)"
+done
+if grep -rIqiE "railway|vercel" .github/workflows/ 2>/dev/null; then
+    fail "workflow de CI/CD ainda referencia Railway/Vercel (o deploy é na VPS)"
 else
-    fail "installCommand sem --include=dev: o next build não encontra tailwind/postcss/typescript"
-fi
-# Sem o preset explícito a deteção podia cair em «Other» e perdia-se o SSR e o
-# middleware (a loja passa a ser estática e o login deixa de funcionar).
-if has "$VERCEL_CFG" '"framework": "nextjs"'; then
-    pass "framework fixado em nextjs (sem ele a deteção podia cair em Other)"
-else
-    fail "framework não fixado no vercel.json: sem o preset nextjs perde-se o SSR e o middleware"
-fi
-if has "$VERCEL_CFG" '"buildCommand": "npm run build"'; then
-    pass "buildCommand explícito (igual ao do Dockerfile)"
-else
-    fail "buildCommand não explícito no vercel.json: o deployment depende do valor do painel"
+    pass "workflows de CI/CD sem deploy para PaaS"
 fi
 
 echo

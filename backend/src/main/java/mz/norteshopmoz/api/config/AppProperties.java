@@ -10,7 +10,70 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  */
 @ConfigurationProperties(prefix = "app")
 public record AppProperties(Jwt jwt, Cors cors, Mail mail, Social social, Cookie cookie, Payments payments,
-                            Audit audit, Whatsapp whatsapp) {
+                            Audit audit, Whatsapp whatsapp, Supabase supabase) {
+
+    /**
+     * Configuração do Supabase Auth (emissor dos tokens de identidade).
+     *
+     * <p>O Spring Boot continua a ser a fonte de verdade para role, bloqueios
+     * ({@code banned}) e dados de negócio; o Supabase só emite o JWT assimétrico
+     * validado aqui via JWKS. {@code url} vazio = validação Supabase desligada
+     * (fluxo legado de cookies/JWT local continua a funcionar).</p>
+     *
+     * <ul>
+     *   <li>{@code url} — URL do projeto Supabase (ex.: {@code https://abc.supabase.co}).</li>
+     *   <li>{@code jwksUrl} — opcional; por omissão {@code <url>/auth/v1/.well-known/jwks.json}.</li>
+     *   <li>{@code issuer} — opcional; por omissão {@code <url>/auth/v1}.</li>
+     *   <li>{@code audience} — por omissão {@code authenticated}.</li>
+     *   <li>{@code serviceRoleKey} — reservado para operações administrativas
+     *       futuras (nunca usado no browser nem exposto no frontend).</li>
+     * </ul>
+     */
+    public record Supabase(String url, String jwksUrl, String issuer, String audience, String serviceRoleKey) {
+
+        private static String trimSlashes(String value) {
+            return value == null ? "" : value.trim().replaceAll("/+$", "");
+        }
+
+        private static boolean hasText(String value) {
+            return value != null && !value.isBlank();
+        }
+
+        /** Verdadeiro quando há URL (ou JWKS) configurado para validar tokens. */
+        public boolean enabled() {
+            return hasText(url) || hasText(jwksUrl);
+        }
+
+        /** URL efetiva do conjunto de chaves públicas (JWKS). */
+        public String resolvedJwksUrl() {
+            if (hasText(jwksUrl)) {
+                return trimSlashes(jwksUrl);
+            }
+            String base = trimSlashes(url);
+            return base.isEmpty() ? "" : base + "/auth/v1/.well-known/jwks.json";
+        }
+
+        /** Emissor esperado no claim {@code iss}. */
+        public String resolvedIssuer() {
+            if (hasText(issuer)) {
+                // Remove apenas a barra final (o issuer do Supabase não tem slash).
+                return trimSlashes(issuer);
+            }
+            String base = trimSlashes(url);
+            return base.isEmpty() ? "" : base + "/auth/v1";
+        }
+
+        /** Audiência esperada no claim {@code aud}. */
+        public String resolvedAudience() {
+            return hasText(audience) ? audience.trim() : "authenticated";
+        }
+    }
+
+    /** Configuração Supabase segura mesmo quando o bloco não foi ligado. */
+    public Supabase supabaseConfig() {
+        return supabase != null ? supabase
+                : new Supabase(null, null, null, null, null);
+    }
 
     public record Jwt(String secret, long expirationSeconds, long refreshExpirationSeconds) {
         public Duration expiration() {
@@ -90,16 +153,36 @@ public record AppProperties(Jwt jwt, Cors cors, Mail mail, Social social, Cookie
     /**
      * Canal de notificações WhatsApp, consumidor das preferências
      * {@code notifWhatsapp*} que o utilizador já podia ligar em
-     * {@code /configuracoes} (e que eram gravadas sem consumidor). Genérico por
-     * desenho: qualquer provedor com um {@code POST} JSON
-     * {@code {to, message}} e um {@code Bearer} serve (Confirme.io, Twilio via
-     * adaptador, endpoint próprio). {@code api-url} vazio → desligado (modo dev:
-     * loga a mensagem em vez de a enviar). Falha aberta — nunca bloqueia o
-     * pedido nem o email por causa do WhatsApp.
+     * {@code /configuracoes} (e que eram gravadas sem consumidor).
+     *
+     * <p>Dois modos, escolhidos por {@code provider} (env
+     * {@code WHATSAPP_PROVIDER}):</p>
+     * <ul>
+     *   <li>{@code generic} (omissão) — qualquer provedor com um {@code POST}
+     *       JSON {@code {to, message}} e um {@code Bearer} serve (Confirme.io,
+     *       Twilio via adaptador, endpoint próprio), configurado em
+     *       {@code api-url}.</li>
+     *   <li>{@code cloud} (ou {@code meta}) — WhatsApp Cloud API oficial da
+     *       Meta: {@code POST https://graph.facebook.com/{api-version}/
+     *       {phone-number-id}/messages} com {@code Authorization: Bearer
+     *       {api-token}}. Exige {@code phoneNumberId} e {@code apiToken};
+     *       {@code api-url} é opcional e, se definido, substitui a base
+     *       {@code https://graph.facebook.com} (proxy/sandbox). Sem
+     *       {@code templateName} envia texto livre (só aceite dentro da janela
+     *       de 24h após o cliente escrever); com {@code templateName} envia um
+     *       template aprovado com o texto como parâmetro {@code {{1}}} do
+     *       corpo.</li>
+     * </ul>
+     *
+     * <p>Sem credenciais válidas o canal fica desligado (o backend loga em vez
+     * de enviar; o email continua a ser o canal garantido). Falha aberta —
+     * nunca bloqueia o pedido nem o email por causa do WhatsApp.</p>
      *
      * <p>{@code adminPhone} (só dígitos, com indicativo) recebe os avisos
      * operacionais da loja — hoje o pedido que ficou sem link de pagamento.
      * Vazio = o admin só é avisado por email.</p>
      */
-    public record Whatsapp(String apiUrl, String apiToken, String adminPhone) {}
+    public record Whatsapp(String provider, String apiUrl, String apiToken, String adminPhone,
+                           String phoneNumberId, String apiVersion, String templateName,
+                           String templateLanguage) {}
 }

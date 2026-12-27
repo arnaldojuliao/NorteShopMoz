@@ -12,10 +12,14 @@
  *  - falha de rede/timeout é convertida em {@link ApiError}(503) com uma mensagem
  *    honesta, para o UI não a apresentar como erro de credenciais nem inventar
  *    causas que não existem.
- *  - credentials: 'include' para enviar cookies HttpOnly (JWT access/refresh + CSRF).
+ *  - credentials: 'include' para enviar cookies HttpOnly (JWT access/refresh + CSRF);
+ *  - quando o Supabase Auth está configurado, anexa o access token da sessão
+ *    como `Authorization: Bearer` (o backend valida-o via JWKS). O fallback
+ *    legado por cookies/CSRF mantém-se quando o Supabase não está configurado.
  */
 
 import { envOr } from "@/lib/env";
+import { isSupabaseAuthEnabled } from "@/lib/supabase/env";
 
 // `envOr` (e não `??`) porque um build arg ausente produz string vazia: com
 // `API_BASE = ""` o `fetch` do Node rejeita o URL relativo e o SSR/SSG falha.
@@ -195,6 +199,29 @@ function captureCsrfToken(body: unknown): void {
   if (typeof token === "string" && token) setCsrfToken(token);
 }
 
+/**
+ * Junta o header `Authorization: Bearer` da sessão Supabase atual, quando
+ * exista. Respeita um `Authorization` já passado pelo chamador (ex.: proxy
+ * same-origin). Import dinâmico: o SDK só é carregado no browser com Supabase
+ * configurado, mantendo o modo legado/testes sem essa dependência em runtime.
+ */
+async function withSupabaseAuthHeaders(
+  headers?: Record<string, string>,
+): Promise<Record<string, string> | undefined> {
+  if (typeof window === "undefined" || !isSupabaseAuthEnabled()) return headers;
+  if (headers && Object.keys(headers).some((key) => key.toLowerCase() === "authorization")) {
+    return headers;
+  }
+  try {
+    const { getSupabaseAccessToken } = await import("@/lib/supabase/client");
+    const token = await getSupabaseAccessToken();
+    if (!token) return headers;
+    return { ...(headers ?? {}), Authorization: `Bearer ${token}` };
+  } catch {
+    return headers;
+  }
+}
+
 interface CacheEntry {
   value: unknown;
   expires: number;
@@ -283,7 +310,7 @@ async function fetchApi(
     try {
       const res = await attempt(bases[i]);
       // 404/5xx de uma base não-final pode ser um host morto a responder com o
-      // envelope do edge (ex.: Railway "Application not found", HTTP 404) e não
+      // envelope de um proxy/edge (ex.: "Application not found", HTTP 404) e não
       // o backend. Só a última base responde de forma autoritária; antes disso
       // tenta-se a seguinte (o produto pode existir no backend vivo).
       if (!isLast && (res.status === 404 || res.status >= 500)) continue;
@@ -338,17 +365,27 @@ export async function apiGet<T>(
   // `cache: "no-store"` marcava a rota como dinâmica e, quando a API falhava,
   // o erro era convertido em 503 e o build pré-renderizava 404s permanentes.
   // Pedidos autenticados (cookies/Bearer) e `bypassCache` continuam sem cache.
+  const requestHeaders = await withSupabaseAuthHeaders(headers);
   const hasAuth = Boolean(
-    headers?.authorization ||
-      headers?.Authorization ||
-      headers?.cookie ||
-      headers?.Cookie,
+    requestHeaders?.authorization ||
+      requestHeaders?.Authorization ||
+      requestHeaders?.cookie ||
+      requestHeaders?.Cookie,
   );
   const init: Omit<NextFetchInit, "signal"> = {
-    headers,
+    headers: requestHeaders,
     credentials: "include", // Essencial para cookies HttpOnly
   };
-  if (typeof window === "undefined" && !bypassCache && !hasAuth) {
+  // Em desenvolvimento não se usa o Data Cache do Next: uma resposta antiga
+  // da API (ex.: catálogo de 108 produtos antes de um novo seed) ficava
+  // persistida e continuava a ser servida mesmo com a API em baixo, escondendo
+  // o catálogo local atualizado. Produção mantém o cache com revalidação.
+  if (
+    typeof window === "undefined" &&
+    process.env.NODE_ENV === "production" &&
+    !bypassCache &&
+    !hasAuth
+  ) {
     init.next = { revalidate: Math.max(1, Math.round(ttlMs / 1000)) };
   } else {
     init.cache = "no-store";
@@ -422,12 +459,13 @@ async function apiSend<T>(
     const csrf = await ensureCsrfToken();
     if (csrf) withDefaults["X-CSRF-Token"] = csrf;
   }
+  const requestHeaders = (await withSupabaseAuthHeaders(withDefaults)) ?? withDefaults;
 
   let httpStatus: number | null = null;
   try {
     const res = await fetchApi(path, {
       method,
-      headers: { ...withDefaults, ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
+      headers: { ...requestHeaders, ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
       body: body === undefined ? undefined : JSON.stringify(body),
       credentials: "include", // Essencial para cookies HttpOnly + CSRF
     });

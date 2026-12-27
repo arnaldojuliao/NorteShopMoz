@@ -28,9 +28,9 @@ export const site = {
   /** Telefone formatado para exibição. */
   phoneDisplay: envOr(process.env.NEXT_PUBLIC_SUPPORT_PHONE_DISPLAY, "+258 87 835 2877"),
 
-  /** Emails institucionais. */
-  email: envOr(process.env.NEXT_PUBLIC_SUPPORT_EMAIL, "arnaldojuliaoj2@gmail.com"),
-  privacyEmail: envOr(process.env.NEXT_PUBLIC_PRIVACY_EMAIL, "arnaldojuliaoj2@gmail.com"),
+  /** Emails institucionais (caixas Zoho Mail; ver ZOHO_MAIL_SETUP.md). */
+  email: envOr(process.env.NEXT_PUBLIC_SUPPORT_EMAIL, "apoio@norteshop.com"),
+  privacyEmail: envOr(process.env.NEXT_PUBLIC_PRIVACY_EMAIL, "privacidade@norteshop.com"),
 
   /** Morada física. */
   addressLine1: envOr(process.env.NEXT_PUBLIC_ADDRESS_LINE1, "Av. Agostinho Neto - Murrapaniua"),

@@ -24,6 +24,8 @@ import { getShippingConfig, LOCAL_FREE_SHIPPING_THRESHOLD } from "@/lib/shipping
 import { isProviderPaymentLink, paymentMethods } from "@/lib/payments";
 import { apiGet, apiPost, ApiError } from "@/lib/api";
 import { getStoredUser, saveLocalOrder, submitOrder, type OrderPayload } from "@/lib/orders";
+import { pushNotification } from "@/lib/notifications";
+import { recordPurchase } from "@/lib/purchaseBox";
 import { readLocalAddresses, saveMyAddresses, writeLocalAddresses } from "@/lib/addresses";
 import { cn } from "@/lib/utils";
 import { formatDate } from "@/lib/format";
@@ -551,9 +553,15 @@ export default function CheckoutPage() {
       ]);
 
       saveLocalOrder(order, authUser?.id); // pedido real (totais recalculados no servidor)
+      recordPurchase();
+      pushNotification(authUser?.id ?? null, {
+        id: `order-created:${order.id}`,
+        title: "Pedido registado",
+        message: `O seu pedido ${order.id} foi registado com sucesso.`,
+      });
       clear();
       setPlacedOrder(order);
-      notify("Pedido registado com sucesso ✅");
+      notify("Pedido registado com sucesso");
       // Com link do provedor, o ecrã mostra 3 s de processamento e abre-o; sem
       // link (gateway sem URL) fica o pedido registado e o admin é avisado por
       // email para colar o link no painel.
@@ -647,7 +655,7 @@ export default function CheckoutPage() {
     // dados do formulário são substituídos (não só preenchidos se estiverem
     // vazios, senão trocar de endereço mantinha a morada antiga).
     chooseAddress(entry);
-    notify("Endereço guardado ✅");
+    notify("Endereço guardado");
   };
 
   /** Passa a usar um endereço do livro neste checkout. */

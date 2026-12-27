@@ -1,5 +1,6 @@
-import type { Badge, Category, Product } from "@/lib/types";
+import type { Badge, Category, CategoryProductsPage, Product } from "@/lib/types";
 import { apiGet, ApiError } from "@/lib/api";
+import { flattenCategoryTree } from "@/lib/categories";
 import {
   bestsellers as localBestsellers,
   dealsOfToday as localDealsOfToday,
@@ -167,6 +168,15 @@ export function filterLocalProducts(query: ProductQuery): Product[] {
 }
 
 export const repo = {
+  async getCategoryTree(): Promise<Category[]> {
+    try {
+      const { data } = await apiGet<{ data: Category[] }>("/api/categories/tree", 60_000);
+      return (data ?? []).filter((c) => !isTestCategory(c.slug));
+    } catch {
+      return demoDataEnabled ? localCategories : [];
+    }
+  },
+
   async getCategories(): Promise<Category[]> {
     try {
       const { data } = await apiGet<ApiEnvelope<Category[]>>("/api/categories");
@@ -176,9 +186,100 @@ export const repo = {
     }
   },
 
+  async getCategoryBySlug(slug: string): Promise<Category | undefined> {
+    try {
+      const { data } = await apiGet<{ data: Category }>(
+        `/api/categories/slug/${encodeURIComponent(slug)}`,
+        60_000,
+      );
+      return isTestCategory(data.slug) ? undefined : data;
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404) return undefined;
+      const tree = await repo.getCategoryTree();
+      return flattenCategoryTree(tree).find((c) => c.slug === slug);
+    }
+  },
+
   async getCategory(slug: string): Promise<Category | undefined> {
+    const found = await repo.getCategoryBySlug(slug);
+    if (found) return found;
     const list = await repo.getCategories();
     return list.find((c) => c.slug === slug);
+  },
+
+  async getCategoryProducts(
+    slug: string,
+    query: {
+      page?: number;
+      size?: number;
+      sort?: string;
+      minPrice?: number;
+      maxPrice?: number;
+      brand?: string;
+      q?: string;
+    } = {},
+  ): Promise<CategoryProductsPage> {
+    const params = new URLSearchParams();
+    if (query.page != null) params.set("page", String(query.page));
+    if (query.size != null) params.set("size", String(query.size));
+    if (query.sort) params.set("sort", query.sort);
+    if (query.minPrice != null) params.set("minPrice", String(query.minPrice));
+    if (query.maxPrice != null) params.set("maxPrice", String(query.maxPrice));
+    if (query.brand) params.set("brand", query.brand);
+    if (query.q) params.set("q", query.q);
+    const qs = params.toString();
+    try {
+      const { data } = await apiGet<{ data: CategoryProductsPage }>(
+        `/api/categories/${encodeURIComponent(slug)}/products${qs ? `?${qs}` : ""}`,
+        0,
+        true,
+      );
+      return data;
+    } catch {
+      // Mesma ordem/filtros do backend quando a API não responde: mais
+      // recentes primeiro (o ficheiro local está por antiguidade), com os
+      // filtros de preço/marca/pesquisa e ordenação explícita do utilizador.
+      const all = demoDataEnabled ? [...localProducts].reverse() : [];
+      let list = slug === "novidades"
+        ? all.filter((p) => p.isNew)
+        : slug === "em-promocao"
+          ? all.filter((p) => p.dealOfDay || (p.oldPrice != null && p.oldPrice > p.price))
+          : all.filter((p) => p.category === slug);
+      if (query.minPrice != null) list = list.filter((p) => p.price >= query.minPrice!);
+      if (query.maxPrice != null) list = list.filter((p) => p.price <= query.maxPrice!);
+      if (query.brand) {
+        const brand = query.brand.trim().toLowerCase();
+        list = list.filter((p) => (p.brand ?? "").toLowerCase().includes(brand));
+      }
+      if (query.q) list = localSearch(query.q).filter((p) => list.includes(p));
+      switch (query.sort) {
+        case "price-asc":
+          list.sort((a, b) => a.price - b.price);
+          break;
+        case "price-desc":
+          list.sort((a, b) => b.price - a.price);
+          break;
+        case "rating":
+          list.sort((a, b) => b.rating - a.rating);
+          break;
+        case "sold":
+          list.sort((a, b) => b.sold - a.sold);
+          break;
+        default:
+          break;
+      }
+      const size = query.size ?? 24;
+      const page = query.page ?? 0;
+      const items = list.slice(page * size, page * size + size);
+      return {
+        items,
+        page,
+        size,
+        totalItems: list.length,
+        totalPages: Math.max(1, Math.ceil(list.length / size)),
+        hasNext: (page + 1) * size < list.length,
+      };
+    }
   },
 
   async getProducts(query: ProductQuery = {}): Promise<Product[]> {
@@ -275,10 +376,6 @@ export const repo = {
       )
       .sort((a, b) => b.sold - a.sold);
     return [...sameCategory, ...byTags].slice(0, limit);
-  },
-
-  async getCategoryProducts(slug: string): Promise<Product[]> {
-    return repo.getProducts({ category: slug });
   },
 
   /**

@@ -8,14 +8,14 @@ Plataforma de **e-commerce / dropshipping** moderna, totalmente responsiva e oti
 
 ## ✨ Funcionalidades
 
-- 🛍️ **Catálogo de produtos** com categorias, slugs amigáveis e imagens (Cloudinary ou armazenamento local)
+- 🛍️ **Catálogo de produtos** com **categorias hierárquicas de 3 níveis** (categoria → subcategoria → categoria específica), slugs amigáveis, mega menu, breadcrumbs, URLs `/category/...` e coleções dinâmicas (Só para você, Novidades, Em promoção)
 - 🛒 **Carrinho de compras** para visitantes (armazenado em Redis) e clientes registados
-- 👤 **Autenticação JWT** com verificação de email e login social (Google / Facebook)
-- 📦 **Checkout para visitantes** (guest checkout) com chaves de idempotência
+- 👤 **Autenticação** com **Supabase Auth** (registo, login, verificação de email, recuperação de palavra-passe e login social Google/Facebook) ou JWT local em modo legado, com validação no backend por JWKS
+- 📦 **Checkout autenticado** (conta de cliente) com chaves de idempotência
 - 💳 **Pagamentos** em modo `simulated` (sem cobrança real) ou `live` (PaySuite: M-Pesa, e-Mola, mKesh e cartão, com checkout hospedado e confirmação por webhook)
 - 🔁 **Devoluções** com fluxo próprio: pedido do cliente dentro da janela, aprovação da operação e reembolso automático (pagamento online) — falhas de webhook e estornos vão para a fila de reconciliação
 - 🧑‍💼 **Painel admin** completo: pedidos com pastas semanais e tracking, estatísticas por período com export CSV, CRUD de produtos, categorias, cupões, inventário com histórico de stock, avaliações, utilizadores (promover/bloquear) e incidências de pagamento
-- 📧 **Email transacional** via Resend (verificação de conta, notificações) e canal WhatsApp opcional (provedor genérico, respeita as preferências do cliente)
+- 📧 **Email transacional** via Resend (verificação de conta, notificações) e canal WhatsApp opcional (provedor genérico ou WhatsApp Cloud API oficial da Meta, respeita as preferências do cliente)
 - 🔐 **Segurança**: rate limiting por endpoint, CORS configurável, scans automáticos no CI, auditoria com export opcional para SIEM
 - 📊 **Observabilidade**: health checks, métricas Prometheus e dashboards Grafana
 
@@ -25,6 +25,7 @@ Plataforma de **e-commerce / dropshipping** moderna, totalmente responsiva e oti
 |---|---|
 | Backend | Java 21 · Spring Boot 4.1 · Maven |
 | Frontend | Next.js 16 · React 19 · Tailwind CSS |
+| Autenticação | Supabase Auth (opcional) · JWT local em cookies HttpOnly (modo legado) |
 | Base de dados | PostgreSQL 16 (Supabase gerido) |
 | Cache / carrinho | Redis 7 (Upstash gerido, TLS) |
 | Proxy reverso | Nginx |
@@ -74,6 +75,11 @@ cp .env.example .env           # preencha DB_URL (Supabase) e REDIS_* (Upstash)
   [Produção → Configurar o Supabase](#configurar-o-supabase) e
   [Configurar o Upstash](#configurar-o-upstash) (use projetos separados para
   desenvolvimento e produção, se possível).
+- **Supabase Auth (opcional)**: para ativar o login/registo no Supabase, defina
+  também `SUPABASE_URL` no backend e `NEXT_PUBLIC_SUPABASE_URL` +
+  `NEXT_PUBLIC_SUPABASE_ANON_KEY` no frontend (build time). Com estas variáveis
+  vazias, a loja mantém o fluxo legado de cookies/JWT local — ver
+  [Ativar o Supabase Auth](#ativar-o-supabase-auth-opcional).
 
 ### 2. Backend (porta 8080)
 
@@ -117,12 +123,20 @@ As mais importantes:
 | `RESEND_API_KEY`, `RESEND_FROM` | Email transacional. Em produção o `RESEND_FROM` **tem de usar um domínio verificado** no Resend — `…@resend.dev` é o domínio de teste e só entrega ao dono da conta (os clientes não recebem confirmações). O arranque em `prod` avisa se detetar `resend.dev` |
 | `CLOUDINARY_*` | Armazenamento de imagens de produto |
 | `GOOGLE_CLIENT_ID`, `FACEBOOK_APP_ID/SECRET` | Login social (opcional). O `GOOGLE_CLIENT_SECRET` **não** é usado (a validação é por ID token/`tokeninfo`) |
-| `NEXT_PUBLIC_GOOGLE_CLIENT_ID`, `NEXT_PUBLIC_FACEBOOK_APP_ID` | Login social no browser (**build time**). Têm de ser **iguais** a `GOOGLE_CLIENT_ID`/`FACEBOOK_APP_ID`: o backend valida o `aud` do token do Google contra o seu Client ID, por isso um ID diferente (ou um cliente apagado no Google Cloud) faz o login falhar |
+| `NEXT_PUBLIC_GOOGLE_CLIENT_ID`, `NEXT_PUBLIC_FACEBOOK_APP_ID` | Login social no browser (**build time**, modo legado). Têm de ser **iguais** a `GOOGLE_CLIENT_ID`/`FACEBOOK_APP_ID`: o backend valida o `aud` do token do Google contra o seu Client ID, por isso um ID diferente (ou um cliente apagado no Google Cloud) faz o login falhar. No modo Supabase Auth o login social é configurado no dashboard do Supabase |
+| `SUPABASE_URL`, `SUPABASE_JWKS_URL`, `SUPABASE_ISSUER`, `SUPABASE_JWT_AUDIENCE` | Backend: validação dos access tokens do Supabase Auth via JWKS. `SUPABASE_URL` vazio desliga a validação Supabase (modo legado). Por omissão JWKS = `<SUPABASE_URL>/auth/v1/.well-known/jwks.json`, issuer = `<SUPABASE_URL>/auth/v1`, audience = `authenticated` |
+| `SUPABASE_SERVICE_ROLE_KEY` | Reservada para operações administrativas futuras no backend. **Nunca** usar no frontend nem em variáveis `NEXT_PUBLIC_*` |
+| `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Frontend (**build time**): ativam o Supabase Auth no browser quando **ambas** estão preenchidas. Vazias = fluxo legado de cookies/JWT local. A anon key é pública; a service role key não |
+| `NEXT_PUBLIC_SITE_URL` / `NEXT_PUBLIC_APP_URL` | Origem pública da loja usada nos `redirectTo` do Supabase (`/auth/callback?next=…`). Sem valor, o browser usa a própria origem |
 | `PAYMENTS_MODE` | `simulated` (omissão) ou `live` — `live` usa a PaySuite e exige `PAYMENTS_API_KEY`; sem ela a API **não arranca** e, com `simulated`, o arranque em `prod` avisa que a loja **não** cobra online (o checkout esconde M-Pesa/e-Mola/cartão) |
 | `PAYMENTS_API_KEY` / `PAYMENTS_WEBHOOK_SECRET` | Token da PaySuite (Settings → API Access) e chave que assina as notificações (`X-Signature`). Sem o segredo, os pedidos ficam presos em "Aguarda pagamento", porque a PaySuite confirma só por webhook |
 | `PAYMENTS_WEBHOOK_URL` / `PAYMENTS_RETURN_URL` | URLs públicos da loja enviados em cada pagamento (notificação e regresso do cliente). Omitir usa a configuração de conta na PaySuite |
-| `WHATSAPP_API_URL` / `WHATSAPP_API_TOKEN` | Canal WhatsApp (consumidor das preferências `notifWhatsapp*`). Provedor genérico: POST JSON `{to, message}` com Bearer opcional. Vazio = desligado (o email continua a ser o canal garantido; só contas com a preferência ligada recebem) |
+| `WHATSAPP_PROVIDER` | `generic` (omissão) ou `cloud` (WhatsApp Cloud API oficial da Meta). Sem credenciais válidas o canal fica desligado (o email continua a ser o canal garantido; só contas com a preferência ligada recebem) |
+| `WHATSAPP_API_URL` / `WHATSAPP_API_TOKEN` | Canal WhatsApp. Em `generic`: endpoint POST JSON `{to, message}` com Bearer opcional. Em `cloud`: `WHATSAPP_API_TOKEN` é o access token da Meta, `WHATSAPP_API_URL` é opcional e substitui a base `https://graph.facebook.com` (proxy/testes) |
+| `WHATSAPP_PHONE_NUMBER_ID` / `WHATSAPP_API_VERSION` | Modo `cloud`: ID do número (Meta for Developers → WhatsApp → API Setup) e versão do Graph API (omissão `v21.0`). Ambos obrigatórios, exceto a versão |
+| `WHATSAPP_TEMPLATE_NAME` / `WHATSAPP_TEMPLATE_LANGUAGE` | Modo `cloud`: template aprovado para mensagens iniciadas pela empresa (fora da janela de 24h); o corpo deve ter `{{1}}`, que recebe o texto da notificação. Idioma omissão `pt_PT`. Vazio = texto livre |
 | `WHATSAPP_ADMIN_PHONE` | Número do admin (só dígitos, com indicativo). Recebe por WhatsApp o aviso de pedido em "Aguarda pagamento" que ficou sem link do gateway — além do email para `ADMIN_EMAIL`. Vazio = só email |
+| `NEXT_PUBLIC_SUPPORT_EMAIL` / `NEXT_PUBLIC_PRIVACY_EMAIL` | Emails institucionais exibidos no site (caixas humanas Zoho Mail; ver [`ZOHO_MAIL_SETUP.md`](ZOHO_MAIL_SETUP.md)). O Resend continua a ser o canal transacional automático |
 | `AUDIT_WEBHOOK_URL` | Export opcional dos eventos de auditoria para um SIEM/endpoint próprio (POST JSON assíncrono; falha aberta). Vazio = só log local |
 | `NEXT_PUBLIC_API_BASE_URL` | URL da API consumido pelo frontend |
 | `APP_COOKIE_SECURE` | Cookies `Secure` (obrigatório `true` com HTTPS; `false` só enquanto a loja servir HTTP) |
@@ -171,7 +185,7 @@ O pipeline (`.github/workflows/ci.yml`) corre em cada push/PR para `main`/`devel
 | Secret Scanning | TruffleHog no histórico completo |
 | Security Scans | Trivy + OWASP Dependency Check → GitHub Security |
 | Validate Docker Compose | Validação dos ficheiros compose + `scripts/hardening-check.sh` |
-| Integration – E2E & API contract | Sobe PostgreSQL + Redis efémeros do CI, a API e o build do Next; corre os **7 specs do Playwright** e o `backend/scripts/validate-api.mjs` contra a API |
+| Integration – E2E & API contract | Sobe PostgreSQL + Redis efémeros do CI, a API e o build do Next; corre os **6 specs do Playwright** e o `backend/scripts/validate-api.mjs` contra a API |
 | Build & Push Docker | Publica imagens em `ghcr.io/<owner>/norteshopmoz-{api,frontend}` |
 
 ## 🚢 Produção (VPS + Supabase + Upstash)
@@ -180,6 +194,9 @@ O pipeline (`.github/workflows/ci.yml`) corre em cada push/PR para `main`/`devel
 cp .env.prod.example .env.prod    # preenche TODAS as variáveis obrigatórias
 ./deploy.sh prod                  # build + backup + up (docker-compose.prod.yml)
 ```
+
+O deploy é **exclusivamente em VPS** (nginx → frontend + api, com Supabase e
+Upstash geridos externamente); não há deployment para PaaS.
 
 Arquitetura:
 
@@ -204,6 +221,92 @@ Arquitetura:
    Deixe `DB_USER`/`DB_PASSWORD` vazios quando a URI já tem as credenciais —
    se os definir, têm de coincidir (variáveis separadas ganham à URI).
 
+#### Ativar o Supabase Auth (opcional)
+
+O **Supabase Auth** é o emissor de identidade (registo, login por email/password,
+verificação de email, recuperação de palavra-passe, OAuth e MFA/TOTP gerido pelo
+Supabase). O **Spring Boot** continua a ser a fonte de verdade das regras de
+negócio: valida o access token Supabase via **JWKS**, resolve o `sub` para a
+linha local em `public.users` (por `id` e, em fallback, por email), aplica a
+`role` e o estado `banned` locais e mantém pedidos, favoritos, moradas, admin e
+auditoria.
+
+> **Ativação condicionada**: o frontend só entra em modo Supabase se
+> `NEXT_PUBLIC_SUPABASE_URL` **e** `NEXT_PUBLIC_SUPABASE_ANON_KEY` estiverem
+> preenchidas no build; o backend só valida tokens Supabase se `SUPABASE_URL`
+> (ou `SUPABASE_JWKS_URL`) estiver definido. Com estas variáveis vazias, o fluxo
+> legado de cookies HttpOnly/JWT local continua a funcionar (dev, testes e e2e).
+
+1. **Obter URL e chaves**: em **Project Settings → API** (ou **API Keys**) copie
+   o **Project URL** e a chave **anon/public** (pública). NUNCA copie a
+   `service_role` para o frontend.
+   - Backend (`.env` / `.env.prod` / secrets do compose):
+     `SUPABASE_URL=https://<ref>.supabase.co` e,
+     opcionalmente, `SUPABASE_SERVICE_ROLE_KEY` (reservada para operações
+     administrativas futuras no backend).
+   - Frontend (`.env.local` em dev; build args/`.env.prod` em produção —
+     variáveis `NEXT_PUBLIC_*` são **incorporadas no build**, por isso é preciso
+     rebuild/redeploy do frontend):
+     `NEXT_PUBLIC_SUPABASE_URL=https://<ref>.supabase.co` e
+     `NEXT_PUBLIC_SUPABASE_ANON_KEY=<anon-key>`.
+   - O backend tem de usar o **mesmo projeto Supabase** do frontend. Se usar
+     domínio/custom domain ou proxy, ajuste `SUPABASE_JWKS_URL`,
+     `SUPABASE_ISSUER` ou `SUPABASE_JWT_AUDIENCE` (omissões:
+     `<SUPABASE_URL>/auth/v1/.well-known/jwks.json`,
+     `<SUPABASE_URL>/auth/v1` e `authenticated`).
+2. **Chaves de assinatura JWT**: em **Authentication → Signing Keys** (ou
+   **Project Settings → JWT Keys**, conforme a versão do dashboard), confirme
+   que o projeto usa chaves assimétricas (**ECC/RSA**, publicadas no JWKS). O
+   backend valida assinatura, `exp`, `iss` e `aud` com as chaves públicas do
+   endpoint `https://<ref>.supabase.co/auth/v1/.well-known/jwks.json`; o
+   segredo simétrico legado (HS256) não é usado por este caminho.
+3. **URL Configuration** (Authentication → URL Configuration):
+   - **Site URL**: `https://<SEU-DOMINIO.com>` (em dev: `http://localhost:3000`).
+   - **Redirect URLs**: adicione `https://<SEU-DOMINIO.com>/auth/callback**` e,
+     para desenvolvimento, `http://localhost:3000/auth/callback**` (o `**` cobre
+     a query string `?next=…` gerada pelo frontend). Ajuste o domínio se usar
+     `www` ou outro host; `NEXT_PUBLIC_SITE_URL`/`NEXT_PUBLIC_APP_URL` devem
+     apontar para a mesma origem pública.
+4. **Templates de email** (Authentication → Email Templates):
+   - **Confirmação de email**: mantenha o link com `{{ .ConfirmationURL }}` (o
+     fluxo PKCE regressa a `/auth/callback?next=/verificar-email`) e inclua no
+     corpo o código de 6 dígitos com **`{{ .Token }}`** — a UI de verificação
+     (`/verificar-email` e o ecrã pós-registo) confirma o código via
+     `verifyOtp({ email, token, type: "signup" })`. Sem `{{ .Token }}` no
+     template, o utilizador só recebe o link e não o código.
+   - **Recuperação de palavra-passe**: mantenha `{{ .ConfirmationURL }}`
+     (redireciona para `/auth/callback?next=/recuperar-password?recovery=1`).
+     O route handler também aceita links personalizados com
+     `token_hash` + `type`.
+   - Em **Authentication → Providers → Email** (ou configurações de Auth),
+     mantenha o código OTP com **6 dígitos**; opcionalmente defina a validade
+     para **900 s (15 min)** para coincidir com o contador da UI.
+   - Configure **SMTP próprio** em **Authentication → SMTP Settings** para
+     produção (o serviço de email integrado do Supabase tem limites baixos e não
+     é adequado para clientes reais).
+5. **OAuth (Google/Facebook)**: em **Authentication → Providers**, ative os
+   fornecedores pretendidos e preencha Client ID/Secret. Nos consoles dos
+   fornecedores, adicione o callback do Supabase
+   `https://<ref>.supabase.co/auth/v1/callback`. No modo Supabase o frontend usa
+   `signInWithOAuth({ provider })` e redireciona via `/auth/callback`; as
+   variáveis legadas `NEXT_PUBLIC_GOOGLE_CLIENT_ID`/`NEXT_PUBLIC_FACEBOOK_APP_ID`
+   deixam de ser necessárias para o login social.
+6. **Contas e dados existentes**: a migração Flyway `V15__supabase_auth_sync.sql`
+   torna `password_hash` opcional, instala os triggers de sincronização
+   `auth.users → public.users` (quando o schema `auth` existe) e faz backfill das
+   contas já existentes no Supabase Auth. Contas locais antigas mantêm o `id` e
+   todas as FKs/pedidos; quando o mesmo email é registado no Supabase, o trigger
+   atualiza apenas o perfil e preserva `role`, `banned`, preferências e password
+   local. As passwords locais não são migradas — os utilizadores definem a nova
+   palavra-passe no Supabase (ex.: registo/recuperação com o mesmo email). Para
+   manter um admin semeado pelo `DataSeeder`, registe no Supabase Auth uma conta
+   com o mesmo email do admin local: a `role=ADMIN` local é preservada.
+7. **Mudança de utilizador no browser**: ao entrar em modo Supabase, o frontend
+   limpa os cookies legacy (`nsm_at`/`nsm_rt`) via `/api/auth/logout` para o
+   backend não dar precedência à sessão antiga sobre o `Authorization: Bearer`.
+   Em pedidos com Bearer Supabase sem cookie legacy válido, o CSRF é dispensado;
+   sessões por cookie continuam a exigi-lo.
+
 ### Configurar o Upstash
 
 1. Crie a base Redis no Upstash (região mais próxima do VPS).
@@ -220,59 +323,6 @@ O `deploy.sh` faz o dump pré-deploy via `pg_dump` contra `DB_URL` (usa o
 `pg_dump` do host ou, se faltar, a imagem `postgres:17-alpine` via Docker) e só
 arranca a API depois de o backup/off-site estar confirmado. O VPS precisa de
 saída para `*.pooler.supabase.com:5432` e `*.upstash.io:<porta>`.
-
-### Deploy na Vercel
-
-A loja Next.js vive em `frontend/` e o projeto da Vercel tem o **Root Directory**
-apontado para esse diretório (Settings → Build and Deployment), por isso a
-configuração do deployment vive em `frontend/vercel.json`, ao lado do
-`package.json` — e **não** na raiz do repositório.
-
-Com o Root Directory definido, o build corre dentro dele e não alcança nada
-acima: a documentação da Vercel diz que a app «will not be able to access files
-outside of that directory» e que não se pode usar `..` para subir um nível. Um
-`vercel.json` (ou um script) na raiz não serve, portanto: foi o que produziu
-`bash: scripts/vercel-install.sh: No such file or directory` (exit 127) enquanto
-a configuração ainda estava na raiz — o comando era lido, mas executava já
-dentro do Root Directory, onde `scripts/` não existe.
-
-| Campo | Porquê |
-|---|---|
-| `framework: nextjs` | fixa o preset; sem ele a deteção podia cair em «Other» e perdia-se o SSR e o middleware |
-| `installCommand: npm ci --include=dev` | `tailwind`, `postcss` e `typescript` são devDependencies e o `next build` precisa delas |
-| `buildCommand: npm run build` | igual ao do `Dockerfile` |
-| `outputDirectory: .next` | fixa o output do Root Directory (`frontend/.next`). Sem isto, uma definição antiga `frontend/.next` no painel faz a Vercel procurar `frontend/frontend/.next` |
-
-O `output: 'standalone'` do `next.config.ts` é para o Docker: o `next build`
-continua a escrever o `.next` normal (`BUILD_ID`, `static/`, `server/`) e é esse
-que a Vercel empacota.
-
-O `installCommand`, o `buildCommand` e o `outputDirectory` deste ficheiro
-**substituem** os valores correspondentes do painel. Em particular, o
-`outputDirectory: .next` corrige o caso em que o painel ainda tem
-`frontend/.next` (do desenho em que a raiz do repositório era o Root Directory):
-com Root Directory=`frontend/`, esse valor resolve para
-`frontend/frontend/.next` e o build falha com `NEXT_OUTPUT_DIR_MISSING`.
-
-O `output: 'standalone'` do `next.config.ts` é para o Docker: na Vercel só é
-ativado fora dela (`process.env.VERCEL`), porque no Next 16.3 o adapter da
-Vercel rebenta com `output: 'standalone'`.
-
-As variáveis públicas (`NEXT_PUBLIC_API_BASE_URL`, `NEXT_PUBLIC_SITE_URL`,
-`NEXT_PUBLIC_APP_URL`) têm de existir como env vars do projeto na Vercel: sem
-elas o bundle cai no `http://localhost:8080` por omissão. Para o browser falar
-com a API na mesma origem (necessário para cookies `SameSite=Lax`), define
-`NEXT_PUBLIC_API_BASE_URL=https://<loja>` e `API_PROXY_TARGET=https://api.<loja>`;
-o `next.config.ts` reescreve `/api/*` e `/uploads/*` para o backend. Para o SSR
-não passar pelo domínio público, define `API_INTERNAL_BASE_URL=https://api.<loja>`.
-
-O rewrite é autenticado: define `API_PROXY_SECRET` na Vercel com o mesmo valor
-da env var `PROXY_TOKEN` no Railway (a API vive em
-`https://<serviço>.up.railway.app`, criada a partir do repo GitHub com
-Root Directory=`backend` e config `backend/railway.json`). A middleware acrescenta
-`X-Proxy-Token` e a API só aceita o `X-Real-IP` (IP do visitante enviado pela
-Vercel) quando esse segredo confere; sem isto, pedidos diretos podiam forjar o
-header e fugir ao rate limit. No Railway, `CLIENT_IP_HEADER=X-Real-IP`.
 
 ### Disco e registos
 
@@ -527,7 +577,15 @@ só existe nas versões recentes) serve de teste rápido de que a versão em exe
 - Nunca faças commit de `.env` / `.env.prod` (já estão no `.gitignore`)
 - Roda segredos periodicamente — ver [`SECRET_ROTATION.md`](SECRET_ROTATION.md)
 - O pipeline bloqueia pushes com segredos detectados (TruffleHog) e vulnerabilidades críticas (Trivy/CodeQL)
-- **O checkout é público** (`POST /api/orders`, aceita convidados, sem CSRF). Cada
+- **Autenticação Supabase**: o backend valida os tokens Supabase apenas via
+  JWKS (assinatura/`exp`/`iss`/`aud`), mas a `role` e o bloqueio continuam a vir
+  de `public.users`; um token Supabase válido de uma conta bloqueada recebe
+  `403`. A `SUPABASE_SERVICE_ROLE_KEY` é secreta e fica só no backend. Tokens
+  Bearer Supabase não usam cookies ambientes e ficam isentos de CSRF; se existir
+  sessão de cookie legacy válida, o cookie continua a ter precedência e o CSRF é
+  exigido. Nunca coloque chaves `service_role` em variáveis `NEXT_PUBLIC_*`.
+- **O checkout exige conta** (`POST /api/orders` é autenticado e, com sessão de
+  cookie, protegido por CSRF double-submit). Cada
   pedido desconta stock real e envia um email para o endereço indicado pelo
   cliente. O `OrderThrottleService` trava por **contacto** (email/telefone) e por
   janela global — deliberadamente **não** por IP, porque em redes móveis

@@ -10,6 +10,7 @@ import { ProductGrid } from "@/components/product/ProductGrid";
 import { isValidImageSrc, serializeJsonLd } from "@/lib/utils";
 import { site } from "@/config/site";
 import { envOr } from "@/lib/env";
+import { categoryHref } from "@/lib/categories";
 
 const SITE_URL = envOr(process.env.NEXT_PUBLIC_SITE_URL, site.url);
 
@@ -95,7 +96,7 @@ export default async function ProductPage({ params }: PageProps) {
               "@type": "ListItem",
               position: 2,
               name: category.name,
-              item: `${SITE_URL}/categoria/${category.slug}`,
+              item: `${SITE_URL}${categoryHref(category)}`,
             },
           ]
         : [

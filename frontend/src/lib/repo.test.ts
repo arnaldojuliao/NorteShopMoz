@@ -9,7 +9,7 @@ function product(id: string, createdAt?: string): Product {
     id,
     slug: id,
     name: id,
-    category: "telemoveis",
+    category: "celulares-e-acessorios",
     price: 100,
     rating: 0,
     ratingCount: 0,
@@ -81,9 +81,9 @@ describe("filterLocalProducts", () => {
   });
 
   it("continua a filtrar por categoria", () => {
-    const list = filterLocalProducts({ category: "telemoveis" });
+    const list = filterLocalProducts({ category: "celulares-e-acessorios" });
 
     expect(list.length).toBeGreaterThan(0);
-    expect(list.every((p) => p.category === "telemoveis")).toBe(true);
+    expect(list.every((p) => p.category === "celulares-e-acessorios")).toBe(true);
   });
 });

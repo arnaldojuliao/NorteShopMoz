@@ -3,12 +3,15 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import {
+  Bell,
+  Globe,
+  Headset,
   Heart,
   ShoppingCart,
   Truck,
 } from "lucide-react";
 import { Avatar } from "@/components/ui/Avatar";
-import { Logo } from "@/components/ui/Logo";
+import { PurchaseBoxIcon } from "@/components/layout/PurchaseBoxIcon";
 import { site, telHref } from "@/config/site";
 import { useAuth, useAvatarSrc } from "@/context/AuthContext";
 import { useCart } from "@/context/CartContext";
@@ -28,7 +31,7 @@ function CartButton({ className }: { className?: string }) {
     <Link
       href="/carrinho"
       aria-label={`Carrinho de compras, ${count} itens`}
-      className={cn("group relative flex items-center gap-2 rounded-xl px-2.5 py-2 transition hover:bg-white/15", className)}
+      className={cn("group relative flex items-center justify-center rounded-xl p-2.5 transition hover:bg-white/15", className)}
     >
       <span className="relative" key={bump}>
         <ShoppingCart
@@ -40,7 +43,6 @@ function CartButton({ className }: { className?: string }) {
           </span>
         )}
       </span>
-      <span className="hidden text-sm font-semibold text-white lg:inline">Carrinho</span>
     </Link>
   );
 }
@@ -94,18 +96,39 @@ export function Header({ className }: { className?: string }) {
         </div>
       </div>
 
-      {/* Linha principal */}
+      {/* Linha principal — a pesquisa fica centrada entre o ícone de
+          notificações e as ações, com margem igual dos dois lados; os grupos
+          nunca ficam colados uns aos outros. */}
       <div
         className={cn(
-          "container-nsm flex items-center gap-3 py-2 transition-all duration-300 sm:py-3",
+          "container-nsm flex items-center gap-4 py-2 transition-all duration-300 sm:py-3 lg:gap-6",
           scrolled && "py-1.5 sm:py-2",
         )}
       >
-        <Logo className="shrink-0" light />
+        <div className="flex shrink-0 items-center gap-1">
+          <Link
+            href="/configuracoes#notificacoes"
+            aria-label="Notificações"
+            title="Notificações"
+            className="flex items-center justify-center rounded-xl p-2.5 text-white transition hover:bg-white/15"
+          >
+            <Bell className="size-6" />
+          </Link>
+          <Link
+            href="/pedidos"
+            aria-label="Meus pedidos"
+            title="Meus pedidos"
+            className="flex items-center justify-center rounded-xl p-2.5 text-white transition hover:bg-white/15"
+          >
+            <PurchaseBoxIcon className="size-6" />
+          </Link>
+        </div>
 
-        <SearchForm className="flex-1 max-w-2xl" />
+        <div className="flex min-w-0 flex-1 justify-center">
+          <SearchForm className="w-full max-w-2xl" />
+        </div>
 
-        <div className="ml-auto flex items-center gap-1 md:ml-2">
+        <div className="flex shrink-0 items-center gap-1">
           {user ? (
             <Link
               href={user.role === "ADMIN" ? "/admin" : "/configuracoes"}
@@ -113,7 +136,7 @@ export function Header({ className }: { className?: string }) {
               className="hidden items-center gap-2 rounded-xl px-2.5 py-2 transition hover:bg-white/15 md:flex"
             >
               <Avatar src={avatarSrc} name={user.fullName} className="size-8" textClassName="text-xs" />
-              <span className="text-left leading-tight">
+              <span className="hidden text-left leading-tight lg:block">
                 <span className="block text-xs text-white/70">
                   {user.role === "ADMIN" ? "Painel" : accountName ? "Bem-vindo," : "Conta"}
                 </span>
@@ -130,7 +153,7 @@ export function Header({ className }: { className?: string }) {
               className="hidden items-center gap-2 rounded-xl px-2.5 py-2 transition hover:bg-white/15 md:flex"
             >
               <Avatar src={avatarSrc} name={undefined} className="size-8" textClassName="text-xs" />
-              <span className="text-left leading-tight">
+              <span className="hidden text-left leading-tight lg:block">
                 <span className="block text-xs text-white/70">Conta</span>
                 <span className="block max-w-[9rem] truncate text-sm font-semibold text-white">
                   Entrar / Registar-se
@@ -138,6 +161,8 @@ export function Header({ className }: { className?: string }) {
               </span>
             </button>
           )}
+
+          <CartButton />
 
           <Link
             href="/favoritos"
@@ -152,7 +177,23 @@ export function Header({ className }: { className?: string }) {
             )}
           </Link>
 
-          <CartButton />
+          <Link
+            href="/suporte"
+            aria-label="Suporte"
+            title="Suporte"
+            className="flex items-center justify-center rounded-xl p-2.5 text-white transition hover:bg-white/15"
+          >
+            <Headset className="size-6" />
+          </Link>
+
+          <Link
+            href="/configuracoes"
+            aria-label="Idioma — Português (Moçambique)"
+            title="Idioma: Português (Moçambique)"
+            className="flex items-center justify-center rounded-xl p-2.5 text-white transition hover:bg-white/15"
+          >
+            <Globe className="size-6" />
+          </Link>
         </div>
       </div>
 

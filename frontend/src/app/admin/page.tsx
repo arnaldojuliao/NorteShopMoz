@@ -76,7 +76,8 @@ import {
 } from "@/lib/products";
 import { createCoupon, deleteCoupon, listCoupons } from "@/lib/coupons";
 import { fetchSalesStatsPeriod, adminOrdersExportUrl, setOrderPaymentLink } from "@/lib/admin";
-import type { Coupon, Order, OrderStatus, Product } from "@/lib/types";
+import type { Category, Coupon, Order, OrderStatus, Product } from "@/lib/types";
+import { flattenCategoryTree } from "@/lib/categories";
 import { cn } from "@/lib/utils";
 import { ORDER_STATUSES } from "@/lib/orderStatus";
 
@@ -126,7 +127,7 @@ function ProductSkeleton() {
   );
 }
 
-const BADGE_OPTIONS = ["NOVO", "OFERTA", "MAIS VENDIDO"] as const;
+const BADGE_OPTIONS = ["NOVO", "OFERTA", "MAIS VENDIDO", "TENDÊNCIA"] as const;
 
 /* ── Rascunhos de especificações e variantes (formulário de produto) ── */
 
@@ -135,6 +136,18 @@ type OptionDraft = { name: string; hex: string };
 type VariantDraft = { type: "Cor" | "Tamanho"; options: OptionDraft[] };
 
 const VARIANT_TYPES = ["Cor", "Tamanho"] as const;
+
+function categoryChain(flat: Category[], slug: string): Category[] {
+  const bySlug = new Map(flat.map((c) => [c.slug, c]));
+  const out: Category[] = [];
+  let current = bySlug.get(slug);
+  let guard = 0;
+  while (current && guard++ < 6) {
+    out.unshift(current);
+    current = current.parentSlug ? bySlug.get(current.parentSlug) : undefined;
+  }
+  return out;
+}
 
 export default function AdminPage() {
   const router = useRouter();
@@ -176,9 +189,9 @@ export default function AdminPage() {
   const [advancingWeek, setAdvancingWeek] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
 
-  // Categorias para o formulário de produto (fallback vazio enquanto carrega).
-  const { data: categories } = useAsyncData(
-    () => fetch("/api/categories").then((r) => r.json()).then((j) => j.data as { slug: string; name: string; emoji?: string }[]),
+  // Árvore de categorias para o formulário de produto (seleção em cascata).
+  const { data: categoryTree } = useAsyncData(
+    () => fetch("/api/categories/tree").then((r) => r.json()).then((j) => j.data as Category[]),
     [],
   );
 
@@ -249,6 +262,24 @@ export default function AdminPage() {
       ),
     }));
   const [form, setForm] = useState(emptyForm);
+  const [catRoot, setCatRoot] = useState("");
+  const [catSub, setCatSub] = useState("");
+  const [catThird, setCatThird] = useState("");
+  const flatCategories = useMemo(() => flattenCategoryTree(categoryTree ?? []), [categoryTree]);
+  const rootCategories = useMemo(
+    () => (categoryTree ?? []).filter((c) => c.active !== false && !c.collection),
+    [categoryTree],
+  );
+  const selectedRootCat = rootCategories.find((c) => c.slug === catRoot);
+  const subCategories = useMemo(
+    () => (selectedRootCat?.children ?? []).filter((c) => c.active !== false),
+    [selectedRootCat],
+  );
+  const selectedSubCat = subCategories.find((c) => c.slug === catSub);
+  const thirdCategories = useMemo(
+    () => (selectedSubCat?.children ?? []).filter((c) => c.active !== false),
+    [selectedSubCat],
+  );
   const [publishing, setPublishing] = useState(false);
   const [publishMsg, setPublishMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [uploadingImages, setUploadingImages] = useState(false);
@@ -351,6 +382,10 @@ export default function AdminPage() {
       isNew: Boolean(p.isNew),
       dealOfDay: Boolean(p.dealOfDay),
     });
+    const chain = categoryChain(flatCategories, p.category);
+    setCatRoot(chain[0]?.slug ?? p.category);
+    setCatSub(chain[1]?.slug ?? "");
+    setCatThird(chain[2]?.slug ?? "");
     setPublishMsg(null);
     setSection("produtos");
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -359,6 +394,9 @@ export default function AdminPage() {
   const cancelEdit = () => {
     setEditing(null);
     setForm(emptyForm);
+    setCatRoot("");
+    setCatSub("");
+    setCatThird("");
     setPublishMsg(null);
   };
 
@@ -420,6 +458,9 @@ export default function AdminPage() {
           text: `Produto “${created.name}” publicado! Está no topo do catálogo, em “Gerir catálogo”.`,
         });
         setForm(emptyForm);
+        setCatRoot("");
+        setCatSub("");
+        setCatThird("");
         setEditing(null);
         // Leva o admin a "Gerir catálogo" com o produto novo no topo da lista
         // (a lista vem do servidor a seguir, para não ficar desatualizada) e
@@ -1351,16 +1392,68 @@ export default function AdminPage() {
                   onChange={setField("brand")}
                   placeholder="Ex.: NSM"
                 />
-                <Select label="Categoria" required value={form.category} onChange={setField("category")}>
+                <Select
+                  label="Categoria principal"
+                  required
+                  value={catRoot}
+                  onChange={(e) => {
+                    const value = e.target.value;
+                    setCatRoot(value);
+                    setCatSub("");
+                    setCatThird("");
+                    setForm((f) => ({ ...f, category: value }));
+                  }}
+                >
                   <option value="" disabled>
                     Selecionar categoria…
                   </option>
-                  {(categories ?? []).map((c) => (
+                  {rootCategories.map((c) => (
                     <option key={c.slug} value={c.slug}>
-                      {c.emoji ? `${c.emoji} ` : ""}{c.name}
+                      {c.name}
                     </option>
                   ))}
                 </Select>
+                {subCategories.length > 0 && (
+                  <Select
+                    label="Subcategoria"
+                    value={catSub}
+                    onChange={(e) => {
+                      const value = e.target.value;
+                      setCatSub(value);
+                      setCatThird("");
+                      setForm((f) => ({ ...f, category: value }));
+                    }}
+                  >
+                    <option value="" disabled>
+                      Selecionar subcategoria…
+                    </option>
+                    {subCategories.map((c) => (
+                      <option key={c.slug} value={c.slug}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </Select>
+                )}
+                {thirdCategories.length > 0 && (
+                  <Select
+                    label="Categoria específica"
+                    value={catThird}
+                    onChange={(e) => {
+                      const value = e.target.value;
+                      setCatThird(value);
+                      setForm((f) => ({ ...f, category: value }));
+                    }}
+                  >
+                    <option value="" disabled>
+                      Selecionar categoria específica…
+                    </option>
+                    {thirdCategories.map((c) => (
+                      <option key={c.slug} value={c.slug}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </Select>
+                )}
                 <Input
                   label="Preço (MT)"
                   required

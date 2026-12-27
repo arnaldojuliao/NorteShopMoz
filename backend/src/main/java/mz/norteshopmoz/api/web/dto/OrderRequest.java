@@ -14,8 +14,8 @@ import java.util.List;
  * Os totais enviados pelo cliente são apenas informativos — o servidor
  * recalcula subtotal e total a partir dos itens (preço × quantidade).
  *
- * <p><strong>Limites de tamanho</strong>: este endpoint é público (guest checkout)
- * e cada item despoleta várias leituras do catálogo no servidor — sem um teto na
+ * <p><strong>Limites de tamanho</strong>: cada item despoleta várias leituras do
+ * catálogo no servidor — sem um teto na
  * lista, um único pedido com milhares de itens multiplicava as queries (DoS por
  * amplificação) e estourava o pool de ligações. 50 itens já cobre qualquer carrinho
  * real; o frontend nunca envia mais. Os campos de texto têm o tamanho das colunas

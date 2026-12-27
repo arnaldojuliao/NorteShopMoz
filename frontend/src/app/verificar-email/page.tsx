@@ -5,11 +5,15 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { CheckCircle2, Loader2, MailCheck, XCircle, RotateCcw, Mail } from "lucide-react";
 import { apiPost, ApiError } from "@/lib/api";
 import { Button } from "@/components/ui/Button";
+import { Input } from "@/components/ui/Input";
 import { OtpInput } from "@/components/ui/OtpInput";
 import { useAuth } from "@/context/AuthContext";
 import { useToast } from "@/context/ToastContext";
-import { useEmailVerificationCode } from "@/lib/useEmailVerificationCode";
+import { CODE_LENGTH, useEmailVerificationCode } from "@/lib/useEmailVerificationCode";
+import { isSupabaseAuthEnabled } from "@/lib/supabase/env";
 import { cn } from "@/lib/utils";
+
+const SUPABASE_ENABLED = isSupabaseAuthEnabled();
 
 type State =
   | { status: "verifying" }
@@ -20,16 +24,19 @@ function VerifyEmailContent() {
   const router = useRouter();
   const params = useSearchParams();
   const token = params.get("token") ?? "";
+  const verifiedFlag = params.get("verified") === "1";
+  const authError = params.get("auth_error") ?? "";
   const { notify } = useToast();
-  const { user } = useAuth();
+  const { user, initializing, resendVerification } = useAuth();
   const [state, setState] = useState<State>({ status: "verifying" });
   const [resendLoading, setResendLoading] = useState(false);
+  const [resendEmail, setResendEmail] = useState("");
   const [countdown, setCountdown] = useState(0);
 
   // Confirmação pelo código de 6 dígitos do email — alternativa ao link, útil
-  // quando ele expira ou se abre a página sem link. O endpoint identifica a
-  // conta pela sessão (é autenticado), por isso sem sessão só resta o link.
-  // O código vale 15 min: o contador arranca quando o formulário fica disponível.
+  // quando ele expira ou se abre a página sem link. No legado o endpoint
+  // identifica a conta pela sessão (é autenticado); no Supabase o `verifyOtp`
+  // usa o email do utilizador/registo. O código vale 15 min.
   const {
     code,
     setCode,
@@ -71,32 +78,57 @@ function VerifyEmailContent() {
   // Countdown for resend button
   useEffect(() => {
     if (countdown > 0) {
-      const timer = setTimeout(() => setCountdown(c => c - 1), 1000);
+      const timer = setTimeout(() => setCountdown((c) => c - 1), 1000);
       return () => clearTimeout(timer);
     }
   }, [countdown]);
 
-  const resendVerification = async () => {
+  const resendVerificationEmail = async (email?: string) => {
     if (resendLoading) return;
     setResendLoading(true);
     try {
-      await apiPost("/api/auth/resend-verification", {});
-      notify("Novo link de verificação enviado! Verifique o seu email.");
+      if (SUPABASE_ENABLED) {
+        await resendVerification(email);
+      } else {
+        await apiPost("/api/auth/resend-verification", {});
+      }
+      notify(
+        SUPABASE_ENABLED
+          ? "Novo email de confirmação enviado! Verifique a sua caixa de entrada."
+          : "Novo link de verificação enviado! Verifique o seu email.",
+      );
       setCountdown(60); // 60 seconds cooldown
-      setState(prev => prev.status === "error" ? { ...prev, canResend: false } : prev);
+      setState((prev) => (prev.status === "error" ? { ...prev, canResend: false } : prev));
     } catch (err) {
-      const message = err instanceof ApiError ? err.message : "Não foi possível reenviar o email.";
+      const message =
+        err instanceof ApiError || err instanceof Error
+          ? err.message
+          : "Não foi possível reenviar o email.";
       notify(message, "error");
     } finally {
       setResendLoading(false);
     }
   };
 
+  const handleResendEmailSubmit = (event: FormEvent) => {
+    event.preventDefault();
+    void resendVerificationEmail(resendEmail.trim());
+  };
+
+  // Confirmação por token do backend legado (links antigos continuam válidos
+  // mesmo depois de o Supabase estar configurado).
   useEffect(() => {
+    if (SUPABASE_ENABLED && !token) return;
     let alive = true;
     const doVerify = async () => {
       if (!token) {
-        setState({ status: "error", message: "Link de verificação inválido — falta o token.", canResend: false });
+        if (alive) {
+          setState({
+            status: "error",
+            message: "Link de verificação inválido — falta o token.",
+            canResend: false,
+          });
+        }
         return;
       }
       try {
@@ -114,6 +146,45 @@ function VerifyEmailContent() {
       alive = false;
     };
   }, [token]);
+
+  // Callback do Supabase (`/auth/callback?next=/verificar-email`): a sessão já
+  // foi criada no servidor; aguarda o boot do AuthContext para obter o email.
+  useEffect(() => {
+    if (!SUPABASE_ENABLED || token || initializing) return;
+    let alive = true;
+    let next: State;
+    if (authError) {
+      const friendly = /expired|invalid|expirad|inválid/i.test(authError)
+        ? "O link de verificação é inválido ou expirou. Pode pedir um novo email abaixo."
+        : authError;
+      next = { status: "error", message: friendly, canResend: false };
+    } else if (verifiedFlag) {
+      next = { status: "success", email: user?.email ?? "O seu email" };
+    } else if (user && user.emailVerified === false) {
+      next = {
+        status: "error",
+        message:
+          "O seu email ainda não foi confirmado. Verifique a caixa de entrada ou insira o código recebido.",
+        canResend: false,
+      };
+    } else if (user) {
+      next = { status: "success", email: user.email };
+    } else {
+      next = {
+        status: "error",
+        message:
+          "Ligação de verificação inválida ou expirada. Inicie sessão para reenviar o email de confirmação.",
+        canResend: false,
+      };
+    }
+    // Fora do corpo síncrono do efeito (evita renders em cascata no mount).
+    queueMicrotask(() => {
+      if (alive) setState(next);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [token, initializing, user, verifiedFlag, authError]);
 
   return (
     <div className="container-nsm flex justify-center py-16">
@@ -170,7 +241,9 @@ function VerifyEmailContent() {
                 className="mt-5 w-full rounded-xl border border-slate-200 bg-slate-50 p-4 text-left"
               >
                 <p className="text-xs font-semibold text-slate-600">
-                  Ou insira o código de 6 dígitos que enviámos para o seu email (vale 15 minutos):
+                  {SUPABASE_ENABLED
+                    ? "Ou insira o código de 6 dígitos que enviámos para o seu email:"
+                    : "Ou insira o código de 6 dígitos que enviámos para o seu email (vale 15 minutos):"}
                 </p>
                 <OtpInput
                   label="Código de verificação"
@@ -191,7 +264,7 @@ function VerifyEmailContent() {
                   type="submit"
                   fullWidth
                   loading={verifying}
-                  disabled={codeExpired || code.length !== 5}
+                  disabled={codeExpired || code.length !== CODE_LENGTH}
                   className="mt-3"
                 >
                   Confirmar com o código
@@ -206,14 +279,48 @@ function VerifyEmailContent() {
               </form>
             )}
 
-            {state.canResend && !canUseCode && (
+            {SUPABASE_ENABLED && !token && !user && (
+              <form
+                onSubmit={handleResendEmailSubmit}
+                className="mt-5 w-full space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-4 text-left"
+              >
+                <p className="text-xs text-slate-600">
+                  Indique o email da conta para reenviar o link de confirmação.
+                </p>
+                <Input
+                  name="resendEmail"
+                  type="email"
+                  label="Email"
+                  required
+                  placeholder="nome@email.com"
+                  autoComplete="email"
+                  value={resendEmail}
+                  onChange={(e) => setResendEmail(e.target.value)}
+                />
+                <Button
+                  type="submit"
+                  variant="secondary"
+                  fullWidth
+                  loading={resendLoading}
+                  disabled={countdown > 0}
+                  className={cn("gap-2", countdown > 0 && "opacity-70")}
+                >
+                  <RotateCcw className={cn("size-3.5", resendLoading && "animate-spin")} />
+                  {countdown > 0
+                    ? `Reenviar email (${countdown}s)`
+                    : "Reenviar email de confirmação"}
+                </Button>
+              </form>
+            )}
+
+            {!SUPABASE_ENABLED && state.canResend && !canUseCode && (
               <div className="mt-4 p-4 rounded-xl bg-amber-50 border border-amber-200">
                 <p className="flex items-center justify-center gap-1.5 text-xs text-amber-700 mb-3">
                   <Mail className="size-3.5" />
                   O link expirou ou é inválido. Pode pedir um novo link de verificação.
                 </p>
                 <Button
-                  onClick={resendVerification}
+                  onClick={() => void resendVerificationEmail()}
                   disabled={resendLoading || countdown > 0}
                   variant="secondary"
                   fullWidth

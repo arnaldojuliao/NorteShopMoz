@@ -25,7 +25,7 @@ const ROTATE_AFTER_IDLE_MS = 220;
  *
  * O deslize pausa assim que o utilizador toca/desliza (não leva o cartão
  * debaixo do dedo) e desliga-se com `prefers-reduced-motion`. A partir de `lg`
- * o mesmo conteúdo é uma grelha de 5 colunas — sem scroll e sem animação.
+ * o mesmo conteúdo é uma grelha de 7 colunas — sem scroll e sem animação.
  */
 export function DealsRail({
   products,
@@ -138,16 +138,16 @@ export function DealsRail({
       onKeyDown={pause}
       // Telemóvel/tablet: linha horizontal. Sem snap: com snap o navegador
       // repuxava a posição assim que a lista roda (micro-salto para trás). A
-      // direita: grelha de 5 colunas, sem scroll e sem animação.
-      className="no-scrollbar -mx-4 flex gap-3 overflow-x-auto px-4 pb-1 sm:mx-0 sm:px-0 lg:grid lg:grid-cols-5 lg:gap-4 lg:overflow-visible lg:pb-0"
+      // direita: grelha de 7 colunas, sem scroll e sem animação.
+      className="no-scrollbar -mx-4 flex gap-3 overflow-x-auto px-4 pb-1 sm:mx-0 sm:px-0 lg:grid lg:grid-cols-7 lg:gap-3 lg:overflow-visible lg:pb-0"
     >
       {order.map((idx, pos) => (
         <ProductCard
           key={products[idx].id}
           product={products[idx]}
-          dealLayout
           eager={eager && pos < 4}
-          className="w-44 shrink-0 lg:w-auto"
+          compact
+          className="w-40 shrink-0 sm:w-44 lg:w-auto"
         />
       ))}
     </div>

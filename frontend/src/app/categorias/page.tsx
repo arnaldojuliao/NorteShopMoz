@@ -4,25 +4,20 @@ import CategoriesPageClient from "./CategoriesPageClient";
 import { serializeJsonLd } from "@/lib/utils";
 import { site } from "@/config/site";
 import { envOr } from "@/lib/env";
+import { categoryHref, flattenCategoryTree } from "@/lib/categories";
 
 const SITE_URL = envOr(process.env.NEXT_PUBLIC_SITE_URL, site.url);
-
-/**
- * Categorias especiais (Todos/Novidades/Ofertas): não têm página própria —
- * usam-se apenas no menu da UI. Ficam fora do `ItemList` do JSON-LD para não
- * emitir URLs que dariam 404 (ex.: `/categoria/ofertas`).
- */
-const SPECIAL_SLUGS = new Set(["todos", "novidades", "ofertas"]);
 
 export const metadata: Metadata = {
   title: "Categorias — Comprar por categoria em Moçambique",
   description:
-    "Explore todas as categorias da NorteShopMoz: eletrónicos, telemóveis, informática, casa, moda, beleza, acessórios, desporto e mais.",
+    "Explore todas as categorias da NorteShopMoz: roupas femininas e masculinas, sapatos, casa e decoração, beleza, eletrônicos, celulares, brinquedos, automotivo e mais.",
 };
 
 export default async function CategoriesPage() {
-  const [categories, products] = await Promise.all([
+  const [categories, tree, products] = await Promise.all([
     repo.getCategories(),
+    repo.getCategoryTree(),
     repo.getProducts(),
   ]);
 
@@ -33,14 +28,15 @@ export default async function CategoriesPage() {
     url: `${SITE_URL}/categorias`,
     mainEntity: {
       "@type": "ItemList",
-      itemListElement: categories
-      .filter((c) => !SPECIAL_SLUGS.has(c.slug))
-      .map((c, i) => ({
-        "@type": "ListItem",
-        position: i + 1,
-        name: c.name,
-        url: `${SITE_URL}/categoria/${c.slug}`,
-      })),
+      itemListElement: flattenCategoryTree(tree)
+        .filter((c) => !c.children || c.children.length === 0)
+        .slice(0, 100)
+        .map((c, i) => ({
+          "@type": "ListItem",
+          position: i + 1,
+          name: c.name,
+          url: `${SITE_URL}${categoryHref(c)}`,
+        })),
     },
   };
 
@@ -52,6 +48,7 @@ export default async function CategoriesPage() {
       />
       <CategoriesPageClient
         initialCategories={categories}
+        initialTree={tree}
         initialProducts={products}
       />
     </>

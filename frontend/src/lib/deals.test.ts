@@ -6,7 +6,7 @@ function makeProduct(over: Partial<Product> & { id: string }): Product {
   return {
     slug: over.id,
     name: over.id,
-    category: "telemoveis",
+    category: "celulares-e-acessorios",
     price: 1000,
     rating: 4.5,
     ratingCount: 10,

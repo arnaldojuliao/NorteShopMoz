@@ -65,7 +65,7 @@ class PaySuitePaymentGatewayTest {
         return new AppProperties(null, null, null, null, null,
                 new AppProperties.Payments(mode, baseUrl, apiKey, secret,
                         "https://loja.mz/api/payments/webhook", "https://loja.mz/pedidos", 5_000),
-                null, null);
+                null, null, null);
     }
 
     private static String paymentResponse(String id, String checkoutUrl) {

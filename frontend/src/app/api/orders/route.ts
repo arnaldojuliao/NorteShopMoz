@@ -36,7 +36,8 @@ export async function GET(request: Request) {
 
 /**
  * POST /api/orders
- * Proxy same-origin para o backend Spring Boot (POST público — guest checkout).
+ * Proxy same-origin para o backend Spring Boot (POST autenticado — exige sessão
+ * de cliente; os cookies/CSRF são encaminhados por forwardedAuthHeaders).
  * - Backend disponível → pedido real (totais recalculados no servidor);
  * - Erro de validação do backend → devolve o erro com o mesmo status;
  * - Backend indisponível → pedido local (fallback offline).

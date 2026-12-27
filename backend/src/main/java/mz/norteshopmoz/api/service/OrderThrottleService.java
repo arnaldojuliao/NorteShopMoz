@@ -12,10 +12,10 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 /**
- * Travão do checkout público ({@code POST /api/orders}).
+ * Travão do checkout ({@code POST /api/orders}).
  *
- * <p><strong>Porquê existe</strong>: o checkout é público (aceita convidados), não
- * passa por CSRF e não exige conta. Cada pedido criado tem dois efeitos reais:</p>
+ * <p>Porquê existe: o checkout exige conta (criar uma conta é barato e não
+ * dissuade automatismos), mas cada pedido tem dois efeitos reais:</p>
  * <ol>
  *   <li>desconta <strong>stock verdadeiro</strong> ({@code decrementStockAndSold});</li>
  *   <li>dispara um email de confirmação para o endereço escolhido pelo cliente —
@@ -23,7 +23,8 @@ import org.springframework.stereotype.Service;
  *       chave do Resend e a reputação do domínio da loja.</li>
  * </ol>
  *
- * <p>Um script sem conta criava pedidos sem limite prático: o rate limit
+ * <p>Sem este travão, criar pedidos em massa não custava nada a um script (mesmo
+ * com conta): o rate limit
  * ({@code anon-api}) é por <strong>IP</strong> e em Moçambique milhares de
  * clientes partilham o mesmo IP público (CGNAT das operadoras móveis) — apertá-lo
  * bloquearia vendas legítimas. Este limite é por <strong>contacto</strong>

@@ -40,6 +40,10 @@ class OrderServiceTest {
     @Autowired
     OrderService orderService;
 
+    /** Cancelamento, timeline, expiração e link de pagamento (split do OrderService). */
+    @Autowired
+    OrderLifecycleService orderLifecycleService;
+
     /** Leitura/estatísticas/export vivem no OrderQueryService (split do OrderService). */
     @Autowired
     OrderQueryService orderQueryService;
@@ -94,7 +98,7 @@ class OrderServiceTest {
     }
 
     @Test
-    void createOrder_guestCheckout_createsOrder() {
+    void createOrder_nullUserId_legacyOrder_createsOrder() {
         String email = "guest-" + UUID.randomUUID() + "@example.com";
         OrderRequest request = createOrderRequest(email);
 
@@ -270,12 +274,12 @@ class OrderServiceTest {
         Order order = orderService.createOrder(createOrderRequest(email), null, "k-" + UUID.randomUUID());
         assertThat(order.getStatus()).isEqualTo(OrderStatus.AGUARDA_PAGAMENTO);
 
-        Order updated = orderService.setPaymentLinkByAdmin(
+        Order updated = orderLifecycleService.setPaymentLinkByAdmin(
                 order.getId(), " https://paysuite.tech/checkout/manual-1 ");
 
         assertThat(updated.getCheckoutUrl()).isEqualTo("https://paysuite.tech/checkout/manual-1");
         // Link nao-http(s) nao pode ser gravado (o valor e mostrado ao cliente).
-        assertThatThrownBy(() -> orderService.setPaymentLinkByAdmin(
+        assertThatThrownBy(() -> orderLifecycleService.setPaymentLinkByAdmin(
                 order.getId(), "javascript:alert(1)"))
                 .isInstanceOf(ApiException.class)
                 .hasMessageContaining("Link de pagamento inválido");

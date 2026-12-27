@@ -3,6 +3,7 @@
 import { LoginModal } from "@/components/auth/LoginModal";
 import { AuthProvider } from "@/context/AuthContext";
 import { CartProvider } from "@/context/CartContext";
+import { CategoriesProvider } from "@/context/CategoriesContext";
 import { CurrencyProvider } from "@/context/CurrencyContext";
 import { FavoritesProvider } from "@/context/FavoritesContext";
 import { LoginModalProvider } from "@/context/LoginModalContext";
@@ -16,12 +17,14 @@ export function Providers({ children }: { children: React.ReactNode }) {
         <ToastProvider>
           <LoginModalProvider>
             <CurrencyProvider>
-              <FavoritesProvider>
-                <CartProvider>
-                  {children}
-                  <LoginModal />
-                </CartProvider>
-              </FavoritesProvider>
+              <CategoriesProvider>
+                <FavoritesProvider>
+                  <CartProvider>
+                    {children}
+                    <LoginModal />
+                  </CartProvider>
+                </FavoritesProvider>
+              </CategoriesProvider>
             </CurrencyProvider>
           </LoginModalProvider>
         </ToastProvider>

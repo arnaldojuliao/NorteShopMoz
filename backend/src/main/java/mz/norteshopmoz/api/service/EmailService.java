@@ -105,7 +105,7 @@ public class EmailService {
         String firstName = escapeHtml(user.getFullName().split(" ")[0]);
         String html = """
                 %s
-                <h2 style="margin:0 0 8px;font-size:18px">Bem-vindo(a), %s! 🎉</h2>
+                <h2 style="margin:0 0 8px;font-size:18px">Bem-vindo(a), %s!</h2>
                 <p style="margin:0 0 16px;font-size:14px;line-height:1.6">
                   A sua conta foi criada com sucesso. Para confirmar o seu email e ficar com tudo
                   pronto para comprar, guardar favoritos e acompanhar pedidos, escolha uma das duas
@@ -168,7 +168,7 @@ public class EmailService {
         String firstName = escapeHtml(user.getFullName().split(" ")[0]);
         String html = """
                 %s
-                <h2 style="margin:0 0 8px;font-size:18px">Recupere a sua palavra-passe, %s 🔑</h2>
+                <h2 style="margin:0 0 8px;font-size:18px">Recupere a sua palavra-passe, %s</h2>
                 <p style="margin:0 0 16px;font-size:14px;line-height:1.6">
                   Recebemos um pedido para repor a palavra-passe da sua conta NorteShopMoz.
                   O link é válido por <strong>1 hora</strong> e só pode ser usado uma vez.
@@ -194,7 +194,7 @@ public class EmailService {
                 : "amigo(a)";
         String html = """
                 %s
-                <h2 style="margin:0 0 8px;font-size:18px">Bem-vindo(a) à newsletter, %s! 📬</h2>
+                <h2 style="margin:0 0 8px;font-size:18px">Bem-vindo(a) à newsletter, %s!</h2>
                 <p style="margin:0 0 16px;font-size:14px;line-height:1.6">
                   A partir de agora vai receber ofertas exclusivas, novidades e cupões de
                   desconto diretamente no seu email. Pode cancelar a subscrição a qualquer momento.
@@ -206,7 +206,7 @@ public class EmailService {
                 %s
                 """.formatted(header(), firstName, baseUrl, footer());
 
-        sendHtml(subscriber.getEmail(), "Bem-vindo(a) à newsletter NorteShopMoz 🎉", html, baseUrl);
+        sendHtml(subscriber.getEmail(), "Bem-vindo(a) à newsletter NorteShopMoz", html, baseUrl);
     }
 
     /* ── Pedidos ────────────────────────────────────────────────── */
@@ -267,7 +267,7 @@ public class EmailService {
 
         String html = """
                 %s
-                <h2 style="margin:0 0 8px;font-size:18px">Obrigado pela sua compra, %s! 🛍️</h2>
+                <h2 style="margin:0 0 8px;font-size:18px">Obrigado pela sua compra, %s!</h2>
                 <p style="margin:0 0 16px;font-size:14px;line-height:1.6">
                   O seu pedido <strong>%s</strong> foi registado em %s.
                   Estado atual: <strong style="color:#059669">%s</strong>.
@@ -291,7 +291,7 @@ public class EmailService {
                 escapeHtml(order.getStatus().getLabel()),
                 awaitingPayment
                         ? "<p style=\"margin:0 0 16px;padding:12px;border:1px solid #fbbf24;background:#fffbeb;border-radius:8px;font-size:13px;color:#92400e\">"
-                            + "⏳ O pagamento ainda não foi concluído — use o botão abaixo para pagar com segurança.</p>"
+                            + "O pagamento ainda não foi concluído — use o botão abaixo para pagar com segurança.</p>"
                         : "",
                 items,
                 totals,
@@ -319,7 +319,7 @@ public class EmailService {
         String firstName = escapeHtml(order.getAddress().getFullName().split(" ")[0]);
         String html = """
                 %s
-                <h2 style="margin:0 0 8px;font-size:18px">O seu pedido avançou, %s! 📦</h2>
+                <h2 style="margin:0 0 8px;font-size:18px">O seu pedido avançou, %s!</h2>
                 <p style="margin:0 0 16px;font-size:14px;line-height:1.6">
                   O pedido <strong>%s</strong> está agora em: <strong style="color:#059669">%s</strong>.
                 </p>
@@ -366,7 +366,7 @@ public class EmailService {
 
         String html = """
                 %s
-                <h2 style="margin:0 0 8px;font-size:18px">O seu pedido foi cancelado, %s ❌</h2>
+                <h2 style="margin:0 0 8px;font-size:18px">O seu pedido foi cancelado, %s</h2>
                 <p style="margin:0 0 16px;font-size:14px;line-height:1.6">
                   O pedido <strong>%s</strong> foi cancelado. Desculpe pelo incómodo.
                   Se tiver dúvidas, poderá entrar em contacto connosco.
@@ -459,7 +459,7 @@ public class EmailService {
         String firstName = escapeHtml(order.getAddress().getFullName().split(" ")[0]);
         String html = """
                 %s
-                <h2 style="margin:0 0 8px;font-size:18px">O seu link de pagamento está pronto, %s 🔗</h2>
+                <h2 style="margin:0 0 8px;font-size:18px">O seu link de pagamento está pronto, %s</h2>
                 <p style="margin:0 0 16px;font-size:14px;line-height:1.6">
                   Já pode concluir o pagamento do pedido <strong>%s</strong> (%s).
                   O link é da página segura do provedor.

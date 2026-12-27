@@ -2,7 +2,7 @@
  * Ofuscação dos dados guardados no localStorage (carrinho, favoritos).
  * Usa Web Crypto API (AES-GCM) com chave derivada de um segredo do ambiente.
  *
- * ⚠️ IMPORTANTE — isto NÃO é confidencialidade. A chave é derivada de uma
+ * IMPORTANTE — isto NÃO é confidencialidade. A chave é derivada de uma
  * variável `NEXT_PUBLIC_*`, ou seja, vai dentro do bundle enviado ao browser:
  * qualquer pessoa (ou XSS) consegue lê-la e desencriptar os dados. Serve para
  * evitar leitura casual/inspeção trivial do localStorage, não para proteger

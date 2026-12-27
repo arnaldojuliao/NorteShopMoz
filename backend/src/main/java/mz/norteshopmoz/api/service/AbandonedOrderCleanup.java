@@ -20,10 +20,10 @@ import net.javacrumbs.shedlock.spring.annotation.SchedulerLock;
  * do provedor). Um cliente que desista — ou que nunca receba o link — deixa o
  * stock bloqueado indefinidamente e o painel cheio de "Aguarda pagamento" sem
  * prazo. Este job fecha esses pedidos com o MESMO caminho de um cancelamento
- * manual ({@link OrderService#applyCancellation}): transição atómica, reposição
- * de stock e email de cancelamento — e é imune a corridas com um cliente que
- * pague no último minuto (quem confirma primeiro ganha; o outro caminho falha
- * na transição atómica).</p>
+ * manual ({@link OrderLifecycleService#expireStaleAwaitingPayment}): transição
+ * atómica, reposição de stock e email de cancelamento — e é imune a corridas
+ * com um cliente que pague no último minuto (quem confirma primeiro ganha; o
+ * outro caminho falha na transição atómica).</p>
  *
  * <p>Corre de hora a hora (o prazo é em minutos, um job diário tornaria a
  * expiração imprecisa) com lock distribuído — com várias réplicas, só uma
@@ -34,13 +34,13 @@ public class AbandonedOrderCleanup {
 
     private static final Logger log = LoggerFactory.getLogger(AbandonedOrderCleanup.class);
 
-    private final OrderService orderService;
+    private final OrderLifecycleService orderLifecycleService;
     private final int expiryMinutes;
 
     public AbandonedOrderCleanup(
-            OrderService orderService,
+            OrderLifecycleService orderLifecycleService,
             @Value("${app.orders.payment-expiry-minutes:1440}") int expiryMinutes) {
-        this.orderService = orderService;
+        this.orderLifecycleService = orderLifecycleService;
         this.expiryMinutes = Math.max(0, expiryMinutes);
     }
 
@@ -61,7 +61,7 @@ public class AbandonedOrderCleanup {
             return;
         }
         try {
-            int expired = orderService.expireStaleAwaitingPayment(
+            int expired = orderLifecycleService.expireStaleAwaitingPayment(
                     Instant.now().minus(Duration.ofMinutes(expiryMinutes)));
             if (expired > 0) {
                 log.warn("Pagamentos expirados: {} pedido(s) em 'Aguarda pagamento' há mais de {} min "

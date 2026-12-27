@@ -139,12 +139,11 @@ public class PaymentWebhookService {
             return order.getId();
         }
 
-        if (order.getStatus().ordinal() >= OrderStatus.PAGAMENTO_CONFIRMADO.ordinal()) {
+        if (order.getStatus().isPaid()) {
             // Já confirmado (ou mais à frente): repetição da notificação — sem efeito.
             return order.getId();
         }
-        if (order.getStatus() == OrderStatus.AGUARDA_PAGAMENTO
-                || order.getStatus() == OrderStatus.PEDIDO_RECEBIDO) {
+        if (order.getStatus().isBeforePaymentConfirmation()) {
             // Montante/moeda: a assinatura prova a origem, mas não que o valor
             // cobrado corresponde ao pedido. Só se confirma com os valores certos.
             if (!valuesMatchOrder(data, order)) {

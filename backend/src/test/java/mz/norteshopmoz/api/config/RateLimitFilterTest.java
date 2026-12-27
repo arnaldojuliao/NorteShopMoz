@@ -15,6 +15,7 @@ import java.util.List;
 import java.util.Optional;
 import mz.norteshopmoz.api.security.ClientIpResolver;
 import mz.norteshopmoz.api.security.JwtService;
+import mz.norteshopmoz.api.security.SupabaseJwtService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -34,6 +35,7 @@ class RateLimitFilterTest {
     private RateLimiter limiter;
     private JwtCookieService jwtCookieService;
     private JwtService jwtService;
+    private SupabaseJwtService supabaseJwtService;
     private RateLimitFilter filter;
     private MockHttpServletResponse response;
     private FilterChain chain;
@@ -43,7 +45,8 @@ class RateLimitFilterTest {
         limiter = mock(RateLimiter.class);
         jwtCookieService = mock(JwtCookieService.class);
         jwtService = mock(JwtService.class);
-        filter = new RateLimitFilter(limiter, jwtCookieService, jwtService);
+        supabaseJwtService = mock(SupabaseJwtService.class);
+        filter = new RateLimitFilter(limiter, jwtCookieService, jwtService, supabaseJwtService);
         response = new MockHttpServletResponse();
         chain = mock(FilterChain.class);
         when(limiter.tryAcquire(anyString(), anyString()))
@@ -114,7 +117,7 @@ class RateLimitFilterTest {
 
     @Test
     void postAnonimoDeEstadoUsaBucketGenerosoPorIp() throws Exception {
-        // Checkout de convidado, por exemplo: sem sessão, o limite é por IP mas
+        // Carrinho de convidado, por exemplo: sem sessão, o limite é por IP mas
         // num bucket próprio e folgado (CGNAT).
         run(request("POST", "/api/orders", "10.0.0.1", "8.8.8.8"));
 

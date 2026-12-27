@@ -4,6 +4,7 @@ import jakarta.persistence.criteria.CriteriaBuilder;
 import jakarta.persistence.criteria.Expression;
 import jakarta.persistence.criteria.Predicate;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import mz.norteshopmoz.api.domain.Product;
 import org.springframework.data.jpa.domain.Specification;
@@ -14,11 +15,25 @@ public final class ProductSpecifications {
     private ProductSpecifications() {}
 
     public static Specification<Product> from(ProductQuery query) {
+        return from(query, null);
+    }
+
+    /**
+     * @param categorySlugs quando não nulo, filtra por qualquer slug da lista
+     *                      (subárvore da categoria — o endpoint resolve os
+     *                      descendentes ativos); caso contrário usa o
+     *                      `category` exato do query (compatibilidade).
+     */
+    public static Specification<Product> from(ProductQuery query, Collection<String> categorySlugs) {
         return (root, cq, cb) -> {
             List<Predicate> predicates = new ArrayList<>();
 
-            if (query.category() != null && !query.category().isBlank()) {
+            if (categorySlugs != null && !categorySlugs.isEmpty()) {
+                predicates.add(root.get("category").in(categorySlugs));
+            } else if (categorySlugs == null && query.category() != null && !query.category().isBlank()) {
                 predicates.add(cb.equal(root.get("category"), query.category()));
+            } else if (categorySlugs != null && categorySlugs.isEmpty()) {
+                predicates.add(cb.disjunction());
             }
 
             if (query.q() != null && !query.q().isBlank()) {

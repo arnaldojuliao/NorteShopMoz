@@ -160,15 +160,28 @@ services:
       # Canal WhatsApp (preferências notifWhatsapp*) e export de auditoria para
       # SIEM — sem estas linhas as variáveis do .env.prod nunca chegavam ao
       # contentor e as funcionalidades ficavam silenciosamente desligadas.
+      WHATSAPP_PROVIDER: ${WHATSAPP_PROVIDER:-generic}
       WHATSAPP_API_URL: ${WHATSAPP_API_URL:-}
       WHATSAPP_API_TOKEN: ${WHATSAPP_API_TOKEN:-}
       WHATSAPP_ADMIN_PHONE: ${WHATSAPP_ADMIN_PHONE:-}
+      WHATSAPP_PHONE_NUMBER_ID: ${WHATSAPP_PHONE_NUMBER_ID:-}
+      WHATSAPP_API_VERSION: ${WHATSAPP_API_VERSION:-v21.0}
+      WHATSAPP_TEMPLATE_NAME: ${WHATSAPP_TEMPLATE_NAME:-}
+      WHATSAPP_TEMPLATE_LANGUAGE: ${WHATSAPP_TEMPLATE_LANGUAGE:-pt_PT}
       AUDIT_WEBHOOK_URL: ${AUDIT_WEBHOOK_URL:-}
 
       # Social Login
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID}
       FACEBOOK_APP_ID: ${FACEBOOK_APP_ID}
       FACEBOOK_APP_SECRET: ${FACEBOOK_APP_SECRET}
+
+      # Supabase Auth — validação dos access tokens via JWKS. Vazio = modo legado
+      # (cookies/JWT local). A service role key fica só no backend (nunca no browser).
+      SUPABASE_URL: ${SUPABASE_URL:-}
+      SUPABASE_JWKS_URL: ${SUPABASE_JWKS_URL:-}
+      SUPABASE_ISSUER: ${SUPABASE_ISSUER:-}
+      SUPABASE_JWT_AUDIENCE: ${SUPABASE_JWT_AUDIENCE:-authenticated}
+      SUPABASE_SERVICE_ROLE_KEY: ${SUPABASE_SERVICE_ROLE_KEY:-}
 
       # Cookies (APP_COOKIE_SECURE exige HTTPS; em modo IP/HTTP temporário
       # defina APP_COOKIE_SECURE=false no .env.prod, senão o login quebra)
@@ -246,7 +259,12 @@ services:
         NEXT_PUBLIC_SITE_URL: ${APP_BASE_URL}
         NEXT_PUBLIC_GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID}
         NEXT_PUBLIC_FACEBOOK_APP_ID: ${NEXT_PUBLIC_FACEBOOK_APP_ID:-${FACEBOOK_APP_ID:-}}
+        NEXT_PUBLIC_SUPABASE_URL: ${NEXT_PUBLIC_SUPABASE_URL:-}
+        NEXT_PUBLIC_SUPABASE_ANON_KEY: ${NEXT_PUBLIC_SUPABASE_ANON_KEY:-}
         NEXT_PUBLIC_SESSION_TIMEOUT_MINUTES: ${NEXT_PUBLIC_SESSION_TIMEOUT_MINUTES:-30}
+        # Emails institucionais (caixas Zoho Mail) exibidos no site
+        NEXT_PUBLIC_SUPPORT_EMAIL: ${NEXT_PUBLIC_SUPPORT_EMAIL:-}
+        NEXT_PUBLIC_PRIVACY_EMAIL: ${NEXT_PUBLIC_PRIVACY_EMAIL:-}
     container_name: nsm-frontend-prod
     environment:
       NODE_ENV: production
@@ -256,7 +274,11 @@ services:
       NEXT_PUBLIC_SITE_URL: ${APP_BASE_URL}
       NEXT_PUBLIC_GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID}
       NEXT_PUBLIC_FACEBOOK_APP_ID: ${NEXT_PUBLIC_FACEBOOK_APP_ID:-${FACEBOOK_APP_ID:-}}
+      NEXT_PUBLIC_SUPABASE_URL: ${NEXT_PUBLIC_SUPABASE_URL:-}
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: ${NEXT_PUBLIC_SUPABASE_ANON_KEY:-}
       NEXT_PUBLIC_SESSION_TIMEOUT_MINUTES: ${NEXT_PUBLIC_SESSION_TIMEOUT_MINUTES:-30}
+      NEXT_PUBLIC_SUPPORT_EMAIL: ${NEXT_PUBLIC_SUPPORT_EMAIL:-}
+      NEXT_PUBLIC_PRIVACY_EMAIL: ${NEXT_PUBLIC_PRIVACY_EMAIL:-}
       # URL da API para as chamadas que correm DENTRO do contentor (route
       # handlers/SSR). É o nome do serviço na rede do compose: evita sair pela
       # internet e voltar (DNS público + hairpin NAT + TLS) só para falar com a

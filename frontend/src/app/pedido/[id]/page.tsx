@@ -49,8 +49,8 @@ async function orderIsUnknown(id: string, email?: string): Promise<boolean> {
 
 /**
  * Página pública de acompanhamento do pedido — é o link que vai nos emails
- * (confirmação e atualizações de estado). Funciona para guest checkouts
- * (lookup por ID) e para pedidos ligados à conta (com token).
+ * (confirmação e atualizações de estado). Funciona para pedidos sem conta
+ * legados (lookup por ID + email de contacto) e para pedidos da conta (sessão).
  */
 export default async function OrderTrackingPage({ params, searchParams }: PageProps) {
   const { id } = await params;

@@ -41,7 +41,7 @@ class PaymentWebhookServiceTest {
         AppProperties props = new AppProperties(null, null, null, null, null,
                 new AppProperties.Payments("live", "https://paysuite.tech/api/v1", "k", secret,
                         "https://loja.mz/api/payments/webhook", "https://loja.mz/pedidos", 5_000),
-                null, null);
+                null, null, null);
         return new PaymentWebhookService(orderRepository, incidentService, props);
     }
 

@@ -54,7 +54,7 @@ export function BuyBox({ product }: { product: Product }) {
       return;
     }
     addItem(product, qty, chosenVariant);
-    notify("Adicionado ao carrinho 🛒");
+    notify("Adicionado ao carrinho");
     if (buyNow) router.push("/carrinho");
   };
 

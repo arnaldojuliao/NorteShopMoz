@@ -13,6 +13,7 @@ import mz.norteshopmoz.api.domain.OrderStatus;
 import mz.norteshopmoz.api.exception.ApiException;
 import mz.norteshopmoz.api.security.UserPrincipal;
 import mz.norteshopmoz.api.service.CouponService;
+import mz.norteshopmoz.api.service.OrderLifecycleService;
 import mz.norteshopmoz.api.service.OrderQueryService;
 import mz.norteshopmoz.api.service.OrderService;
 import mz.norteshopmoz.api.web.dto.ApiResponse;
@@ -37,12 +38,14 @@ import org.springframework.web.bind.annotation.RestController;
 public class OrderController {
 
     private final OrderService orderService;
+    private final OrderLifecycleService orderLifecycleService;
     private final OrderQueryService orderQueryService;
     private final CouponService couponService;
 
-    public OrderController(OrderService orderService, OrderQueryService orderQueryService,
-            CouponService couponService) {
+    public OrderController(OrderService orderService, OrderLifecycleService orderLifecycleService,
+            OrderQueryService orderQueryService, CouponService couponService) {
         this.orderService = orderService;
+        this.orderLifecycleService = orderLifecycleService;
         this.orderQueryService = orderQueryService;
         this.couponService = couponService;
     }
@@ -239,7 +242,7 @@ public class OrderController {
             @AuthenticationPrincipal UserPrincipal principal) {
         requireAdmin(principal, "Apenas administradores podem atualizar o estado de pedidos");
         return ResponseEntity.ok(ApiResponse.data(
-                orderService.updateStatus(id, request.status(), request.trackingCode())));
+                orderLifecycleService.updateStatus(id, request.status(), request.trackingCode())));
     }
 
     @GetMapping("/{id}")
@@ -267,7 +270,7 @@ public class OrderController {
             @AuthenticationPrincipal UserPrincipal principal) {
         requireAdmin(principal, "Apenas administradores podem definir o link de pagamento");
         return ResponseEntity.ok(ApiResponse.data(
-                orderService.setPaymentLinkByAdmin(id, request.url())));
+                orderLifecycleService.setPaymentLinkByAdmin(id, request.url())));
     }
 
     /** Corpo do POST /api/orders/admin/{id}/payment-link. */

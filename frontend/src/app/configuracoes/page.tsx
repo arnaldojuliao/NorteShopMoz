@@ -44,6 +44,7 @@ import { useToast } from "@/context/ToastContext";
 import { apiPatch, clearApiCache } from "@/lib/api";
 import { useLocalStorageState } from "@/lib/hooks";
 import { CODE_LENGTH, useEmailVerificationCode } from "@/lib/useEmailVerificationCode";
+import { isSupabaseAuthEnabled } from "@/lib/supabase/env";
 import { addressStorageKey, fetchMyAddresses, saveMyAddresses } from "@/lib/addresses";
 import { getOrdersKey, ORDERS_KEY } from "@/lib/orders";
 import { accountPaymentMethods } from "@/lib/payments";
@@ -55,6 +56,7 @@ import { cn } from "@/lib/utils";
 
 const APP_NAME = "NorteShopMoz";
 const APP_VERSION = "1.0.0";
+const SUPABASE_ENABLED = isSupabaseAuthEnabled();
 const EMPTY_USER = { email: "", name: "" };
 const GMAPS_KEY = process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY ?? "";
 
@@ -98,9 +100,9 @@ const DEFAULT_NOTIF_PREFS: NotifPrefs = {
 /* ── Dados estáticos das opções ──────────────────────────────────── */
 
 const countries = [
-  { name: "Moçambique", flag: "🇲🇿" },
-  { name: "África do Sul", flag: "🇿🇦" },
-  { name: "Portugal", flag: "🇵🇹" },
+  { name: "Moçambique" },
+  { name: "África do Sul" },
+  { name: "Portugal" },
 ];
 
 const currencies = [
@@ -111,9 +113,9 @@ const currencies = [
 
 
 const regions = [
-  { name: "Moçambique", flag: "🇲🇿" },
-  { name: "África do Sul", flag: "🇿🇦" },
-  { name: "Portugal", flag: "🇵🇹" },
+  { name: "Moçambique" },
+  { name: "África do Sul" },
+  { name: "Portugal" },
 ];
 
 /** Métodos de pagamento — a mesma fonte que o checkout (`@/lib/payments`). */
@@ -539,8 +541,6 @@ export default function SettingsPage() {
     setTheme("system");
   };
 
-  const flagOf = (name: string) => countries.find((c) => c.name === name)?.flag;
-
   // Sessão local lida EM RENDER (sincronamente, uma vez): o guard não pode
   // esperar pelo efeito para decidir — entre a primeira pintura e o efeito o
   // layout das definições aparecia inteiro, com vestígios de contas antigas
@@ -754,7 +754,9 @@ export default function SettingsPage() {
                       Email não verificado
                     </span>
                     <span className="block text-xs text-amber-600">
-                      Toque aqui e insira o código que enviámos para o seu email.
+                      {SUPABASE_ENABLED
+                        ? "Toque aqui para confirmar o email (link ou código)."
+                        : "Toque aqui e insira o código que enviámos para o seu email."}
                     </span>
                   </span>
                   <ChevronRight
@@ -875,11 +877,7 @@ export default function SettingsPage() {
             <Section title="Preferências" icon={SlidersHorizontal} id="preferencias">
               <SettingsRow
                 label="Enviar o meu pedido para"
-                value={
-                  <>
-                    <span aria-hidden>{flagOf(prefs.country)}</span> {prefs.country}
-                  </>
-                }
+                value={prefs.country}
                 onClick={() => setSheet("country")}
               />
               <SettingsRow label="Moeda" value={prefs.currency} onClick={() => setSheet("currency")} />
@@ -1224,7 +1222,7 @@ export default function SettingsPage() {
             {countries.map((c) => (
               <OptionRow
                 key={c.name}
-                label={`${c.flag} ${c.name}`}
+                label={c.name}
                 selected={prefs.country === c.name}
                 onClick={() => {
                   setPrefs((p) => ({ ...p, country: c.name, region: c.name }));
@@ -1310,7 +1308,7 @@ export default function SettingsPage() {
                   )}
                 >
                   <span className="min-w-0 flex-1 text-sm font-medium text-slate-800">
-                    {r.flag} {r.name}
+                    {r.name}
                   </span>
                   {!available ? (
                     <span className="shrink-0 rounded-full bg-slate-100 px-2.5 py-1 text-xs font-bold text-slate-500">
@@ -1487,7 +1485,7 @@ export default function SettingsPage() {
               type="button"
               disabled={rating === 0}
               onClick={() => {
-                notify("Obrigado pela sua avaliação! ⭐");
+                notify("Obrigado pela sua avaliação!");
                 closeSheet();
               }}
               className="mt-5 w-full rounded-xl bg-brand px-4 py-3 text-sm font-semibold text-white transition hover:bg-brand-strong active:scale-[0.98] disabled:opacity-40"
@@ -1512,9 +1510,19 @@ export default function SettingsPage() {
       >
         <form onSubmit={submitVerificationCode} className="space-y-4">
           <p className="text-sm leading-relaxed text-slate-600">
-            Enviámos um código de 6 dígitos para{" "}
-            <strong className="font-semibold text-slate-900">{email}</strong>. Cole-o aqui para
-            confirmar a sua conta — vale <strong className="font-semibold">15 minutos</strong>.
+            {SUPABASE_ENABLED ? (
+              <>
+                Enviámos um email de confirmação para{" "}
+                <strong className="font-semibold text-slate-900">{email}</strong>. Abra o link ou
+                cole aqui o código de 6 dígitos (se incluído no email) para confirmar a sua conta.
+              </>
+            ) : (
+              <>
+                Enviámos um código de 6 dígitos para{" "}
+                <strong className="font-semibold text-slate-900">{email}</strong>. Cole-o aqui para
+                confirmar a sua conta — vale <strong className="font-semibold">15 minutos</strong>.
+              </>
+            )}
           </p>
           {/* Um dígito por quadradinho — colar/autofill, avanço automático e
               Backspace a recuar são tratados pelo próprio componente. */}
@@ -1553,9 +1561,13 @@ export default function SettingsPage() {
             onClick={() => void resendVerificationCode()}
             className="mx-auto block text-xs font-semibold text-primary-700 transition hover:text-primary-800 hover:underline"
           >
-            {verifyCodeExpired
-              ? "Pedir um novo código de verificação"
-              : "Não recebeu? Enviar novo código"}
+            {SUPABASE_ENABLED
+              ? verifyCodeExpired
+                ? "Pedir um novo email de confirmação"
+                : "Não recebeu? Reenviar email de confirmação"
+              : verifyCodeExpired
+                ? "Pedir um novo código de verificação"
+                : "Não recebeu? Enviar novo código"}
           </button>
         </form>
       </Modal>

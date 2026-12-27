@@ -11,10 +11,17 @@ import {
   type ReactNode,
 } from "react";
 import { useRouter } from "next/navigation";
-import { apiGet, apiPost, apiPut } from "@/lib/api";
+import { apiGet, apiPost, apiPut, ApiError } from "@/lib/api";
 import { useLocalStorageState } from "@/lib/hooks";
 import { hasStoredUser, setStoredUser, clearUserOrders } from "@/lib/orders";
 import type { UserProfile } from "@/lib/types";
+import { isSupabaseAuthEnabled } from "@/lib/supabase/env";
+import { getSupabaseBrowserClient } from "@/lib/supabase/client";
+import {
+  authCallbackUrl,
+  mapSupabaseAuthError,
+  validateStrongPassword,
+} from "@/lib/supabase/auth";
 
 export interface NotificationPrefs {
   emailOffers: boolean;
@@ -53,13 +60,111 @@ interface AuthContextValue {
   login: (email: string, password: string, rememberMe?: boolean) => Promise<AuthUser>;
   register: (data: { fullName: string; email: string; password: string; phone?: string }) => Promise<AuthUser>;
   socialLogin: (provider: "google" | "facebook", token: string) => Promise<AuthUser>;
+  signInWithOAuth: (provider: "google" | "facebook") => Promise<void>;
   logout: () => void;
   refresh: () => Promise<void>;
   updateAvatar: (avatar: string | null) => Promise<AuthUser>;
-  resendVerification: () => Promise<AuthUser>;
+  resendVerification: (email?: string) => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
+
+/**
+ * Modo Supabase Auth: ativo apenas quando NEXT_PUBLIC_SUPABASE_URL e
+ * NEXT_PUBLIC_SUPABASE_ANON_KEY estão definidas no build. Sem elas, todo o
+ * fluxo legado (backend Spring Boot + cookies HttpOnly) continua igual.
+ */
+const SUPABASE_ENABLED = isSupabaseAuthEnabled();
+
+/** Marca local de que os cookies legacy já foram limpos neste browser. */
+const AUTH_MODE_KEY = "nsm:auth-mode";
+/** Mensagem única (ex.: conta bloqueada no arranque) para o próximo login. */
+export const AUTH_NOTICE_KEY = "nsm:auth-notice";
+let legacyCookiesCleanupPromise: Promise<void> | null = null;
+
+/**
+ * Limpa os cookies de sessão legados (`nsm_at`/`nsm_rt`) ao entrar no modo
+ * Supabase. Sem isto, o backend dá precedência ao cookie legacy sobre o Bearer
+ * e o utilizador continuaria autenticado na conta antiga.
+ *
+ * Só grava a marca de limpeza quando o `/api/auth/logout` confirma; se a API
+ * estiver temporariamente indisponível, a tentativa é repetida na chamada
+ * seguinte. Chamadas concorrentes partilham o mesmo pedido.
+ */
+async function ensureLegacyCookiesCleared(): Promise<void> {
+  if (typeof window === "undefined") return;
+  try {
+    if (window.localStorage.getItem(AUTH_MODE_KEY) === "supabase") return;
+  } catch {
+    /* armazenamento bloqueado — tenta limpar na mesma */
+  }
+  if (!legacyCookiesCleanupPromise) {
+    legacyCookiesCleanupPromise = (async () => {
+      try {
+        await apiPost("/api/auth/logout", {});
+        try {
+          window.localStorage.setItem(AUTH_MODE_KEY, "supabase");
+        } catch {
+          /* ignora — sem marca repete o logout (inofensivo) */
+        }
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 401) {
+          // Não há sessão legacy válida para terminar (ex.: utilizador novo só
+          // com Supabase): não há cookies ativos a limpar — marca como feito
+          // para não repetir o pedido em cada login/arranque.
+          try {
+            window.localStorage.setItem(AUTH_MODE_KEY, "supabase");
+          } catch {
+            /* ignora */
+          }
+          return;
+        }
+        // API indisponível: limpa a promessa para permitir nova tentativa (ex.:
+        // o login Supabase não deve ficar bloqueado por causa da limpeza de
+        // cookies antigos).
+        legacyCookiesCleanupPromise = null;
+      }
+    })();
+  }
+  await legacyCookiesCleanupPromise;
+}
+
+interface SupabaseUserLike {
+  id: string;
+  email?: string | null;
+  user_metadata?: Record<string, unknown> | null;
+  email_confirmed_at?: string | null;
+  identities?: unknown[];
+}
+
+/** Constrói o perfil mínimo devolvido pelo registo enquanto a sessão não existe. */
+function profileFromSupabaseUser(
+  sbUser: SupabaseUserLike,
+  fallbackEmail: string,
+  fallbackName: string,
+): AuthUser {
+  const meta = sbUser.user_metadata ?? {};
+  const metaName =
+    typeof meta.full_name === "string" && meta.full_name.trim()
+      ? meta.full_name.trim()
+      : typeof meta.name === "string" && meta.name.trim()
+        ? meta.name.trim()
+        : "";
+  const avatar =
+    typeof meta.avatar_url === "string" && meta.avatar_url.trim()
+      ? meta.avatar_url.trim()
+      : typeof meta.picture === "string" && meta.picture.trim()
+        ? meta.picture.trim()
+        : undefined;
+  return {
+    id: sbUser.id,
+    email: sbUser.email ?? fallbackEmail,
+    fullName: metaName || fallbackName || fallbackEmail.split("@")[0] || "Cliente",
+    avatar,
+    emailVerified: Boolean(sbUser.email_confirmed_at),
+    authProvider: "EMAIL",
+  };
+}
 
 /**
  * Tempo de inatividade após o qual a sessão expira completamente (requer login).
@@ -93,7 +198,7 @@ function writeLastActive() {
  * com 401 (`/me` e `/refresh`), e tratá-lo como "sessão expirada" expulsava-o da
  * página onde estava (o efeito de `sessionExpired` faz `router.replace("/")`) a
  * poucos segundos de a abrir, além de apagar o perfil local que preenche o
- * checkout de convidado.
+ * formulário de checkout.
  *
  * Sinal de sessão: a marca `nsm:user`, escrita no login/refresh e removida no
  * logout.
@@ -164,6 +269,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const expireSession = useCallback(() => {
     clearRefreshTimer();
+    if (SUPABASE_ENABLED) {
+      const supabase = getSupabaseBrowserClient();
+      if (supabase) {
+        void supabase.auth.signOut().catch(() => {
+          /* ignora falhas de rede no logout local */
+        });
+      }
+    }
     setUser(null);
     setStoredUser(null); // Remove a chave nsm:user (não gravar um utilizador vazio)
     setProfile(null); // Limpa avatar e dados do perfil do localStorage
@@ -176,9 +289,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
    * Agenda a renovação do access token. Recebe a validade em segundos que o
    * backend devolve no login/refresh; sem valor (arranque a partir de /me, onde
    * os cookies são HttpOnly e o frontend não vê o token) usa o padrão.
+   *
+   * No modo Supabase o `supabase-js` renova a sessão automaticamente
+   * (`autoRefreshToken`) e o `api.ts` lê sempre o token atual via
+   * `getSession()`, por isso não há timer legado para agendar.
    */
   const scheduleTokenRefresh = useCallback((expiresInSeconds?: number) => {
     clearRefreshTimer();
+    if (SUPABASE_ENABLED) return;
     const seconds = expiresInSeconds && expiresInSeconds > 0
       ? expiresInSeconds
       : DEFAULT_ACCESS_TOKEN_SECONDS;
@@ -207,17 +325,41 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     refreshTokensRef.current = refreshTokens;
   }, [refreshTokens]);
 
-  const applyAuth = useCallback(
-    (auth: AuthResponse) => {
-      setUser(auth.user);
-      setStoredUser({ email: auth.user.email, name: auth.user.fullName });
-      setProfile((prev: UserProfile | null) => profileForUser(prev, auth.user));
-      scheduleTokenRefresh(auth.expiresInSeconds);
+  const applyUserProfile = useCallback(
+    (profile: AuthUser, expiresInSeconds?: number) => {
+      setUser(profile);
+      setStoredUser({ email: profile.email, name: profile.fullName });
+      setProfile((prev: UserProfile | null) => profileForUser(prev, profile));
+      scheduleTokenRefresh(expiresInSeconds);
     },
     [setProfile, scheduleTokenRefresh],
   );
 
+  const applyAuth = useCallback(
+    (auth: AuthResponse) => {
+      applyUserProfile(auth.user, auth.expiresInSeconds);
+    },
+    [applyUserProfile],
+  );
+
+  const fetchMeProfile = useCallback(async (): Promise<AuthUser> => {
+    // Sem cache: o perfil é sensível ao utilizador e tem de vir sempre fresco
+    // (ex.: após confirmar o email ou mudar avatar/role).
+    const { data } = await apiGet<{ data: AuthUser }>("/api/auth/me", 0, true);
+    return data;
+  }, []);
+
   const logout = useCallback(async () => {
+    if (SUPABASE_ENABLED) {
+      const supabase = getSupabaseBrowserClient();
+      if (supabase) {
+        try {
+          await supabase.auth.signOut();
+        } catch {
+          /* ignora — limpamos o estado local de qualquer forma */
+        }
+      }
+    }
     try {
       await apiPost("/api/auth/logout", {});
     } catch {
@@ -239,7 +381,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (document.visibilityState !== "visible") return;
       // Verifica expiração por inatividade — só com sessão para expirar
       // (visitante anónimo não é expulso da página ao voltar ao separador).
-      if (Date.now() - readLastActive() > getSessionTimeout() && hadSession()) {
+      const hasActiveSession = SUPABASE_ENABLED ? Boolean(userRef.current) : hadSession();
+      if (Date.now() - readLastActive() > getSessionTimeout() && hasActiveSession) {
         expireSession();
       } else {
         writeLastActive();
@@ -259,9 +402,32 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, [expireSession]);
 
+  // Sincroniza o estado local quando a sessão Supabase termina (logout noutro
+  // separador, updateUser + signOut na recuperação de password, refresh token
+  // expirado). O evento é síncrono — só atualiza estado, sem chamar o cliente.
+  useEffect(() => {
+    if (!SUPABASE_ENABLED) return;
+    const supabase = getSupabaseBrowserClient();
+    if (!supabase) return;
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((event) => {
+      if (event === "SIGNED_OUT") {
+        setUser(null);
+        setStoredUser(null);
+        setProfile(null);
+      }
+    });
+    return () => subscription.unsubscribe();
+  }, [setProfile]);
+
   useEffect(() => {
     let alive = true;
-    const boot = async () => {
+    const finish = () => {
+      if (alive) setInitializing(false);
+    };
+
+    const bootLegacy = async () => {
       if (Date.now() - readLastActive() > getSessionTimeout()) {
         if (hadSession()) expireSession();
         queueMicrotask(() => {
@@ -320,23 +486,136 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           if (!userRef.current && hadSession()) expireSession();
         }
       } finally {
-        if (alive) setInitializing(false);
+        finish();
       }
     };
-    void boot();
+
+    const bootSupabase = async () => {
+      const supabase = getSupabaseBrowserClient();
+      if (!supabase) {
+        finish();
+        return;
+      }
+      let session = null;
+      try {
+        const { data } = await supabase.auth.getSession();
+        session = data.session;
+      } catch {
+        finish();
+        return;
+      }
+      if (!alive) return;
+
+      if (!session) {
+        // Migração de um deploy anterior: limpa cookies legacy remanescentes
+        // para não autenticarem chamadas à API como outro utilizador.
+        void ensureLegacyCookiesCleared();
+        setUser(null);
+        finish();
+        return;
+      }
+
+      if (Date.now() - readLastActive() > getSessionTimeout()) {
+        expireSession();
+        finish();
+        return;
+      }
+      writeLastActive();
+
+      try {
+        await ensureLegacyCookiesCleared();
+        const profile = await fetchMeProfile();
+        if (!alive) return;
+        if (userRef.current) {
+          finish();
+          return;
+        }
+        applyUserProfile(profile, session.expires_in);
+      } catch (err) {
+        if (!alive) return;
+        if (userRef.current) {
+          finish();
+          return;
+        }
+        if (err instanceof ApiError && err.status === 403) {
+          // Conta bloqueada localmente: termina a sessão Supabase para não
+          // ficar num ciclo de pedidos recusados e guarda o aviso para o
+          // próximo início de sessão.
+          try {
+            await supabase.auth.signOut();
+          } catch {
+            /* ignora */
+          }
+          try {
+            sessionStorage.setItem(
+              AUTH_NOTICE_KEY,
+              err.message || "Esta conta está bloqueada. Contacte o suporte.",
+            );
+          } catch {
+            /* armazenamento indisponível */
+          }
+          if (!alive) return;
+          expireSession();
+        } else if (err instanceof ApiError && err.status === 503) {
+          // API indisponível: mantém a sessão Supabase para tentar de novo.
+          setUser(null);
+        } else {
+          expireSession();
+        }
+      } finally {
+        finish();
+      }
+    };
+
+    if (SUPABASE_ENABLED) {
+      void bootSupabase();
+    } else {
+      void bootLegacy();
+    }
     return () => {
       alive = false;
       clearRefreshTimer();
     };
-  }, [expireSession, setProfile, scheduleTokenRefresh, clearRefreshTimer]);
+    // `setProfile`/`applyUserProfile`/`fetchMeProfile` são estáveis; incluídos
+    // para satisfazer o exhaustive-deps sem recriar o boot em cada render.
+  }, [expireSession, setProfile, scheduleTokenRefresh, clearRefreshTimer, applyUserProfile, fetchMeProfile]);
 
   const login = useCallback(
     async (email: string, password: string, rememberMe = false) => {
+      if (SUPABASE_ENABLED) {
+        const supabase = getSupabaseBrowserClient();
+        if (!supabase) throw new Error("O serviço de autenticação não está disponível.");
+        const { data, error } = await supabase.auth.signInWithPassword({
+          email: email.trim().toLowerCase(),
+          password,
+        });
+        if (error) {
+          throw new Error(mapSupabaseAuthError(error, "Não foi possível entrar. Tente novamente."));
+        }
+        if (!data.session) {
+          throw new Error("Não foi possível iniciar sessão. Tente novamente.");
+        }
+        try {
+          await ensureLegacyCookiesCleared();
+          const profile = await fetchMeProfile();
+          applyUserProfile(profile, data.session.expires_in);
+          return profile;
+        } catch (err) {
+          // Conta bloqueada (403) ou identidade recusada pelo backend: não
+          // deixar uma sessão Supabase órfã sem perfil local.
+          try {
+            await supabase.auth.signOut();
+          } catch {
+            /* ignora */
+          }
+          throw err;
+        }
+      }
       const { data } = await apiPost<{ data: AuthResponse }>("/api/auth/login", { email, password, rememberMe });
       applyAuth(data);
       return data.user;
     },
-    [applyAuth],
+    [applyAuth, applyUserProfile, fetchMeProfile],
   );
 
   const socialLogin = useCallback(
@@ -348,13 +627,80 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [applyAuth],
   );
 
+  const signInWithOAuth = useCallback(async (provider: "google" | "facebook") => {
+    const supabase = getSupabaseBrowserClient();
+    if (!supabase) throw new Error("O serviço de autenticação não está disponível.");
+    await ensureLegacyCookiesCleared();
+    const { error } = await supabase.auth.signInWithOAuth({
+      provider,
+      options: { redirectTo: authCallbackUrl("/") },
+    });
+    if (error) {
+      throw new Error(
+        mapSupabaseAuthError(
+          error,
+          `Não foi possível entrar com ${provider === "google" ? "o Google" : "o Facebook"}.`,
+        ),
+      );
+    }
+  }, []);
+
   const register = useCallback(
     async (data: { fullName: string; email: string; password: string; phone?: string }) => {
+      if (SUPABASE_ENABLED) {
+        const supabase = getSupabaseBrowserClient();
+        if (!supabase) throw new Error("O serviço de autenticação não está disponível.");
+        const strengthError = validateStrongPassword(data.password);
+        if (strengthError) throw new Error(strengthError);
+        const email = data.email.trim().toLowerCase();
+        const fullName = data.fullName.trim();
+        await ensureLegacyCookiesCleared();
+        const { data: signUpData, error } = await supabase.auth.signUp({
+          email,
+          password: data.password,
+          options: {
+            data: {
+              full_name: fullName,
+              ...(data.phone?.trim() ? { phone: data.phone.trim() } : {}),
+            },
+            emailRedirectTo: authCallbackUrl("/verificar-email"),
+          },
+        });
+        if (error) {
+          throw new Error(mapSupabaseAuthError(error, "Não foi possível criar a conta. Tente novamente."));
+        }
+        const sbUser = signUpData.user;
+        if (!sbUser) {
+          throw new Error("Não foi possível criar a conta. Tente novamente.");
+        }
+        // O Supabase devolve identities vazio para emails já registados (por
+        // omissão não revela o erro para evitar enumeração de contas).
+        if (Array.isArray(sbUser.identities) && sbUser.identities.length === 0) {
+          throw new Error("Já existe uma conta com este email. Tente entrar.");
+        }
+        const profile = profileFromSupabaseUser(sbUser, email, fullName);
+        if (signUpData.session) {
+          try {
+            const me = await fetchMeProfile();
+            applyUserProfile(me, signUpData.session.expires_in);
+            return me;
+          } catch (err) {
+            try {
+              await supabase.auth.signOut();
+            } catch {
+              /* ignora */
+            }
+            throw err;
+          }
+        }
+        // Confirmação de email pendente: sem sessão até o link/código ser usado.
+        return profile;
+      }
       const { data: auth } = await apiPost<{ data: AuthResponse }>("/api/auth/register", data);
       applyAuth(auth);
       return auth.user;
     },
-    [applyAuth],
+    [applyAuth, applyUserProfile, fetchMeProfile],
   );
 
   const refresh = useCallback(async () => {
@@ -384,13 +730,30 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [setProfile],
   );
 
-  const resendVerification = useCallback(async () => {
+  const resendVerification = useCallback(async (emailOverride?: string) => {
+    if (SUPABASE_ENABLED) {
+      const supabase = getSupabaseBrowserClient();
+      const email = (emailOverride ?? userRef.current?.email ?? "").trim().toLowerCase();
+      if (!supabase || !email) {
+        throw new Error("Não foi possível identificar o email da conta.");
+      }
+      const { error } = await supabase.auth.resend({
+        type: "signup",
+        email,
+        options: { emailRedirectTo: authCallbackUrl("/verificar-email") },
+      });
+      if (error) {
+        throw new Error(
+          mapSupabaseAuthError(error, "Não foi possível reenviar o email de confirmação."),
+        );
+      }
+      return;
+    }
     const { data } = await apiPost<{ data: AuthUser }>(
       "/api/auth/resend-verification",
       {},
     );
     setUser(data);
-    return data;
   }, []);
 
   const value = useMemo(
@@ -401,12 +764,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       login,
       register,
       socialLogin,
+      signInWithOAuth,
       logout,
       refresh,
       updateAvatar,
       resendVerification,
     }),
-    [user, initializing, sessionExpired, login, register, socialLogin, logout, refresh, updateAvatar, resendVerification],
+    [
+      user,
+      initializing,
+      sessionExpired,
+      login,
+      register,
+      socialLogin,
+      signInWithOAuth,
+      logout,
+      refresh,
+      updateAvatar,
+      resendVerification,
+    ],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
@@ -431,4 +807,3 @@ export function useAvatarSrc(): string | null | undefined {
   const [profile] = useLocalStorageState<UserProfile | null>("nsm:profile", null);
   return user ? user.avatar : profile?.avatar;
 }
-

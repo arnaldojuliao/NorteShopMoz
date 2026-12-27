@@ -28,7 +28,7 @@ export function WishlistButton({
     e.stopPropagation();
     toggle(product);
     notify(
-      active ? "Removido dos favoritos" : "Adicionado aos favoritos ❤️",
+      active ? "Removido dos favoritos" : "Adicionado aos favoritos",
       "info",
     );
   };

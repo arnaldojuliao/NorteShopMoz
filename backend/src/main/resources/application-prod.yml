@@ -76,10 +76,9 @@ app:
       ssl: ${CACHE_REDIS_SSL:true}
 
   security:
-    # O pedido chega pelo proxy da Vercel; sem confiar nele todos os clientes
-    # partilham o mesmo IP e o rate limit atua sobre a loja inteira. O caminho
-    # normal (loja na Vercel → middleware → X-Proxy-Token/X-Real-IP) não precisa
-    # disto: deixe TRUSTED_PROXIES vazio.
+    # Em produção o pedido chega pelo nginx do docker-compose (172.28.0.10):
+    # TRUSTED_PROXIES é definido no compose para esse IP. Sem ele, todos os
+    # clientes partilham o IP do proxy no rate limit e no lockout de login.
     trusted-proxies: ${TRUSTED_PROXIES:}
 
   upload-dir: /app/uploads

@@ -106,7 +106,7 @@ export function ProductTabs({ product }: { product: Product }) {
       );
       setReviews((prev) => [{ ...data, id: String(data.id) }, ...prev]);
       setForm({ rating: 0, title: "", comment: "" });
-      notify("Obrigado! A sua avaliação foi publicada ⭐");
+      notify("Obrigado! A sua avaliação foi publicada");
     } catch (err) {
       notify(err instanceof ApiError ? err.message : "Não foi possível enviar a avaliação.");
     } finally {

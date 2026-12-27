@@ -7,7 +7,7 @@ import type { NextRequest } from "next/server";
  * - Headers de segurança (X-Frame-Options, nosniff, Referrer-Policy, …)
  * - HSTS em produção/HTTPS
  *
- * ⚠️ NOTA sobre o CSP nonce (testado, não usar sem mudar a estratégia de render):
+ * NOTA sobre o CSP nonce (testado, não usar sem mudar a estratégia de render):
  * A loja é maioritariamente **SSG** — as páginas são geradas no build. O Next.js
  * injeta scripts inline do próprio framework (bootstrap React e o stream de
  * `self.__next_f`) em cada página, e **um nonce por pedido não pode ser gravado
@@ -27,6 +27,17 @@ import type { NextRequest } from "next/server";
  * Até lá, o 'unsafe-inline' é a opção correta para este modelo de render.
  * O script de tema já não depende dele: vive em /public/theme-init.js.
  */
+
+/** Origem do projeto Supabase (quando NEXT_PUBLIC_SUPABASE_URL está definido). */
+function supabaseOrigins(): string[] {
+  const raw = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  if (!raw) return [];
+  try {
+    return [new URL(raw).origin];
+  } catch {
+    return [];
+  }
+}
 
 /** Origens da API que o browser pode chamar (derivadas das variáveis de ambiente). */
 function apiOrigins(): string[] {
@@ -51,7 +62,7 @@ function apiOrigins(): string[] {
 export function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
-  // Rewrites same-origin para a API: autentica o proxy da Vercel com um segredo
+  // Rewrites same-origin para a API: autentica o proxy com um segredo
   // partilhado. Sem ele, a API ignora o X-Real-IP (que um cliente direto podia
   // forjar) e o rate limit passa a usar o IP do proxy. O header é sobrescrito
   // aqui, por isso um valor enviado pelo browser nunca chega à API.
@@ -71,6 +82,10 @@ export function proxy(request: NextRequest) {
   // chamadas fetch falham quando frontend e backend estão em origens distintas.
   const api = apiOrigins();
   const apiParts = api.join(" ");
+  // O SDK do Supabase Auth chama `<projeto>.supabase.co` (auth, token, JWKS).
+  // `*.supabase.co` cobre os provedores geridos; a origem explícita cobre
+  // domínios personalizados configurados em NEXT_PUBLIC_SUPABASE_URL.
+  const supabaseParts = supabaseOrigins().join(" ");
   const csp = [
     "default-src 'self'",
     // 'unsafe-inline' é necessário para os scripts inline do Next (ver nota acima).
@@ -83,8 +98,9 @@ export function proxy(request: NextRequest) {
     "font-src 'self' https://fonts.gstatic.com",
     `img-src 'self' data: blob: https:${apiParts ? ` ${apiParts}` : ""}`,
     // connect-src: além da API/Stripe/Cloudinary, os SDKs de login social falam
-    // com as suas próprias origens (Google Identity, Graph API do Facebook).
-    `connect-src 'self'${apiParts ? ` ${apiParts}` : ""} https://api.stripe.com https://*.cloudinary.com https://accounts.google.com https://graph.facebook.com https://connect.facebook.net`,
+    // com as suas próprias origens (Google Identity, Graph API do Facebook) e o
+    // Supabase Auth usa o endpoint do projeto (auth/v1, JWKS, token).
+    `connect-src 'self'${apiParts ? ` ${apiParts}` : ""} https://api.stripe.com https://*.cloudinary.com https://accounts.google.com https://graph.facebook.com https://connect.facebook.net https://*.supabase.co${supabaseParts ? ` ${supabaseParts}` : ""}`,
     // frame-src: o GSI e o SDK do Facebook podem abrir iframes das suas origens.
     "frame-src https://js.stripe.com https://hooks.stripe.com https://accounts.google.com https://connect.facebook.net https://www.facebook.com",
     // Endurecimentos que não colidem com o SSG.

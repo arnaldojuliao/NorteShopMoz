@@ -14,7 +14,7 @@
  *
  * Cobre: catálogo (filtros/pesquisa/ordenação/limit), categorias, reviews,
  * autenticação JWT (registo/login/me), pedidos (totais recalculados no servidor,
- * guest checkout e isolamento por utilizador), pagamentos online, transições de
+ * checkout autenticado e isolamento por utilizador), pagamentos online, transições de
  * estado (admin), **cupões** (validação pública + CRUD admin) e **cancelamento**
  * de pedidos (dono/admin, repor stock, estados terminais).
  */
@@ -36,6 +36,10 @@ const SEED = JSON.parse(
   readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), "../src/main/resources/seed/catalog.json"), "utf8"),
 );
 const EXPECTED_CATEGORIES = SEED.categories.length;
+const EXPECTED_CELLULAR_PRODUCTS = SEED.products.filter(
+  (p) => p.category === "celulares-e-acessorios",
+).length;
+const EXPECTED_DEALS = SEED.products.filter((p) => p.dealOfDay === true).length;
 
 /**
  * Password dos utilizadores criados pelo script: a política do registo exige
@@ -126,11 +130,11 @@ console.log("\n📦 Catálogo");
 }
 
 {
-  const { status, body } = await api("/api/products?category=telemoveis&sort=price-asc");
+  const { status, body } = await api("/api/products?category=celulares-e-acessorios&sort=price-asc");
   const sorted = body?.data?.every((p, i, a) => i === 0 || a[i - 1].price <= p.price);
-  check("filtro category + sort=price-asc", status === 200 && body?.data?.length === 15 && sorted, `n=${body?.data?.length}`);
+  check("filtro category + sort=price-asc", status === 200 && body?.data?.length === EXPECTED_CELLULAR_PRODUCTS && sorted, `n=${body?.data?.length}`);
   const deal = await api("/api/products?deal=1");
-  check("filtro deal=1 (Ofertas)", deal.body?.data?.length === 5, `n=${deal.body?.data?.length}`);
+  check("filtro deal=1 (Ofertas)", deal.body?.data?.length === EXPECTED_DEALS, `n=${deal.body?.data?.length}`);
   const q = await api("/api/products?q=auscultadores");
   check("pesquisa q=auscultadores", q.body?.data?.length >= 2, `n=${q.body?.data?.length}`);
 }
@@ -353,23 +357,14 @@ async function computeExpected(province) {
   const anon = await api("/api/orders", {});
   check("GET /api/orders sem token → 401", anon.status === 401);
 
-  // Guest checkout — POST sem token é permitido (o checkout do frontend não exige login)
+  // Checkout autenticado: POST sem token é rejeitado (401) e não cria pedido.
   const guest = await api("/api/orders", {
     method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify(order),
   });
-  check("POST /api/orders sem token (guest checkout) → 201", guest.status === 201 && guest.body?.data?.id !== o.id, `status=${guest.status}`);
+  check("POST /api/orders sem token → 401", guest.status === 401, `status=${guest.status}`);
 
-  // Lookup de estado por ID — um pedido de convidado exige prova de contacto
-  // (`?email=` ou o telefone usados no checkout); sem ela devolve 404 (e não
-  // 401), para não confirmar a existência do pedido a quem só tem o ID.
-  const guestId = guest.body?.data?.id;
-  const lookup = await api(`/api/orders/${guestId}?email=${encodeURIComponent(email)}`);
-  check("GET /api/orders/{id}?email= (lookup guest com prova de contacto) → 200",
-        lookup.status === 200 && lookup.body?.data?.id === guestId, `status=${lookup.status}`);
-  const lookupNoProof = await api(`/api/orders/${guestId}`);
-  check("GET /api/orders/{id} sem prova de contacto → 404",
-        lookupNoProof.status === 404, `status=${lookupNoProof.status}`);
+  // Lookup de estado de um pedido de conta sem sessão → 401 (só o dono/admin).
   const anonUserOrder = await api(`/api/orders/${o.id}`);
   check("GET /api/orders/{id} de utilizador sem token → 401", anonUserOrder.status === 401, `status=${anonUserOrder.status}`);
 }
@@ -388,7 +383,7 @@ console.log("\n💳 Pagamentos online");
   // confirma. Sem gateway a devolver link, fica à espera do link que o admin
   // cola no painel — não há página de pagamento da própria loja.
   const mpesa = await api("/api/orders", {
-    method: "POST", headers: { "Content-Type": "application/json" },
+    method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
     body: JSON.stringify({ ...base, paymentMethod: "M-Pesa" }),
   });
   check("M-Pesa sem telefone → 201 + Aguarda pagamento + referência (sem link próprio)",
@@ -398,7 +393,7 @@ console.log("\n💳 Pagamentos online");
         `status=${mpesa.status} ref=${mpesa.body?.data?.paymentReference} url=${mpesa.body?.data?.checkoutUrl}`);
 
   const emola = await api("/api/orders", {
-    method: "POST", headers: { "Content-Type": "application/json" },
+    method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
     body: JSON.stringify({ ...base, paymentMethod: "e-Mola" }),
   });
   check("e-Mola → 201 + referência SIM- + Aguarda pagamento",
@@ -407,7 +402,7 @@ console.log("\n💳 Pagamentos online");
         `status=${emola.status} ref=${emola.body?.data?.paymentReference}`);
 
   const card = await api("/api/orders", {
-    method: "POST", headers: { "Content-Type": "application/json" },
+    method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
     body: JSON.stringify({ ...base, paymentMethod: "Cartão Visa / Mastercard" }),
   });
   check("cartão → 201 + referência SIM- + Aguarda pagamento",
@@ -423,7 +418,7 @@ console.log("\n💳 Pagamentos online");
   });
 
   const unknown = await api("/api/orders", {
-    method: "POST", headers: { "Content-Type": "application/json" },
+    method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
     body: JSON.stringify(withContact({ paymentMethod: "Bitcoin" })),
   });
   check("método desconhecido → 400", unknown.status === 400, `status=${unknown.status}`);
@@ -432,7 +427,7 @@ console.log("\n💳 Pagamentos online");
   // ao backend, o contrato quebra aqui antes de chegarem ao cliente.
   for (const removed of ["Pagamento na entrega", "Transferência bancária"]) {
     const gone = await api("/api/orders", {
-      method: "POST", headers: { "Content-Type": "application/json" },
+      method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
       body: JSON.stringify(withContact({ paymentMethod: removed })),
     });
     check(`método removido «${removed}» → 400`, gone.status === 400, `status=${gone.status}`);
@@ -450,8 +445,8 @@ console.log("\n🛡️ Admin — estado dos pedidos");
   check("login admin → token (role ADMIN)",
         admin.status === 200 && admin.body?.data?.user?.role === "ADMIN", `status=${admin.status}`);
 
-  // Pedido de convidado (sem token) — o lookup exige a prova de contacto.
-  const adminOrderEmail = contact("guest");
+  // Pedido da cliente de teste (checkout autenticado) para as transições admin.
+  const adminOrderEmail = contact("estado");
   const adminOrder = {
     items: [{ productId: "p-001", slug: "capa-para-iphone", name: "Capa para iPhone", image: "i", price: 15900, qty: 1 }],
     subtotal: 0, shipping: 0, discount: 0, total: 0,
@@ -460,7 +455,7 @@ console.log("\n🛡️ Admin — estado dos pedidos");
     paymentMethod: "M-Pesa",
   };
   const fresh = await api("/api/orders", {
-    method: "POST", headers: { "Content-Type": "application/json" },
+    method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
     body: JSON.stringify(adminOrder),
   });
   const oid = fresh.body?.data?.id;
@@ -477,7 +472,7 @@ console.log("\n🛡️ Admin — estado dos pedidos");
   }
   check("transição admin: 6 estados até Entregue", walked);
 
-  const lookup = await api(`/api/orders/${oid}?email=${encodeURIComponent(adminOrderEmail)}`);
+  const lookup = await api(`/api/orders/${oid}`, { headers: { Authorization: `Bearer ${token}` } });
   check("estado real refletido no lookup (Entregue)", lookup.body?.data?.status === "Entregue", `status=${lookup.body?.data?.status}`);
 
   // Página admin de pedidos (paginada NO SERVIDOR) + filtro por estado
@@ -700,7 +695,7 @@ console.log("\n🎟️  Cupões");
   const anonCoupons = await api("/api/admin/coupons");
   check("cupões sem token → 401", anonCoupons.status === 401, `status=${anonCoupons.status}`);
 
-  // Validação pública usada pelo checkout (guest checkout incluído).
+  // Validação pública usada pelo checkout (inclui validação de cupão no carrinho).
   const valid = await api("/api/orders/validate-coupon", {
     method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ code, subtotal: 15900 }),
@@ -734,11 +729,11 @@ console.log("\n🎟️  Cupões");
   // Contactos distintos: o travão é por contacto (3/hora) e dois pedidos seguidos
   // com o mesmo email consomem quota sem necessidade.
   const plain = await api("/api/orders", {
-    method: "POST", headers: { "Content-Type": "application/json" },
+    method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
     body: JSON.stringify({ ...couponOrder, address: { ...couponOrder.address, email: contact("cupao-sem") } }),
   });
   const withCoupon = await api("/api/orders", {
-    method: "POST", headers: { "Content-Type": "application/json" },
+    method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
     body: JSON.stringify({
       ...couponOrder,
       address: { ...couponOrder.address, email: contact("cupao-com") },
@@ -792,7 +787,8 @@ console.log("\n🚫 Cancelamento de pedidos");
   };
   // Cada pedido usa um contacto NOVO: o travão é por contacto (3/hora) e esta
   // secção cria quatro pedidos — com o mesmo email o último recebia 429.
-  const createOrder = (headers = {}) =>
+  // Checkout autenticado por omissão: o dono é a cliente de teste (`token`).
+  const createOrder = (headers = { Authorization: `Bearer ${token}` }) =>
     api("/api/orders", {
       method: "POST", headers: { "Content-Type": "application/json", ...headers },
       body: JSON.stringify({ ...orderBody, address: { ...orderBody.address, email: contact("cancel") } }),
@@ -809,8 +805,7 @@ console.log("\n🚫 Cancelamento de pedidos");
   check("DELETE /api/orders/{id} (dono) → 200 Cancelado",
         cancelled.status === 200 && cancelled.body?.data?.status === "Cancelado",
         `status=${cancelled.status} estado=${cancelled.body?.data?.status}`);
-  // Pedido de CONTA: o lookup exige ser o dono (ao contrário do de convidado,
-  // que aceita a prova de contacto).
+  // Pedido de CONTA: o lookup exige ser o dono.
   const lookup = await api(`/api/orders/${mineId}`, { headers: { Authorization: `Bearer ${token}` } });
   check("estado Cancelado refletido no lookup (dono)",
         lookup.body?.data?.status === "Cancelado", `estado=${lookup.body?.data?.status}`);
@@ -839,13 +834,13 @@ console.log("\n🚫 Cancelamento de pedidos");
   });
   check("cancelar pedido inexistente → 404", missing.status === 404, `status=${missing.status}`);
 
-  // Admin cancela um pedido de convidado (sem dono a validar).
+  // Admin cancela um pedido de outro cliente (não é o dono).
   const guest = await createOrder();
   const guestId = guest.body?.data?.id;
   const adminCancel = await api(`/api/orders/${guestId}`, {
     method: "DELETE", headers: { Authorization: `Bearer ${at}` },
   });
-  check("admin cancela pedido de convidado → 200",
+  check("admin cancela pedido de cliente → 200",
         adminCancel.status === 200 && adminCancel.body?.data?.status === "Cancelado",
         `status=${adminCancel.status}`);
 

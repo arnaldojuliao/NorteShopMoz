@@ -3,15 +3,28 @@
 import { Suspense, useState, type FormEvent } from "react";
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { CheckCircle2, Eye, EyeOff, KeyRound, MailCheck, ShieldCheck } from "lucide-react";
+import { CheckCircle2, Eye, EyeOff, KeyRound, Loader2, MailCheck, ShieldCheck } from "lucide-react";
 import { apiPost, ApiError } from "@/lib/api";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { LogoMark } from "@/components/ui/Logo";
+import { useAuth } from "@/context/AuthContext";
+import { isSupabaseAuthEnabled } from "@/lib/supabase/env";
+import { getSupabaseBrowserClient } from "@/lib/supabase/client";
+import {
+  authCallbackUrl,
+  mapSupabaseAuthError,
+  validateStrongPassword,
+} from "@/lib/supabase/auth";
+
+const SUPABASE_ENABLED = isSupabaseAuthEnabled();
 
 function ForgotPasswordContent() {
   const params = useSearchParams();
   const token = params.get("token") ?? "";
+  const recovery = params.get("recovery") === "1";
+  const authError = params.get("auth_error") ?? "";
+  const { user, initializing } = useAuth();
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -20,16 +33,54 @@ function ForgotPasswordContent() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
+  const [passwordUpdated, setPasswordUpdated] = useState(false);
+
+  // No Supabase a recuperação chega via `/auth/callback?next=/recuperar-password?recovery=1`:
+  // o callback troca o código por sessão e esta página deixa atualizar a password.
+  const recoverySession = SUPABASE_ENABLED && recovery && Boolean(user);
+  const waitingRecovery = SUPABASE_ENABLED && recovery && initializing;
+  const resetMode = SUPABASE_ENABLED ? recoverySession : Boolean(token);
+
+  // Erro derivado do estado do callback (sem efeito): a ligação de recuperação
+  // é inválida/expirada se o callback devolveu `auth_error` ou não criou sessão.
+  const recoveryError =
+    SUPABASE_ENABLED && recovery && !initializing && !done
+      ? authError
+        ? /expired|invalid|expirad|inválid/i.test(authError)
+          ? "A ligação de recuperação é inválida ou expirou. Peça um novo email."
+          : authError
+        : !user
+          ? "A ligação de recuperação é inválida ou expirou. Peça um novo email."
+          : null
+      : null;
+  const shownError = error ?? recoveryError;
 
   const requestReset = async (e: FormEvent) => {
     e.preventDefault();
     setLoading(true);
     setError(null);
     try {
+      if (SUPABASE_ENABLED) {
+        const supabase = getSupabaseBrowserClient();
+        if (!supabase) throw new Error("O serviço de autenticação não está disponível.");
+        const { error: resetError } = await supabase.auth.resetPasswordForEmail(
+          email.trim().toLowerCase(),
+          { redirectTo: authCallbackUrl("/recuperar-password?recovery=1") },
+        );
+        if (resetError) {
+          throw new Error(
+            mapSupabaseAuthError(resetError, "Não foi possível enviar o email de recuperação."),
+          );
+        }
+        setDone(
+          "Se existir uma conta com esse email, enviámos um link para repor a palavra-passe. Verifique a caixa de entrada e o spam.",
+        );
+        return;
+      }
       const { data } = await apiPost<{ data: { message: string } }>("/api/auth/forgot-password", { email });
       setDone(data.message);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Não foi possível enviar o email.");
+      setError(err instanceof ApiError || err instanceof Error ? err.message : "Não foi possível enviar o email.");
     } finally {
       setLoading(false);
     }
@@ -41,16 +92,48 @@ function ForgotPasswordContent() {
       setError("As palavras-passe não coincidem");
       return;
     }
-    setLoading(true);
     setError(null);
+    if (SUPABASE_ENABLED) {
+      const strengthError = validateStrongPassword(password);
+      if (strengthError) {
+        setError(strengthError);
+        return;
+      }
+    }
+    setLoading(true);
     try {
+      if (SUPABASE_ENABLED) {
+        const supabase = getSupabaseBrowserClient();
+        if (!supabase) throw new Error("O serviço de autenticação não está disponível.");
+        const { error: updateError } = await supabase.auth.updateUser({ password });
+        if (updateError) {
+          throw new Error(
+            mapSupabaseAuthError(updateError, "Não foi possível repor a palavra-passe."),
+          );
+        }
+        // A sessão de recuperação (criada pelo callback) só serve para provar
+        // a identidade neste passo; termina-se para o utilizador voltar a
+        // entrar com a nova palavra-passe, em vez de ficar autenticado.
+        try {
+          await supabase.auth.signOut();
+        } catch {
+          /* ignora — o essencial é a password já ter sido atualizada */
+        }
+        setPasswordUpdated(true);
+        setDone("Palavra-passe atualizada com sucesso. Já pode entrar com a nova palavra-passe.");
+        return;
+      }
       const { data } = await apiPost<{ data: { message: string } }>("/api/auth/reset-password", {
         token,
         password,
       });
       setDone(data.message);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Não foi possível repor a palavra-passe.");
+      setError(
+        err instanceof ApiError || err instanceof Error
+          ? err.message
+          : "Não foi possível repor a palavra-passe.",
+      );
     } finally {
       setLoading(false);
     }
@@ -62,24 +145,49 @@ function ForgotPasswordContent() {
         <div className="flex flex-col items-center text-center">
           <LogoMark className="size-14 rounded-2xl text-lg" />
           <h1 className="mt-4 font-display text-2xl font-extrabold text-slate-900">
-            {token ? "Repor palavra-passe" : "Recuperar palavra-passe"}
+            {resetMode ? "Repor palavra-passe" : "Recuperar palavra-passe"}
           </h1>
           <p className="mt-1.5 text-sm text-slate-500">
-            {token
+            {resetMode
               ? "Escolha uma nova palavra-passe para a sua conta."
-              : "Enviámos um link de recuperação para o seu email."}
+              : SUPABASE_ENABLED
+                ? "Insira o email da conta para receber o link de recuperação."
+                : "Enviámos um link de recuperação para o seu email."}
           </p>
         </div>
 
         <div className="mt-6 rounded-2xl border border-slate-100 bg-surface p-6 shadow-card">
-          {done ? (
+          {waitingRecovery ? (
+            <div className="flex flex-col items-center py-8 text-center" aria-busy="true">
+              <Loader2 className="size-8 animate-spin text-primary-600" aria-hidden />
+              <p className="mt-3 text-sm text-slate-500">A validar a ligação de recuperação…</p>
+            </div>
+          ) : done ? (
             <div className="flex flex-col items-center py-4 text-center">
               <span className="flex size-16 items-center justify-center rounded-full bg-emerald-100">
                 <CheckCircle2 className="size-9 text-emerald-700" aria-hidden />
               </span>
               <h3 className="mt-4 font-display text-lg font-extrabold text-slate-900">Tudo pronto!</h3>
               <p className="mt-1.5 max-w-xs text-sm leading-relaxed text-slate-500">{done}</p>
-              {token ? (
+              {SUPABASE_ENABLED ? (
+                <div className="mt-6 flex w-full flex-col gap-2.5">
+                  {passwordUpdated ? (
+                    <Button href="/entrar" className="w-full">
+                      Entrar com a nova palavra-passe
+                    </Button>
+                  ) : (
+                    <Link
+                      href="/entrar"
+                      className="text-sm font-semibold text-primary-700 hover:underline"
+                    >
+                      Voltar para o início de sessão
+                    </Link>
+                  )}
+                  <Button href="/" variant="outline" fullWidth>
+                    Continuar a comprar
+                  </Button>
+                </div>
+              ) : token ? (
                 <Button href="/entrar" className="mt-6 w-full">
                   Entrar com a nova palavra-passe
                 </Button>
@@ -92,7 +200,7 @@ function ForgotPasswordContent() {
                 </Link>
               )}
             </div>
-          ) : token ? (
+          ) : resetMode ? (
             <form onSubmit={resetPassword} className="space-y-4">
               <div className="relative">
                 <Input
@@ -100,7 +208,7 @@ function ForgotPasswordContent() {
                   type={showPw ? "text" : "password"}
                   label="Nova palavra-passe"
                   required
-                  minLength={6}
+                  minLength={SUPABASE_ENABLED ? 8 : 6}
                   placeholder="••••••••"
                   autoComplete="new-password"
                   value={password}
@@ -165,12 +273,12 @@ function ForgotPasswordContent() {
             </form>
           )}
 
-          {error && (
+          {shownError && (
             <p
               role="alert"
               className="mt-4 rounded-xl bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-600"
             >
-              {error}
+              {shownError}
             </p>
           )}
         </div>

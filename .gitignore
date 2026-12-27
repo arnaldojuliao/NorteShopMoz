@@ -35,10 +35,6 @@ yarn-error.log*
 .env.*
 !.env.example
 !.env.prod.example
-!.env.fly.example
-
-# vercel
-.vercel
 
 # typescript
 *.tsbuildinfo

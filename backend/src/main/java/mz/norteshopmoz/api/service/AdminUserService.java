@@ -9,6 +9,7 @@ import mz.norteshopmoz.api.repository.UserRepository;
 import mz.norteshopmoz.api.security.AuditService;
 import mz.norteshopmoz.api.security.RefreshTokenService;
 import mz.norteshopmoz.api.security.SessionRevocationService;
+import mz.norteshopmoz.api.security.SupabaseUserService;
 import mz.norteshopmoz.api.security.UserPrincipal;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -42,15 +43,18 @@ public class AdminUserService {
     private final SessionRevocationService sessionRevocationService;
     private final RefreshTokenService refreshTokenService;
     private final AuditService auditService;
+    private final SupabaseUserService supabaseUserService;
 
     public AdminUserService(UserRepository userRepository,
             SessionRevocationService sessionRevocationService,
             RefreshTokenService refreshTokenService,
-            AuditService auditService) {
+            AuditService auditService,
+            SupabaseUserService supabaseUserService) {
         this.userRepository = userRepository;
         this.sessionRevocationService = sessionRevocationService;
         this.refreshTokenService = refreshTokenService;
         this.auditService = auditService;
+        this.supabaseUserService = supabaseUserService;
     }
 
     /** Lista paginada de contas, com pesquisa opcional por email ou nome. */
@@ -139,6 +143,10 @@ public class AdminUserService {
     private void revokeSessions(UserAccount user) {
         refreshTokenService.revokeAll(user.getId());
         sessionRevocationService.revokeAll(user.getId());
+        // Tokens Supabase são validados por JWKS (stateless); a role/ban vive
+        // na cache local do SupabaseUserService. Invalidar aqui garante que a
+        // promoção ou o bloqueio se aplicam logo no pedido seguinte.
+        supabaseUserService.invalidate(user.getId());
     }
 
     /** DTO público (sem hash de password, sem tokens). */

@@ -155,9 +155,4 @@ public class CatalogController {
                 slug, product.getId(), principal.id(), principal.fullName(), request);
         return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.data(review));
     }
-
-    @GetMapping("/categories")
-    public ResponseEntity<?> getCategories() {
-        return ResponseEntity.ok(ApiResponse.data(catalogService.getCategorySummaries()));
-    }
 }

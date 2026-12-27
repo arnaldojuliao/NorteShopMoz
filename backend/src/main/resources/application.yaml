@@ -191,9 +191,9 @@ app:
     # PROXY_TOKEN=<segredo enviado em X-Proxy-Token pelo proxy>.
     trusted-proxies: ${TRUSTED_PROXIES:}
     proxy-token: ${PROXY_TOKEN:}
-    # Cabeçalho de IP do cliente definido pelo proxy fidedigno (ex.: X-Real-IP
-    # enviado pela Vercel). Só é lido depois de o proxy autenticar com
-    # TRUSTED_PROXIES ou PROXY_TOKEN; vazio = usar X-Forwarded-For/X-Real-IP.
+    # Cabeçalho de IP do cliente definido pelo proxy fidedigno (ex.: X-Real-IP).
+    # Só é lido depois de o proxy autenticar com TRUSTED_PROXIES ou PROXY_TOKEN;
+    # vazio = usar X-Forwarded-For/X-Real-IP.
     client-ip-header: ${CLIENT_IP_HEADER:}
     # Inatividade máxima de uma sessão, verificada no SERVIDOR (Redis, chave por
     # token de sessão). Sem isto o "timeout de sessão" era só cosmético no
@@ -236,8 +236,8 @@ app:
         max-requests: ${RATE_LIMIT_API_MAX:100}
         window-seconds: 60
         key-prefix: "ratelimit"
-      # Pedidos anónimos que alteram estado (checkout de convidado, carrinho,
-      # cupão) — chave por IP. Em redes móveis (CGNAT) milhares de clientes
+      # Pedidos anónimos que alteram estado (carrinho de convidado, cupão) —
+      # chave por IP. Em redes móveis (CGNAT) milhares de clientes
       # partilham o IP, por isso o limite é alto: corta scripts abusivos sem
       # estrangular clientes legítimos.
       anon-api:
@@ -288,6 +288,16 @@ app:
     google-client-id: ${GOOGLE_CLIENT_ID:}
     facebook-app-id: ${FACEBOOK_APP_ID:}
     facebook-app-secret: ${FACEBOOK_APP_SECRET:}
+  # ── Supabase Auth (identidade) ────────────────────────────────────────────
+  # O Supabase emite os access tokens (JWT assimétrico); o Spring Boot valida-os
+  # via JWKS e resolve o utilizador local (public.users) por sub/email. Vazio =
+  # validação Supabase desligada (o fluxo legado de cookies/JWT local continua).
+  supabase:
+    url: ${SUPABASE_URL:}
+    jwks-url: ${SUPABASE_JWKS_URL:}
+    issuer: ${SUPABASE_ISSUER:}
+    audience: ${SUPABASE_JWT_AUDIENCE:authenticated}
+    service-role-key: ${SUPABASE_SERVICE_ROLE_KEY:}
   # Sonda de conectividade ao Redis (ver RedisConnectivityProbe): corre no arranque
   # e a cada intervalo, e registra o diagnóstico accionável quando o Redis deixa
   # de responder — sem isto, um Redis inacessível só dava degradação silenciosa
@@ -403,16 +413,31 @@ app:
     webhook-url: ${AUDIT_WEBHOOK_URL:}
   whatsapp:
     # Canal de notificações WhatsApp — consumidor das preferências
-    # notifWhatsapp* (toggles em /configuracoes). Provedor genérico: qualquer
-    # endpoint que aceite POST JSON {to, message} com Bearer opcional.
-    # Vazio = desligado (o backend loga a mensagem em vez de a enviar; o
-    # email transacional continua a ser o canal garantido).
+    # notifWhatsapp* (toggles em /configuracoes).
+    # provider=generic (omissão): qualquer endpoint que aceite POST JSON
+    # {to, message} com Bearer opcional (WHATSAPP_API_URL).
+    # provider=cloud: WhatsApp Cloud API oficial da Meta (exige
+    # WHATSAPP_API_TOKEN + WHATSAPP_PHONE_NUMBER_ID; em cloud, WHATSAPP_API_URL
+    # é opcional e substitui a base https://graph.facebook.com em proxy/testes).
+    # Sem credenciais válidas = desligado (o backend loga a mensagem em vez de
+    # a enviar; o email transacional continua a ser o canal garantido).
+    provider: ${WHATSAPP_PROVIDER:generic}
     api-url: ${WHATSAPP_API_URL:}
     api-token: ${WHATSAPP_API_TOKEN:}
     # Número do admin (só dígitos, com indicativo: 25884...). Recebe os avisos
     # operacionais da loja — hoje o pedido em «Aguarda pagamento» que ficou sem
     # link do gateway. Vazio = o admin só é avisado por email (ADMIN_EMAIL).
     admin-phone: ${WHATSAPP_ADMIN_PHONE:}
+    # ── Apenas para provider=cloud ──────────────────────────────────────────
+    # ID do número no Meta for Developers (WhatsApp > API Setup).
+    phone-number-id: ${WHATSAPP_PHONE_NUMBER_ID:}
+    # Versão do Graph API (ex.: v21.0).
+    api-version: ${WHATSAPP_API_VERSION:v21.0}
+    # Template aprovado para mensagens iniciadas pela empresa (fora da janela
+    # de 24h). O corpo do template deve ter uma variável {{1}} — recebe o texto
+    # completo da notificação. Vazio = envia texto livre.
+    template-name: ${WHATSAPP_TEMPLATE_NAME:}
+    template-language: ${WHATSAPP_TEMPLATE_LANGUAGE:pt_PT}
 
 logging:
   level:

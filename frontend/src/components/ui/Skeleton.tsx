@@ -8,11 +8,12 @@ export function ProductCardSkeleton() {
   return (
     <div className="overflow-hidden rounded-2xl border border-slate-100 bg-surface">
       <Skeleton className="aspect-square w-full rounded-none" />
-      <div className="space-y-2.5 p-3.5">
-        <Skeleton className="h-3 w-16" />
+      <div className="space-y-2 p-3">
         <Skeleton className="h-4 w-4/5" />
-        <Skeleton className="h-3 w-2/5" />
-        <Skeleton className="h-6 w-1/2" />
+        <Skeleton className="h-3 w-full" />
+        <Skeleton className="h-3 w-2/3" />
+        <Skeleton className="h-3 w-24" />
+        <Skeleton className="h-5 w-1/2" />
         <Skeleton className="h-9 w-full rounded-xl" />
       </div>
     </div>

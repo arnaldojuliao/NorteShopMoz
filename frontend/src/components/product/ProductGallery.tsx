@@ -4,7 +4,6 @@ import { useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { ProductImage } from "@/components/product/ProductImage";
 import type { Product } from "@/lib/types";
-import { newCategoryEmoji as categoryEmoji } from "@/lib/new-categories";
 
 /**
  * Galeria do produto: imagem principal com setas e contador.
@@ -28,7 +27,6 @@ export function ProductGallery({ product }: { product: Product }) {
             fill
             priority
             sizes="(max-width: 1024px) 100vw, 45vw"
-            emoji={categoryEmoji(product.category)}
             label={product.name}
             imgClassName="object-cover"
           />

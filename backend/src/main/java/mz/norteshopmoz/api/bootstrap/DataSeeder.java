@@ -6,7 +6,9 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.Map;
 import java.util.Optional;
 import mz.norteshopmoz.api.domain.Category;
@@ -23,13 +25,18 @@ import mz.norteshopmoz.api.repository.ReviewRepository;
 import mz.norteshopmoz.api.repository.UserRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.cache.Cache;
+import org.springframework.cache.CacheManager;
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.core.env.Environment;
 import org.springframework.core.env.Profiles;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.ObjectMapper;
 
@@ -55,6 +62,16 @@ public class DataSeeder implements CommandLineRunner {
     static final String DEMO_COUPON_ENTREGA = "ENTREGA500";
 
     /**
+     * Produtos de demonstração acrescentados depois do catálogo inicial.
+     * Numa BD de desenvolvimento já semeada, o arranque insere apenas estes
+     * (se faltarem), sem tocar nos restantes nem sobrescrever edições do admin.
+     */
+    static final Set<String> DEMO_EXTRA_PRODUCT_IDS = Set.of(
+            "p-109", "p-110", "p-111", "p-112", "p-113", "p-114",
+            "p-115", "p-116", "p-117", "p-118", "p-119", "p-120",
+            "p-121", "p-122", "p-123", "p-124", "p-125", "p-126");
+
+    /**
      * Credenciais efetivas do administrador criado no arranque.
      *
      * Vêm de {@code ADMIN_EMAIL}/{@code ADMIN_PASSWORD}; sem elas usam-se os
@@ -76,6 +93,9 @@ public class DataSeeder implements CommandLineRunner {
     private final CouponRepository couponRepository;
     private final PasswordEncoder passwordEncoder;
     private final ObjectMapper objectMapper;
+
+    @Autowired(required = false)
+    private CacheManager cacheManager;
 
     public DataSeeder(
             CategoryRepository categoryRepository,
@@ -112,7 +132,10 @@ public class DataSeeder implements CommandLineRunner {
     }
 
     /** Recordes de leitura do seed — campos opcionais em boxed types. */
-    record SeedCatalog(List<Category> categories, List<SeedProduct> products) {}
+    record SeedCategory(
+            String slug, String name, String emoji, String image, String description) {}
+
+    record SeedCatalog(List<SeedCategory> categories, List<SeedProduct> products) {}
 
     record SeedProduct(
             String id,
@@ -140,14 +163,84 @@ public class DataSeeder implements CommandLineRunner {
             Boolean freeShipping,
             List<String> tags) {}
 
+    record SeedTreeCategory(
+            String slug, String name, String emoji, String image, String description,
+            String parentSlug, Integer level, Integer displayOrder, Boolean active, Boolean featured) {}
+
+    record SeedCategoryTree(List<SeedTreeCategory> categories) {}
+
+    /** Garante a árvore de categorias do pedido (idempotente: só insere o que falta). */
+    private void seedCategoryTree() {
+        if (objectMapper == null) {
+            // testes unitários do seeder passam um mapper nulo e não precisam
+            // da árvore de categorias (o catálogo já está semeado).
+            return;
+        }
+        try {
+            SeedCatalog rootSeed = objectMapper.readValue(
+                    new ClassPathResource("seed/catalog.json").getInputStream(), SeedCatalog.class);
+            Set<String> existing = new HashSet<>();
+            for (Category c : categoryRepository.findAll()) {
+                existing.add(c.getSlug());
+            }
+            // Raízes (inclui as 3 coleções dinâmicas do catalog.json)
+            for (SeedCategory c : rootSeed.categories()) {
+                if (existing.add(c.slug())) {
+                    categoryRepository.saveAndFlush(Category.builder()
+                            .slug(c.slug()).name(c.name()).emoji(c.emoji())
+                            .image(c.image()).description(c.description())
+                            .level(1).displayOrder(0).active(true).featured(false)
+                            .collection(c.slug().equals("so-para-voce")
+                                    || c.slug().equals("novidades")
+                                    || c.slug().equals("em-promocao"))
+                            .build());
+                }
+            }
+            SeedCategoryTree tree = objectMapper.readValue(
+                    new ClassPathResource("seed/category-tree.json").getInputStream(),
+                    SeedCategoryTree.class);
+            int inserted = 0;
+            // Insere por nível para garantir que a FK parent_slug já existe.
+            for (int level = 1; level <= 3; level++) {
+                final int lvl = level;
+                List<Category> batch = tree.categories().stream()
+                        .filter(c -> c.level() != null && c.level() == lvl && !existing.contains(c.slug()))
+                        .map(c -> Category.builder()
+                                .slug(c.slug()).name(c.name()).emoji(c.emoji())
+                                .image(c.image()).description(c.description())
+                                .parentSlug(c.parentSlug()).level(c.level())
+                                .displayOrder(c.displayOrder() == null ? 0 : c.displayOrder())
+                                .active(c.active() == null || c.active())
+                                .featured(Boolean.TRUE.equals(c.featured())).collection(false)
+                                .build())
+                        .toList();
+                if (!batch.isEmpty()) {
+                    categoryRepository.saveAllAndFlush(batch);
+                    for (Category saved : batch) existing.add(saved.getSlug());
+                    inserted += batch.size();
+                }
+            }
+            if (inserted > 0) {
+                log.info("Árvore de categorias semeada: {} categoria(s) nova(s)", inserted);
+            }
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException("Não foi possível ler a árvore de categorias (seed/category-tree.json)", e);
+        }
+    }
+
     @Override
     @Transactional
     public void run(String... args) throws Exception {
         ensureAdminUser();
         ensureDemoCoupons();
+        seedCategoryTree();
 
         if (productRepository.count() > 0) {
             backfillMissingCreatedAt();
+            if (!prodProfile) {
+                seedMissingDemoExtras();
+            }
+            evictCachesAfterCommit();
             log.info("Catálogo já existe — a semear não é necessário.");
             return;
         }
@@ -158,6 +251,7 @@ public class DataSeeder implements CommandLineRunner {
         if (prodProfile) {
             log.warn("[PROD] Base de dados sem produtos — catálogo de demonstração NÃO semeado. "
                     + "Publique os produtos reais em /admin.");
+            evictCachesAfterCommit();
             return;
         }
 
@@ -171,7 +265,11 @@ public class DataSeeder implements CommandLineRunner {
         // CommandLineRunner IMPEDIA a aplicação de arrancar (crash loop). Aqui só
         // são inseridas as que faltam.
         List<Category> missingCategories = seed.categories().stream()
-                .filter(c -> c.getSlug() != null && !categoryRepository.existsById(c.getSlug()))
+                .filter(c -> c.slug() != null && !categoryRepository.existsById(c.slug()))
+                .map(c -> Category.builder()
+                        .slug(c.slug()).name(c.name()).emoji(c.emoji())
+                        .image(c.image()).description(c.description())
+                        .build())
                 .toList();
         categoryRepository.saveAll(missingCategories);
         // A ordem do ficheiro é a ordem do catálogo: o carimbo cresce com o
@@ -186,6 +284,36 @@ public class DataSeeder implements CommandLineRunner {
 
         log.info("Catálogo semeado: {} categorias, {} produtos, {} avaliações",
                 seed.categories().size(), productRepository.count(), reviewRepository.count());
+        evictCachesAfterCommit();
+    }
+
+    /**
+     * Limpa as caches de catálogo depois do commit do seed — durante o arranque
+     * um pedido concorrente podia consultar a árvore a meio do seed e guardar
+     * uma lista parcial durante o TTL.
+     */
+    private void evictCachesAfterCommit() {
+        if (cacheManager == null) {
+            return;
+        }
+        Runnable evict = () -> {
+            for (String name : List.of("categories", "products", "product")) {
+                Cache cache = cacheManager.getCache(name);
+                if (cache != null) {
+                    cache.clear();
+                }
+            }
+        };
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    evict.run();
+                }
+            });
+        } else {
+            evict.run();
+        }
     }
 
     /** Garante a existência do utilizador administrador (idempotente). */
@@ -366,6 +494,44 @@ public class DataSeeder implements CommandLineRunner {
         return list == null ? List.of() : list;
     }
 
+    /**
+     * Acrescenta à BD de demonstração os produtos novos do seed (p-109..p-126)
+     * que ainda não existem, preservando os existentes e as edições do admin.
+     * Nunca corre em produção.
+     */
+    private void seedMissingDemoExtras() {
+        if (objectMapper == null) {
+            return;
+        }
+        try {
+            SeedCatalog seed = objectMapper.readValue(
+                    new ClassPathResource("seed/catalog.json").getInputStream(), SeedCatalog.class);
+            Set<String> existingIds = new HashSet<>();
+            Set<String> existingSlugs = new HashSet<>();
+            for (Product p : productRepository.findAll()) {
+                existingIds.add(p.getId());
+                existingSlugs.add(p.getSlug());
+            }
+            Instant base = seedBase();
+            List<Product> missing = new ArrayList<>();
+            for (int i = 0; i < seed.products().size(); i++) {
+                SeedProduct s = seed.products().get(i);
+                if (DEMO_EXTRA_PRODUCT_IDS.contains(s.id())
+                        && !existingIds.contains(s.id())
+                        && !existingSlugs.contains(s.slug())) {
+                    missing.add(toProduct(s, base.plusSeconds(i * 60L)));
+                }
+            }
+            if (!missing.isEmpty()) {
+                productRepository.saveAll(missing);
+                seedReviews(missing);
+                log.info("Catálogo de demonstração: {} produto(s) novo(s) adicionado(s)", missing.size());
+            }
+        } catch (IOException e) {
+            log.warn("Não foi possível acrescentar os produtos de demonstração: {}", e.getMessage());
+        }
+    }
+
     private void seedReviews(List<Product> products) {
         String[] authors = {"Carlos M.", "Anabela T.", "José N.", "Marta C."};
         String[] comments = {
@@ -376,7 +542,7 @@ public class DataSeeder implements CommandLineRunner {
         };
         int i = 0;
         for (Product product : products) {
-            for (int r = 0; r < 2 && i < 200; r++) {
+            for (int r = 0; r < 2; r++) {
                 int idx = (i + r) % authors.length;
                 reviewRepository.save(Review.builder()
                         .product(product)

@@ -81,7 +81,8 @@ class WhatsAppNotificationServiceTest {
                 null, null,
                 new AppProperties.Mail(null, "loja@norteshopmoz.com", "https://loja.mz"),
                 null, null, null, null,
-                new AppProperties.Whatsapp(apiUrl(), "segredo-do-provedor", adminPhone));
+                new AppProperties.Whatsapp("generic", apiUrl(), "segredo-do-provedor", adminPhone,
+                        null, null, null, null), null);
         return new WhatsAppNotificationService(mock(UserRepository.class), props);
     }
 
@@ -126,6 +127,25 @@ class WhatsAppNotificationServiceTest {
                 .contains("1900")
                 .contains("841234567")
                 .contains("https://loja.mz/admin");
+        assertThat(lastAuthorization).isEqualTo("Bearer segredo-do-provedor");
+    }
+
+    @Test
+    void providerDesconhecidoCaiEmGeneric() throws Exception {
+        AppProperties props = new AppProperties(
+                null, null,
+                new AppProperties.Mail(null, "loja@norteshopmoz.com", "https://loja.mz"),
+                null, null, null, null,
+                new AppProperties.Whatsapp("provedor-desconhecido", apiUrl(), "segredo-do-provedor",
+                        ADMIN_PHONE, null, null, null, null), null);
+        WhatsAppNotificationService service =
+                new WhatsAppNotificationService(mock(UserRepository.class), props);
+
+        assertThat(service.enabled()).isTrue();
+        service.sendPaymentLinkRequestToAdmin(orderWithoutLink());
+
+        assertThat(received.await(5, TimeUnit.SECONDS)).isTrue();
+        assertThat(lastBody.path("message").asText()).contains("NSM-ADMIN-1");
         assertThat(lastAuthorization).isEqualTo("Bearer segredo-do-provedor");
     }
 

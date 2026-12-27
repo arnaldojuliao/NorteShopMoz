@@ -87,7 +87,6 @@ export default function CategoryPageClient({
                 fill
                 priority
                 sizes="100vw"
-                emoji={currentCategory.emoji}
                 label={currentCategory.name}
                 imgClassName="object-cover"
               />
@@ -95,7 +94,6 @@ export default function CategoryPageClient({
             </div>
             <div className="absolute inset-0 flex items-center">
               <div className="container-nsm">
-                <span className="text-3xl" aria-hidden>{currentCategory.emoji}</span>
                 <h1 className="mt-1 font-display text-2xl font-extrabold text-white sm:text-3xl">
                   {currentCategory.name}
                 </h1>

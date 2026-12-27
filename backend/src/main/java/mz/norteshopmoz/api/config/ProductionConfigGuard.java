@@ -44,6 +44,9 @@ public class ProductionConfigGuard implements ApplicationRunner {
     private final String googleClientId;
     private final String facebookAppId;
     private final String facebookAppSecret;
+    private final String whatsappProvider;
+    private final String whatsappApiToken;
+    private final String whatsappPhoneNumberId;
 
     public ProductionConfigGuard(
             Environment environment,
@@ -62,7 +65,10 @@ public class ProductionConfigGuard implements ApplicationRunner {
             @Value("${app.mail.from:}") String mailFrom,
             @Value("${app.social.google-client-id:}") String googleClientId,
             @Value("${app.social.facebook-app-id:}") String facebookAppId,
-            @Value("${app.social.facebook-app-secret:}") String facebookAppSecret) {
+            @Value("${app.social.facebook-app-secret:}") String facebookAppSecret,
+            @Value("${app.whatsapp.provider:generic}") String whatsappProvider,
+            @Value("${app.whatsapp.api-token:}") String whatsappApiToken,
+            @Value("${app.whatsapp.phone-number-id:}") String whatsappPhoneNumberId) {
         this.environment = environment;
         this.paymentsMode = paymentsMode;
         this.paymentsWebhookSecret = paymentsWebhookSecret;
@@ -80,6 +86,9 @@ public class ProductionConfigGuard implements ApplicationRunner {
         this.googleClientId = googleClientId;
         this.facebookAppId = facebookAppId;
         this.facebookAppSecret = facebookAppSecret;
+        this.whatsappProvider = whatsappProvider;
+        this.whatsappApiToken = whatsappApiToken;
+        this.whatsappPhoneNumberId = whatsappPhoneNumberId;
     }
 
     @Override
@@ -154,7 +163,7 @@ public class ProductionConfigGuard implements ApplicationRunner {
             log.warn("[PROD] TRUSTED_PROXIES/CLIENT_IP_HEADER vazios — o backend ignora "
                     + "X-Forwarded-For: todos os clientes partilham o mesmo IP, o que faz o rate "
                     + "limit e o lockout de login atuarem sobre a loja inteira. Defina o IP do "
-                    + "proxy inverso (ex.: 172.28.0.10) ou, no Fly.io, CLIENT_IP_HEADER=Fly-Client-IP.");
+                    + "proxy inverso (ex.: 172.28.0.10 no nginx) ou o cabeçalho de IP do proxy.");
         }
 
         if (corsOrigins == null || corsOrigins.stream().noneMatch(o -> o != null && !o.isBlank())) {
@@ -193,6 +202,19 @@ public class ProductionConfigGuard implements ApplicationRunner {
                 || facebookAppSecret == null || facebookAppSecret.isBlank()) {
             log.warn("[PROD] FACEBOOK_APP_ID/FACEBOOK_APP_SECRET em falta — o login com Facebook "
                     + "está desativado.");
+        }
+
+        // WhatsApp Cloud API sem credenciais: o serviço fica desligado e loga
+        // WARN, mas o guarda de arranque devia dizê-lo a quem lê os logs do
+        // deploy sem ter de esperar pela primeira tentativa de envio.
+        boolean whatsappCloud = whatsappProvider != null
+                && (whatsappProvider.equalsIgnoreCase("cloud")
+                        || whatsappProvider.equalsIgnoreCase("meta"));
+        if (whatsappCloud && (whatsappApiToken == null || whatsappApiToken.isBlank()
+                || whatsappPhoneNumberId == null || whatsappPhoneNumberId.isBlank())) {
+            log.warn("[PROD] WHATSAPP_PROVIDER={} mas WHATSAPP_API_TOKEN/WHATSAPP_PHONE_NUMBER_ID "
+                    + "não estão definidos — o canal WhatsApp fica DESLIGADO (o email continua a ser "
+                    + "o canal garantido).", whatsappProvider);
         }
 
         // Crescimento ilimitado da base de dados num VPS único: quando o disco

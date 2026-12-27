@@ -7,6 +7,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import mz.norteshopmoz.api.config.AppProperties;
@@ -27,9 +28,17 @@ import org.springframework.stereotype.Service;
  * <p>Os toggles existiam em {@code /configuracoes} e eram gravados na conta,
  * mas nada os lia: o cliente ligava "atualizações por WhatsApp" e não recebia
  * nada. Este serviço envia as atualizações de estado do pedido (e a confirmação
- * de criação) para o provedor configurado em {@code app.whatsapp.api-url}
- * (qualquer endpoint {@code POST {to, message}} com Bearer opcional —
- * Confirme.io, adaptador próprio, etc.).</p>
+ * de criação) para o provedor configurado em {@code app.whatsapp.provider}:</p>
+ *
+ * <ul>
+ *   <li>{@code generic} (omissão) — qualquer endpoint {@code POST {to, message}}
+ *       com Bearer opcional (Confirme.io, adaptador próprio, etc.) em
+ *       {@code app.whatsapp.api-url}.</li>
+ *   <li>{@code cloud} — WhatsApp Cloud API oficial da Meta
+ *       ({@code POST https://graph.facebook.com/{version}/{phone-number-id}/messages}).
+ *       Envia texto livre ou, quando {@code app.whatsapp.template-name} está
+ *       definido, um template aprovado com o texto como parâmetro {@code {{1}}}.</li>
+ * </ul>
  *
  * <h2>Quem recebe</h2>
  *
@@ -52,9 +61,25 @@ public class WhatsAppNotificationService {
     /** Timeout do POST ao provedor — mensagens são best-effort. */
     private static final Duration SEND_TIMEOUT = Duration.ofSeconds(5);
 
+    /** Raiz do Graph API da Meta (sobrepõe-se com WHATSAPP_API_URL em modo cloud). */
+    private static final String META_BASE_URL = "https://graph.facebook.com";
+    /** Versão do Graph API usada quando WHATSAPP_API_VERSION está vazio. */
+    private static final String DEFAULT_META_API_VERSION = "v21.0";
+    /** Idioma por omissão do template aprovado (pt_PT). */
+    private static final String DEFAULT_TEMPLATE_LANGUAGE = "pt_PT";
+
+    private enum Provider { GENERIC, CLOUD }
+
     private final UserRepository userRepository;
+    private final Provider provider;
+    /** Endpoint genérico (provider=generic). Null quando cloud/desligado. */
     private final String apiUrl;
+    /** Endpoint completo da Cloud API (provider=cloud). Null quando generic/desligado. */
+    private final String cloudEndpoint;
     private final String apiToken;
+    /** Template aprovado para mensagens iniciadas pela empresa (null = texto livre). */
+    private final String templateName;
+    private final String templateLanguage;
     /** Número do admin para avisos operacionais (null = só email). */
     private final String adminPhone;
     private final String storeBaseUrl;
@@ -64,11 +89,49 @@ public class WhatsAppNotificationService {
     public WhatsAppNotificationService(UserRepository userRepository, AppProperties props) {
         this.userRepository = userRepository;
         AppProperties.Whatsapp cfg = props == null ? null : props.whatsapp();
-        this.apiUrl = cfg == null || cfg.apiUrl() == null || cfg.apiUrl().isBlank()
-                ? null : cfg.apiUrl().trim();
-        this.apiToken = cfg == null || cfg.apiToken() == null || cfg.apiToken().isBlank()
-                ? null : cfg.apiToken().trim();
+        this.provider = resolveProvider(cfg == null ? null : cfg.provider());
+        this.apiToken = blankToNull(cfg == null ? null : cfg.apiToken());
         this.adminPhone = cfg == null ? null : normalizePhone(cfg.adminPhone());
+        String configuredUrl = blankToNull(cfg == null ? null : cfg.apiUrl());
+        String configuredTemplate = blankToNull(cfg == null ? null : cfg.templateName());
+        String configuredLang = blankToNull(cfg == null ? null : cfg.templateLanguage());
+
+        if (provider == Provider.CLOUD) {
+            this.apiUrl = null;
+            String phoneNumberId = blankToNull(cfg == null ? null : cfg.phoneNumberId());
+            String version = blankToNull(cfg == null ? null : cfg.apiVersion());
+            if (version == null) {
+                version = DEFAULT_META_API_VERSION;
+            }
+            // Em cloud, api-url é opcional: se definido substitui a base da Meta
+            // (proxy/sandbox); caso contrário usa-se graph.facebook.com.
+            String base = configuredUrl == null
+                    ? META_BASE_URL : configuredUrl.replaceAll("/+$", "");
+            // A Cloud API exige token e phone-number-id: sem ambos o canal fica
+            // desligado em vez de fazer POSTs que a Meta recusaria sempre.
+            this.cloudEndpoint = (apiToken != null && phoneNumberId != null)
+                    ? base + "/" + version + "/" + phoneNumberId + "/messages"
+                    : null;
+            this.templateName = configuredTemplate;
+            this.templateLanguage = configuredLang == null ? DEFAULT_TEMPLATE_LANGUAGE : configuredLang;
+            if (cloudEndpoint == null) {
+                log.warn("Canal WhatsApp Cloud API desligado — falta WHATSAPP_API_TOKEN ou "
+                        + "WHATSAPP_PHONE_NUMBER_ID (preferências guardadas, sem envio)");
+            } else {
+                log.info("Canal WhatsApp Cloud API ligado ({}/{}){}", version, phoneNumberId,
+                        templateName == null
+                                ? " — texto livre (só dentro da janela de 24h)"
+                                : " — template " + templateName);
+            }
+        } else {
+            this.apiUrl = configuredUrl;
+            this.cloudEndpoint = null;
+            this.templateName = null;
+            this.templateLanguage = DEFAULT_TEMPLATE_LANGUAGE;
+            if (apiUrl == null) {
+                log.info("Canal WhatsApp desligado (WHATSAPP_API_URL vazio) — preferências guardadas, sem envio");
+            }
+        }
         // Base dos links de acompanhamento (a mesma que o email usa nos seus links).
         String mailBase = props != null && props.mail() != null && props.mail().baseUrl() != null
                 && !props.mail().baseUrl().isBlank()
@@ -77,14 +140,28 @@ public class WhatsAppNotificationService {
         this.http = HttpClient.newBuilder()
                 .connectTimeout(SEND_TIMEOUT)
                 .build();
-        if (apiUrl == null) {
-            log.info("Canal WhatsApp desligado (WHATSAPP_API_URL vazio) — preferências guardadas, sem envio");
-        }
     }
 
     /** true quando o provedor está configurado (o frontend pode usar para mostrar o canal como ativo). */
     public boolean enabled() {
-        return apiUrl != null;
+        return provider == Provider.CLOUD ? cloudEndpoint != null : apiUrl != null;
+    }
+
+    private static Provider resolveProvider(String raw) {
+        if (raw != null) {
+            String value = raw.trim();
+            if (value.equalsIgnoreCase("cloud") || value.equalsIgnoreCase("meta")) {
+                return Provider.CLOUD;
+            }
+            if (!value.isEmpty() && !value.equalsIgnoreCase("generic")) {
+                log.warn("WHATSAPP_PROVIDER desconhecido ('{}') — a usar provider=generic", value);
+            }
+        }
+        return Provider.GENERIC;
+    }
+
+    private static String blankToNull(String value) {
+        return value == null || value.isBlank() ? null : value.trim();
     }
 
     /**
@@ -113,7 +190,7 @@ public class WhatsAppNotificationService {
     }
 
     private void sendToOrderCustomer(Order order, String message) {
-        if (apiUrl == null || order.getUserId() == null || order.getUserId().isBlank()) {
+        if (!enabled() || order.getUserId() == null || order.getUserId().isBlank()) {
             return; // desligado, ou pedido de convidado (sem preferências conhecidas)
         }
         try {
@@ -159,7 +236,7 @@ public class WhatsAppNotificationService {
         if (order == null) {
             return;
         }
-        if (apiUrl == null || adminPhone == null) {
+        if (!enabled() || adminPhone == null) {
             log.debug("Aviso de link de pagamento ao admin não enviado (canal ou número em falta) — pedido {}",
                     order.getId());
             return;
@@ -196,15 +273,32 @@ public class WhatsAppNotificationService {
         return sb.toString();
     }
 
-    /** POST assíncrono {to, message} — o resultado só interessa ao log. */
+    /**
+     * POST assíncrono ao provedor — o resultado só interessa ao log.
+     *
+     * <p>No modo genérico o corpo é {@code {to, message}}; no modo cloud é o
+     * payload da WhatsApp Cloud API (texto livre ou template aprovado).</p>
+     */
     private void send(String to, String message) {
+        if (!enabled()) {
+            return;
+        }
         try {
-            Map<String, String> payload = new LinkedHashMap<>();
-            payload.put("to", to);
-            payload.put("message", message);
-            HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(apiUrl))
+            URI uri;
+            Map<String, Object> payload;
+            if (provider == Provider.CLOUD) {
+                uri = URI.create(cloudEndpoint);
+                payload = cloudPayload(to, message);
+            } else {
+                uri = URI.create(apiUrl);
+                payload = new LinkedHashMap<>();
+                payload.put("to", to);
+                payload.put("message", message);
+            }
+            HttpRequest.Builder builder = HttpRequest.newBuilder(uri)
                     .timeout(SEND_TIMEOUT)
                     .header("Content-Type", "application/json")
+                    .header("Accept", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofString(objectMapper.writeValueAsString(payload)));
             if (apiToken != null) {
                 builder.header("Authorization", "Bearer " + apiToken);
@@ -214,8 +308,8 @@ public class WhatsAppNotificationService {
                         if (error != null) {
                             log.warn("Envio WhatsApp falhou (ignorado): {}", error.toString());
                         } else if (response.statusCode() >= 300) {
-                            log.warn("Envio WhatsApp recusado pelo provedor: HTTP {} (ignorado)",
-                                    response.statusCode());
+                            log.warn("Envio WhatsApp recusado pelo provedor: HTTP {} {} (ignorado)",
+                                    response.statusCode(), truncate(response.body()));
                         } else {
                             log.info("WhatsApp enviado para {}…", to.substring(0, Math.min(6, to.length())));
                         }
@@ -223,6 +317,43 @@ public class WhatsAppNotificationService {
         } catch (Exception e) {
             log.warn("Envio WhatsApp falhou (ignorado)", e);
         }
+    }
+
+    /**
+     * Corpo da WhatsApp Cloud API: template aprovado quando configurado (o texto
+     * vai como parâmetro {@code {{1}}} do corpo), senão texto livre.
+     */
+    private Map<String, Object> cloudPayload(String to, String message) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("messaging_product", "whatsapp");
+        payload.put("recipient_type", "individual");
+        payload.put("to", to);
+        if (templateName != null) {
+            payload.put("type", "template");
+            Map<String, Object> template = new LinkedHashMap<>();
+            template.put("name", templateName);
+            template.put("language", Map.of("code", templateLanguage));
+            Map<String, Object> body = new LinkedHashMap<>();
+            body.put("type", "body");
+            body.put("parameters", List.of(Map.of("type", "text", "text", message)));
+            template.put("components", List.of(body));
+            payload.put("template", template);
+        } else {
+            payload.put("type", "text");
+            Map<String, Object> text = new LinkedHashMap<>();
+            text.put("preview_url", false);
+            text.put("body", message);
+            payload.put("text", text);
+        }
+        return payload;
+    }
+
+    /** Resposta do provedor no log sem despejar corpos enormes. */
+    private static String truncate(String value) {
+        if (value == null) {
+            return "";
+        }
+        return value.length() <= 300 ? value : value.substring(0, 300) + "…";
     }
 
     /** Rótulo do estado (o mesmo que o frontend mostra). */

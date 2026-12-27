@@ -23,17 +23,25 @@ import { Input } from "@/components/ui/Input";
 import { LogoMark } from "@/components/ui/Logo";
 import { Modal } from "@/components/ui/Modal";
 import { OtpInput } from "@/components/ui/OtpInput";
-import { useAuth } from "@/context/AuthContext";
+import { AUTH_NOTICE_KEY, useAuth } from "@/context/AuthContext";
 import { useEmailVerificationCode } from "@/lib/useEmailVerificationCode";
 import { useLoginModal } from "@/context/LoginModalContext";
 import { useToast } from "@/context/ToastContext";
 import { ApiError } from "@/lib/api";
 import { cn } from "@/lib/utils";
+import { isSupabaseAuthEnabled } from "@/lib/supabase/env";
 import { FacebookIcon, GoogleIcon } from "@/components/ui/SocialIcons";
 
 type Mode = "login" | "register";
 
-/** Login social — variáveis NEXT_PUBLIC_ (vazias → botões ocultos no modal). */
+/** Modo Supabase Auth (quando URL + anon key estão definidas no build). */
+const SUPABASE_ENABLED = isSupabaseAuthEnabled();
+
+/**
+ * Login social — no modo legado os botões dependem das variáveis NEXT_PUBLIC_
+ * (vazias → ocultos). No modo Supabase são geridos pelo próprio Supabase Auth,
+ * por isso aparecem sempre (o provider tem de estar ativo no dashboard).
+ */
 const GOOGLE_CLIENT_ID = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID ?? "";
 const FACEBOOK_APP_ID = process.env.NEXT_PUBLIC_FACEBOOK_APP_ID ?? "";
 const FACEBOOK_SDK_SRC = "https://connect.facebook.net/pt_PT/sdk.js";
@@ -135,7 +143,7 @@ const BENEFITS = [
 
 export function LoginModal() {
   const { open, closeLogin } = useLoginModal();
-  const { login, register, socialLogin } = useAuth();
+  const { login, register, socialLogin, signInWithOAuth } = useAuth();
   const { notify } = useToast();
   const [mode, setMode] = useState<Mode>("login");
   // Confirmação de registo: guarda o nome para mostrar na mensagem.
@@ -145,8 +153,8 @@ export function LoginModal() {
   const [error, setError] = useState<string | null>(null);
 
   // Confirmação do email pelo código de 6 dígitos no próprio ecrã de registo: o
-  // `register` já deixa a sessão ativa, e o endpoint da confirmação por código
-  // identifica a conta pela sessão. O código vale 15 min — o contador arranca
+  // `register` já deixa a sessão ativa (legado) ou o código é validado no
+  // Supabase com o email registado. O código vale 15 min — o contador arranca
   // quando o ecrã «Conta criada» aparece.
   const {
     code,
@@ -158,12 +166,35 @@ export function LoginModal() {
     expiresLabel,
     codeExpired,
     startValidity,
-  } = useEmailVerificationCode();
+  } = useEmailVerificationCode({ email: registered?.email });
   const [codeConfirmed, setCodeConfirmed] = useState(false);
 
   useEffect(() => {
     if (registered) startValidity();
   }, [registered, startValidity]);
+
+  // Aviso deixado por um bloqueio detetado no arranque da sessão (ex.: conta
+  // banida pelo admin enquanto o utilizador tinha sessão Supabase ativa).
+  useEffect(() => {
+    if (!open) return;
+    let notice: string | null = null;
+    try {
+      notice = window.sessionStorage.getItem(AUTH_NOTICE_KEY);
+      if (notice) window.sessionStorage.removeItem(AUTH_NOTICE_KEY);
+    } catch {
+      /* armazenamento indisponível */
+    }
+    if (!notice) return;
+    let alive = true;
+    queueMicrotask(() => {
+      if (!alive) return;
+      setMode("login");
+      setError(notice);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [open]);
 
   /** Confirma o código e passa a mostrar a conta como verificada. */
   const confirmWithCode = async () => {
@@ -197,8 +228,28 @@ export function LoginModal() {
    * credencial. Sem carregar o script, `window.google` é undefined e o botão
    * não fazia nada (falha silenciosa).
    */
+  const handleSupabaseOAuth = async (provider: "google" | "facebook") => {
+    if (loading) return;
+    setLoading(true);
+    setError(null);
+    try {
+      await signInWithOAuth(provider);
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : `Não foi possível entrar com ${provider === "google" ? "o Google" : "o Facebook"}.`,
+      );
+      setLoading(false);
+    }
+  };
+
   const handleGoogleLogin = async () => {
     if (loading) return;
+    if (SUPABASE_ENABLED) {
+      await handleSupabaseOAuth("google");
+      return;
+    }
     setLoading(true);
     setError(null);
     try {
@@ -230,9 +281,13 @@ export function LoginModal() {
     }
   };
 
-  /** Login com Facebook: SDK → permissão email → access token → backend. */
+  /** Login com Facebook: no modo Supabase redireciona via OAuth; no legado SDK → backend. */
   const handleFacebookLogin = async () => {
     if (loading) return;
+    if (SUPABASE_ENABLED) {
+      await handleSupabaseOAuth("facebook");
+      return;
+    }
     setLoading(true);
     setError(null);
     try {
@@ -298,17 +353,27 @@ export function LoginModal() {
           ? await register({ fullName, email, password, phone: "" })
           : await login(email, password, rememberMe);
       if (mode === "register") {
-        // Confirmação visível de que a conta foi criada antes de entrar.
-        notify("Conta criada com sucesso! Confirme o email com o link ou o código.");
-        setCodeConfirmed(false);
-        setRegistered({ name: authUser.fullName || name, email });
+        if (authUser.emailVerified) {
+          // Supabase com confirmação automática: a conta já está ativa.
+          notify("Conta criada com sucesso!");
+          closeLogin();
+        } else {
+          // Confirmação visível de que a conta foi criada antes de entrar.
+          notify(
+            SUPABASE_ENABLED
+              ? "Conta criada com sucesso! Confirme o email para ativar a conta."
+              : "Conta criada com sucesso! Confirme o email com o link ou o código.",
+          );
+          setCodeConfirmed(false);
+          setRegistered({ name: authUser.fullName || name, email: authUser.email || email });
+        }
       } else {
         closeLogin();
       }
     } catch (err) {
-      if (err instanceof ApiError) {
-        // Erro do backend ou falha de ligação (api.ts converte rede/timeout num
-        // ApiError 503 com a causa real) — mostra a mensagem verdadeira.
+      if (err instanceof ApiError || err instanceof Error) {
+        // Erros do backend (ApiError, incluindo 503 de rede) e do Supabase Auth
+        // já chegam traduzidos pelo AuthContext/api — mostra a causa real.
         setError(err.message);
       } else {
         // Falha inesperada no próprio cliente. NÃO simular sessão: sem JWT do
@@ -467,7 +532,7 @@ export function LoginModal() {
                         type={showPw ? "text" : "password"}
                         label="Palavra-passe"
                         required
-                        minLength={6}
+                        minLength={SUPABASE_ENABLED ? 8 : 6}
                         placeholder="••••••••"
                         autoComplete={mode === "login" ? "current-password" : "new-password"}
                         leadingIcon={<Lock className="size-4" />}
@@ -520,8 +585,9 @@ export function LoginModal() {
                       </div>
                     )}
 
-                    {/* Remember me checkbox (apenas login) */}
-                    {mode === "login" && (
+                    {/* Remember me checkbox (apenas login legado; no Supabase a
+                        persistência da sessão é gerida pelos cookies do SSR). */}
+                    {mode === "login" && !SUPABASE_ENABLED && (
                       <label className="flex min-h-6 cursor-pointer items-center gap-2 py-0.5 text-sm text-slate-600">
                         <input
                           type="checkbox"
@@ -546,9 +612,9 @@ export function LoginModal() {
                   </form>
 
                   {/* Login social — Google e Facebook (apenas ícones) */}
-                  {(GOOGLE_CLIENT_ID || FACEBOOK_APP_ID) && (
+                  {(SUPABASE_ENABLED || GOOGLE_CLIENT_ID || FACEBOOK_APP_ID) && (
                     <div className="mt-6 flex items-center justify-center gap-4">
-                      {GOOGLE_CLIENT_ID && (
+                      {(SUPABASE_ENABLED || GOOGLE_CLIENT_ID) && (
                         <button
                           type="button"
                           onClick={() => void handleGoogleLogin()}
@@ -559,7 +625,7 @@ export function LoginModal() {
                           <GoogleIcon className="size-6" />
                         </button>
                       )}
-                      {FACEBOOK_APP_ID && (
+                      {(SUPABASE_ENABLED || FACEBOOK_APP_ID) && (
                         <button
                           type="button"
                           onClick={() => void handleFacebookLogin()}
@@ -630,10 +696,21 @@ export function LoginModal() {
             Conta criada com sucesso!
           </h3>
           <p className="mt-1.5 max-w-xs text-sm leading-relaxed text-slate-500">
-            Enviámos um código de 6 dígitos para{" "}
-            <span className="font-semibold text-slate-700">{registered?.email}</span>. Insira-o em
-            baixo em 15 minutos para confirmar a sua conta — também pode confirmar pelo link do
-            email.
+            {SUPABASE_ENABLED ? (
+              <>
+                Enviámos um email de confirmação para{" "}
+                <span className="font-semibold text-slate-700">{registered?.email}</span>. Abra o
+                link ou insira abaixo o código de 6 dígitos (se incluído no email) para confirmar a
+                sua conta.
+              </>
+            ) : (
+              <>
+                Enviámos um código de 6 dígitos para{" "}
+                <span className="font-semibold text-slate-700">{registered?.email}</span>. Insira-o em
+                baixo em 15 minutos para confirmar a sua conta — também pode confirmar pelo link do
+                email.
+              </>
+            )}
           </p>
 
           {codeConfirmed ? (
@@ -677,7 +754,9 @@ export function LoginModal() {
                 onClick={() => void resendCode()}
                 className="mx-auto mt-3 block text-xs font-semibold text-primary-700 transition hover:text-primary-800 hover:underline"
               >
-                Não recebeu? Enviar novo email (link e código)
+                {SUPABASE_ENABLED
+                  ? "Não recebeu? Reenviar email de confirmação"
+                  : "Não recebeu? Enviar novo email (link e código)"}
               </button>
             </form>
           )}

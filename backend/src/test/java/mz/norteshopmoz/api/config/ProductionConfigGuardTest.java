@@ -64,11 +64,19 @@ class ProductionConfigGuardTest {
 
     private static ProductionConfigGuard guard(Environment environment, String paymentsMode,
             PaymentGateway gateway, boolean cookieSecure, String baseUrl) {
+        return guardWhatsapp(environment, paymentsMode, gateway, cookieSecure, baseUrl,
+                "generic", "", "");
+    }
+
+    private static ProductionConfigGuard guardWhatsapp(Environment environment, String paymentsMode,
+            PaymentGateway gateway, boolean cookieSecure, String baseUrl,
+            String whatsappProvider, String whatsappToken, String whatsappPhoneNumberId) {
         return new ProductionConfigGuard(environment, paymentsMode, "segredo-webhook",
                 "https://loja.mz/api/payments/webhook", provider(gateway),
                 cookieSecure, baseUrl,
                 List.of("https://loja.mz"), "172.28.0.10", "", "re_chave", "cloud", 730,
-                "noreply@loja.mz", "google-cli", "fb-id", "fb-secret");
+                "noreply@loja.mz", "google-cli", "fb-id", "fb-secret",
+                whatsappProvider, whatsappToken, whatsappPhoneNumberId);
     }
 
     /** Guarda sem URL de webhook configurado (usa a configuração de conta da PaySuite). */
@@ -77,7 +85,8 @@ class ProductionConfigGuardTest {
         return new ProductionConfigGuard(environment, paymentsMode, "segredo-webhook", "",
                 provider(GATEWAY), true, "https://loja.mz",
                 List.of("https://loja.mz"), "172.28.0.10", "", "re_chave", "cloud", 730,
-                "noreply@loja.mz", "google-cli", "fb-id", "fb-secret");
+                "noreply@loja.mz", "google-cli", "fb-id", "fb-secret",
+                "generic", "", "");
     }
 
     @Test
@@ -152,5 +161,28 @@ class ProductionConfigGuardTest {
         guard(prod(), "live", GATEWAY, true, "https://loja.mz").run(null);
 
         assertThat(output).doesNotContain("PAYMENTS_WEBHOOK_URL");
+    }
+
+    @Test
+    void emProducaoComWhatsappCloudSemCredenciaisAvisa(CapturedOutput output) {
+        guardWhatsapp(prod(), "live", GATEWAY, true, "https://loja.mz", "cloud", "", "").run(null);
+
+        assertThat(output).contains("canal WhatsApp fica DESLIGADO");
+    }
+
+    @Test
+    void emProducaoComWhatsappCloudConfiguradoNaoAvisa(CapturedOutput output) {
+        guardWhatsapp(prod(), "live", GATEWAY, true, "https://loja.mz",
+                "cloud", "token-meta", "123456789").run(null);
+
+        assertThat(output).doesNotContain("canal WhatsApp fica DESLIGADO");
+    }
+
+    @Test
+    void emProducaoComProviderGenericoNaoAvisaDeWhatsappCloud(CapturedOutput output) {
+        guardWhatsapp(prod(), "live", GATEWAY, true, "https://loja.mz",
+                "generic", "", "").run(null);
+
+        assertThat(output).doesNotContain("canal WhatsApp fica DESLIGADO");
     }
 }

@@ -17,7 +17,7 @@ export function BottomNav() {
   const { count } = useCart();
   const avatarSrc = useAvatarSrc();
 
-  const categoryActive = pathname === "/categorias" || pathname.startsWith("/categoria/");
+  const categoryActive = pathname === "/categorias" || pathname.startsWith("/categoria/") || pathname.startsWith("/category/");
 
   if (pathname.startsWith("/produto/") || pathname.startsWith("/checkout")) return null;
 

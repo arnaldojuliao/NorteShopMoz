@@ -4,10 +4,9 @@ import { envOr } from "./src/lib/env";
 // `envOr` porque um build arg ausente chega como string vazia (não undefined).
 const API_BASE = envOr(process.env.NEXT_PUBLIC_API_BASE_URL, "http://localhost:8080");
 
-// Destino do proxy same-origin (/api e /uploads) usado na Vercel.
-// O domínio real fica numa env var do projeto — não no repositório — para que
-// o browser continue a chamar apenas https://<loja>/api/... e os cookies
-// HttpOnly (Domain=.dominio.com) sejam enviados sem problemas de SameSite.
+// Destino do proxy same-origin (/api e /uploads), quando configurado.
+// No deploy em VPS o browser fala com a mesma origem (nginx) e define-se
+// NEXT_PUBLIC_API_BASE_URL; isto continua disponível para proxies/CDN externos.
 const API_PROXY_TARGET = envOr(process.env.API_PROXY_TARGET, "").replace(/\/+$/, "");
 
 const remotePatterns: NonNullable<NextConfig["images"]>["remotePatterns"] = [
@@ -35,10 +34,8 @@ for (const base of [API_BASE, API_PROXY_TARGET]) {
 }
 
 const nextConfig: NextConfig = {
-  // Standalone é usado pelo Docker. Na Vercel é ignorado — e no Next 16.3
-  // combiná-lo com o adapter da Vercel rebenta o build com ENOENT em
-  // `.next/next-server.js.nft.json` (regressão corrigida só em 16.4).
-  output: process.env.VERCEL ? undefined : 'standalone',
+  // `output: standalone` é o alvo do Docker (deploy em VPS).
+  output: 'standalone',
   // Não anunciar o framework/framework version a quem faz pedidos.
   poweredByHeader: false,
   // /procurar foi unificado em /explore (mesmos parâmetros: q, deal, new,
@@ -47,9 +44,8 @@ const nextConfig: NextConfig = {
   async redirects() {
     return [{ source: '/procurar', destination: '/explore', permanent: true }];
   },
-  // Na Vercel, API_PROXY_TARGET=https://api.<dominio> faz o proxy same-origin
-  // para a API no Fly.io. Sem a variável (dev/local) não há rewrite: o browser
-  // chama NEXT_PUBLIC_API_BASE_URL diretamente.
+  // Alvo opcional do proxy same-origin (ex.: API servida noutra origem).
+  // Sem a variável não há rewrite: o browser chama NEXT_PUBLIC_API_BASE_URL.
   async rewrites() {
     if (!API_PROXY_TARGET) return [];
     return [

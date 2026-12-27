@@ -51,16 +51,19 @@ public class CatalogService {
     private final CategoryRepository categoryRepository;
     private final ReviewRepository reviewRepository;
     private final OrderRepository orderRepository;
+    private final CategoryHierarchyResolver categoryHierarchy;
 
     public CatalogService(
             ProductRepository productRepository,
             CategoryRepository categoryRepository,
             ReviewRepository reviewRepository,
-            OrderRepository orderRepository) {
+            OrderRepository orderRepository,
+            CategoryHierarchyResolver categoryHierarchy) {
         this.productRepository = productRepository;
         this.categoryRepository = categoryRepository;
         this.reviewRepository = reviewRepository;
         this.orderRepository = orderRepository;
+        this.categoryHierarchy = categoryHierarchy;
     }
 
     /**
@@ -70,9 +73,7 @@ public class CatalogService {
     @Transactional
     @CacheEvict(cacheNames = {"products", "product", "categories"}, allEntries = true)
     public Product createProduct(ProductRequest req) {
-        if (!categoryRepository.existsById(req.category())) {
-            throw ApiException.badRequest("Categoria inválida: " + req.category());
-        }
+        validateAssignableCategory(req.category());
         String slug = uniqueSlug(slugify(req.name()), null);
 
         List<String> images = req.images() == null || req.images().isEmpty()
@@ -162,9 +163,7 @@ public class CatalogService {
     public Product updateProduct(String id, ProductRequest req) {
         Product product = productRepository.findById(id)
                 .orElseThrow(() -> ApiException.notFound("Produto não encontrado"));
-        if (!categoryRepository.existsById(req.category())) {
-            throw ApiException.badRequest("Categoria inválida: " + req.category());
-        }
+        validateAssignableCategory(req.category());
 
         List<String> images = req.images() == null ? List.of()
                 : req.images().stream().filter(s -> s != null && !s.isBlank()).toList();
@@ -234,7 +233,8 @@ public class CatalogService {
      */
     @Cacheable(cacheNames = "products", key = "#query")
     public List<Product> getProducts(ProductQuery query) {
-        Specification<Product> spec = ProductSpecifications.from(query);
+        List<String> categorySlugs = resolveCategoryFilter(query.category());
+        Specification<Product> spec = ProductSpecifications.from(query, categorySlugs);
         Sort sort = toSort(query.sort());
         Integer limit = query.limit();
         if (limit != null && limit > 0) {
@@ -246,7 +246,42 @@ public class CatalogService {
 
     /** Nº total de correspondências (para o meta.total do contrato, mesmo com limit). */
     public long countProducts(ProductQuery query) {
-        return productRepository.count(ProductSpecifications.from(query));
+        return productRepository.count(ProductSpecifications.from(query, resolveCategoryFilter(query.category())));
+    }
+
+    /** Resolve o filtro de categoria para a subárvore ativa (qualquer nível). */
+    private List<String> resolveCategoryFilter(String category) {
+        if (category == null || category.isBlank()) {
+            return null;
+        }
+        return categoryHierarchy.activeSubtreeSlugs(category);
+    }
+
+    /**
+     * Garante que o produto só é associado a uma categoria real, ativa e que
+     * não é uma coleção dinâmica; os antepassados também têm de estar ativos.
+     */
+    private void validateAssignableCategory(String slug) {
+        if (slug == null || slug.isBlank()) {
+            throw ApiException.badRequest("Categoria é obrigatória");
+        }
+        Category category = categoryRepository.findById(slug)
+                .orElseThrow(() -> ApiException.badRequest("Categoria inválida: " + slug));
+        if (category.isCollection()) {
+            throw ApiException.badRequest("A categoria " + slug + " é uma coleção dinâmica e não pode ter produtos associados diretamente");
+        }
+        if (!category.isActive()) {
+            throw ApiException.badRequest("Categoria inativa: " + slug);
+        }
+        String parent = category.getParentSlug();
+        int guard = 0;
+        while (parent != null && guard++ < 5) {
+            Category p = categoryRepository.findById(parent).orElse(null);
+            if (p == null || !p.isActive()) {
+                throw ApiException.badRequest("Categoria superior inativa ou inexistente: " + parent);
+            }
+            parent = p.getParentSlug();
+        }
     }
 
     @Cacheable(cacheNames = "product", key = "#slug")

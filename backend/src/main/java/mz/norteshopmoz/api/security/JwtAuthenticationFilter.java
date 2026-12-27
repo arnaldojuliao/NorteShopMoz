@@ -9,8 +9,11 @@ import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.util.Date;
 import java.util.List;
+import java.util.Optional;
 import mz.norteshopmoz.api.config.JwtCookieService;
 import mz.norteshopmoz.api.repository.UserRepository;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -19,11 +22,25 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 /**
- * Filtro JWT: valida o token do cookie HttpOnly (nsm_at) ou header Authorization: Bearer.
- * Prioridade: cookie > header (para browsers). Header mantido para clientes API/móvel.
+ * Filtro JWT: valida o token do cookie HttpOnly (nsm_at) ou header
+ * Authorization: Bearer.
+ *
+ * <p>Prioridade: cookie legacy (nsm_at) &gt; header. O header suporta dois
+ * formatos:</p>
+ * <ul>
+ *   <li><strong>JWT local (legado, HS256)</strong> — clientes API/móvel e o
+ *       fluxo antigo de cookies; validado com revogação e idle timeout.</li>
+ *   <li><strong>Access token Supabase (RS256/ES256)</strong> — validado via
+ *       JWKS por {@link SupabaseJwtService}; o {@code sub} é resolvido para a
+ *       linha local em {@code public.users} por {@link SupabaseUserService}.
+ *       A role efetiva e o bloqueio ({@code banned}) vêm SEMPRE da base local;
+ *       uma conta bloqueada recebe 403.</li>
+ * </ul>
  */
 @Component
 public class JwtAuthenticationFilter extends OncePerRequestFilter {
+
+    private static final Logger log = LoggerFactory.getLogger(JwtAuthenticationFilter.class);
 
     private final JwtService jwtService;
     private final SessionRevocationService sessionRevocationService;
@@ -31,19 +48,28 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     private final JwtCookieService jwtCookieService;
     private final UserRepository userRepository;
     private final RoleCache roleCache;
+    private final SupabaseJwtService supabaseJwtService;
+    private final SupabaseUserService supabaseUserService;
 
     public JwtAuthenticationFilter(JwtService jwtService,
             SessionRevocationService sessionRevocationService, SessionIdleService sessionIdleService,
             JwtCookieService jwtCookieService,
             UserRepository userRepository,
-            RoleCache roleCache) {
+            RoleCache roleCache,
+            SupabaseJwtService supabaseJwtService,
+            SupabaseUserService supabaseUserService) {
         this.jwtService = jwtService;
         this.sessionRevocationService = sessionRevocationService;
         this.sessionIdleService = sessionIdleService;
         this.jwtCookieService = jwtCookieService;
         this.userRepository = userRepository;
         this.roleCache = roleCache;
+        this.supabaseJwtService = supabaseJwtService;
+        this.supabaseUserService = supabaseUserService;
     }
+
+    /** Resultado da tentativa de autenticação Supabase. */
+    private enum SupabaseOutcome { NOT_AUTHENTICATED, AUTHENTICATED, REJECTED }
 
     @Override
     protected void doFilterInternal(
@@ -51,49 +77,119 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             HttpServletResponse response,
             FilterChain filterChain) throws ServletException, IOException {
 
-        // Tenta ler do cookie HttpOnly primeiro (browser)
-        String token = jwtCookieService.getAccessToken(request).orElse(null);
+        if (SecurityContextHolder.getContext().getAuthentication() == null) {
+            // 1) Cookie HttpOnly legacy (browser) — mantém prioridade histórica.
+            String cookieToken = jwtCookieService.getAccessToken(request).orElse(null);
+            boolean authenticated = cookieToken != null && tryLegacyToken(request, cookieToken);
 
-        // Fallback: header Authorization (clientes API, mobile, Swagger)
-        if (token == null) {
-            String header = request.getHeader("Authorization");
-            if (header != null && header.startsWith("Bearer ")) {
-                token = header.substring(7);
-            }
-        }
-
-        if (token != null && SecurityContextHolder.getContext().getAuthentication() == null) {
-            try {
-                Claims claims = jwtService.parseClaims(token);
-                // Só tokens de acesso ("typ"="access"). O refresh token é assinado
-                // com a mesma chave e tem validade maior — sem esta verificação
-                // passaria como access token no cookie nsm_at ou em
-                // Authorization: Bearer, contornando a expiração curta. O refresh
-                // tem de passar pelo endpoint /api/auth/refresh.
-                if ("access".equals(claims.get("typ", String.class))) {
-                    String uid = claims.get("uid", String.class);
-                    Date issuedAt = claims.getIssuedAt();
-                    // Sessão revogada (ex.: palavra-passe reposta) → segue como anónimo (401 nas rotas protegidas).
-                    boolean revoked = uid != null && issuedAt != null
-                            && sessionRevocationService.isRevoked(uid, issuedAt.getTime());
-                    // Inatividade (idle timeout) imposta pelo SERVIDOR: o token pode
-                    // ainda estar dentro da validade criptográfica e a sessão já ter
-                    // caducado por falta de uso. A verificação também renova a janela
-                    // (uma só ida ao Redis). Ver SessionIdleService.
-                    boolean sessionExpired = !sessionIdleService.isActiveAndTouch(
-                            claims.get("sid", String.class));
-                    if (!revoked && !sessionExpired) {
-                        authenticate(request, claims);
+            // 2) Header Authorization: Bearer — legacy (API/móvel) ou Supabase.
+            if (!authenticated) {
+                String bearer = bearerToken(request);
+                if (bearer != null) {
+                    authenticated = tryLegacyToken(request, bearer);
+                    if (!authenticated && supabaseJwtService.isEnabled()) {
+                        SupabaseOutcome outcome = trySupabaseToken(request, response, bearer);
+                        if (outcome == SupabaseOutcome.REJECTED) {
+                            return;
+                        }
+                        authenticated = outcome == SupabaseOutcome.AUTHENTICATED;
                     }
                 }
-            } catch (JwtException | IllegalArgumentException ignored) {
-                // token inválido/expirado → pedido segue como anónimo (401 quando protegido)
             }
         }
         filterChain.doFilter(request, response);
     }
 
-    private void authenticate(HttpServletRequest request, Claims claims) {
+    /**
+     * Valida um JWT local (legado). Só aceita tokens de acesso
+     * ({@code typ=access}); aplica revogação e idle timeout do servidor.
+     */
+    private boolean tryLegacyToken(HttpServletRequest request, String token) {
+        try {
+            Claims claims = jwtService.parseClaims(token);
+            if (claims == null) {
+                return false;
+            }
+            // Só tokens de acesso ("typ"="access"). O refresh token é assinado
+            // com a mesma chave e tem validade maior — sem esta verificação
+            // passaria como access token no cookie nsm_at ou em
+            // Authorization: Bearer, contornando a expiração curta. O refresh
+            // tem de passar pelo endpoint /api/auth/refresh.
+            if (!"access".equals(claims.get("typ", String.class))) {
+                return false;
+            }
+            String uid = claims.get("uid", String.class);
+            Date issuedAt = claims.getIssuedAt();
+            // Sessão revogada (ex.: palavra-passe reposta) → segue como anónimo (401 nas rotas protegidas).
+            boolean revoked = uid != null && issuedAt != null
+                    && sessionRevocationService.isRevoked(uid, issuedAt.getTime());
+            // Inatividade (idle timeout) imposta pelo SERVIDOR: o token pode
+            // ainda estar dentro da validade criptográfica e a sessão já ter
+            // caducado por falta de uso. A verificação também renova a janela
+            // (uma só ida ao Redis). Ver SessionIdleService.
+            boolean sessionExpired = !sessionIdleService.isActiveAndTouch(
+                    claims.get("sid", String.class));
+            if (!revoked && !sessionExpired) {
+                authenticateLegacy(request, claims);
+                return true;
+            }
+        } catch (JwtException | IllegalArgumentException ignored) {
+            // token inválido/expirado (ou token Supabase, assinatura diferente)
+            // → tenta o caminho Supabase quando aplicável.
+        }
+        return false;
+    }
+
+    /** Valida um access token Supabase e resolve a conta local (role/ban). */
+    private SupabaseOutcome trySupabaseToken(HttpServletRequest request, HttpServletResponse response,
+            String token) throws IOException {
+        Optional<SupabaseIdentity> identityOpt = supabaseJwtService.validate(token);
+        if (identityOpt.isEmpty()) {
+            return SupabaseOutcome.NOT_AUTHENTICATED;
+        }
+        SupabaseIdentity identity = identityOpt.get();
+        SupabaseUserService.LocalUser local;
+        try {
+            local = supabaseUserService.resolveOrProvision(identity);
+        } catch (Exception ex) {
+            // Não autenticar se a resolução local falhar (DB em baixo, etc.).
+            log.warn("Não foi possível resolver utilizador local para sub Supabase {}: {}",
+                    identity.sub(), ex.getMessage());
+            return SupabaseOutcome.NOT_AUTHENTICATED;
+        }
+        if (local.banned()) {
+            writeBannedResponse(response);
+            return SupabaseOutcome.REJECTED;
+        }
+        String role = local.role() == null || local.role().isBlank() ? "CUSTOMER" : local.role();
+        UserPrincipal principal = new UserPrincipal(local.id(), local.email(), local.fullName(), role,
+                identity.sessionId());
+        var authentication = new UsernamePasswordAuthenticationToken(
+                principal, null, List.of(new SimpleGrantedAuthority("ROLE_" + role)));
+        authentication.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
+        SecurityContextHolder.getContext().setAuthentication(authentication);
+        return SupabaseOutcome.AUTHENTICATED;
+    }
+
+    private static String bearerToken(HttpServletRequest request) {
+        String header = request.getHeader("Authorization");
+        if (header != null && header.startsWith("Bearer ")) {
+            String token = header.substring(7).trim();
+            return token.isEmpty() ? null : token;
+        }
+        return null;
+    }
+
+    private void writeBannedResponse(HttpServletResponse response) throws IOException {
+        if (response.isCommitted()) {
+            return;
+        }
+        response.setStatus(HttpServletResponse.SC_FORBIDDEN);
+        response.setContentType("application/json;charset=UTF-8");
+        response.getWriter().write("{\"error\":\"Esta conta está bloqueada. Contacte o suporte.\"}");
+    }
+
+    private void authenticateLegacy(HttpServletRequest request, Claims claims) {
         String email = claims.getSubject();
         String uid = claims.get("uid", String.class);
         String name = claims.get("name", String.class);

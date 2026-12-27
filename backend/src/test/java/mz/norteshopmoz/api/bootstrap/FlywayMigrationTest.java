@@ -38,7 +38,10 @@ class FlywayMigrationTest {
     static final PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine")
             .withDatabaseName("norteshopmoz_migration")
             .withUsername("test")
-            .withPassword("test");
+            .withPassword("test")
+            // Emula o schema auth do Supabase (auth.users mínimo) para a V15
+            // instalar e testar os triggers de sincronização.
+            .withInitScript("supabase-auth-init.sql");
 
     @Container
     static final GenericContainer<?> redis = new GenericContainer<>("redis:7-alpine")
@@ -82,10 +85,11 @@ class FlywayMigrationTest {
             // A lista é deliberadamente explícita: crescer o schema obriga a
             // passar por aqui e a confirmar que a migração nova foi mesmo
             // aplicada (e que nenhuma foi saltada por um baseline).
-            // Versões atuais: V1 a V14 (V14 adiciona neighborhood/reference).
+            // Versões atuais: V1 a V17 (V15 Supabase Auth, V16 taxonomia base,
+            // V17 hierarquia de 3 níveis + coleções dinâmicas; V18 limpa emojis).
             assertThat(applied)
                     .as("num schema vazio o Flyway aplica todas as migrações, sem baseline")
-                    .containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14");
+                    .containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18");
             assertThat(allSucceeded).isTrue();
             assertThat(applied).doesNotContain("0");
 
@@ -130,11 +134,57 @@ class FlywayMigrationTest {
             assertThat(columnExists(conn, "orders", "reference")).isTrue();
             assertThat(columnExists(conn, "address_book_entries", "neighborhood")).isTrue();
             assertThat(columnExists(conn, "address_book_entries", "reference")).isTrue();
+
+            // A V15 tornou password_hash opcional (contas Supabase não têm
+            // password local) e instalou os triggers sobre auth.users.
+            assertThat(columnNullable(conn, "users", "password_hash")).isTrue();
+            assertThat(triggerExists(conn, "auth", "users", "on_auth_user_created")).isTrue();
+            assertThat(triggerExists(conn, "auth", "users", "on_auth_user_updated")).isTrue();
+
+            // A V17 criou a hierarquia de 3 níveis nas categorias.
+            assertThat(columnExists(conn, "categories", "parent_slug")).isTrue();
+            assertThat(columnExists(conn, "categories", "level")).isTrue();
+            assertThat(columnExists(conn, "categories", "display_order")).isTrue();
+            assertThat(columnExists(conn, "categories", "active")).isTrue();
+            assertThat(indexExists(conn, "ix_categories_parent_order")).isTrue();
+            assertThat(foreignKeyOn(conn, "categories", "parent_slug")).isTrue();
         }
 
         // O contexto arrancou com ddl-auto=validate (senão o teste nem corria) e
         // o DataSeeder semeou o catálogo sobre o schema migrado.
         assertThat(productRepository.count()).isGreaterThan(0);
+    }
+
+    @Test
+    void triggerSincronizaContaSupabaseComUtilizadorLocal() throws Exception {
+        java.util.UUID authId = java.util.UUID.randomUUID();
+        String email = "sb-" + authId + "@example.com";
+        try (Connection conn = dataSource.getConnection()) {
+            try (PreparedStatement ps = conn.prepareStatement(
+                    "insert into auth.users (id, email, raw_user_meta_data, raw_app_meta_data, email_confirmed_at) "
+                            + "values (?::uuid, ?, ?::jsonb, ?::jsonb, now())")) {
+                ps.setString(1, authId.toString());
+                ps.setString(2, email);
+                ps.setString(3, "{\"full_name\":\"Cliente Supabase\",\"avatar_url\":\"https://img.example/a.png\"}");
+                ps.setString(4, "{\"provider\":\"google\"}");
+                ps.executeUpdate();
+            }
+            try (PreparedStatement ps = conn.prepareStatement(
+                    "select id, full_name, role, password_hash, auth_provider, email_verified, avatar "
+                            + "from users where email = ?")) {
+                ps.setString(1, email);
+                try (ResultSet rs = ps.executeQuery()) {
+                    assertThat(rs.next()).as("o trigger criou a linha local").isTrue();
+                    assertThat(rs.getString("id")).isEqualTo(authId.toString());
+                    assertThat(rs.getString("full_name")).isEqualTo("Cliente Supabase");
+                    assertThat(rs.getString("role")).isEqualTo("CUSTOMER");
+                    assertThat(rs.getString("password_hash")).isNull();
+                    assertThat(rs.getString("auth_provider")).isEqualTo("GOOGLE");
+                    assertThat(rs.getBoolean("email_verified")).isTrue();
+                    assertThat(rs.getString("avatar")).isEqualTo("https://img.example/a.png");
+                }
+            }
+        }
     }
 
     private static boolean tableExists(Connection conn, String table) throws Exception {
@@ -162,6 +212,32 @@ class FlywayMigrationTest {
                 "select 1 from information_schema.columns where table_schema = 'public' and table_name = ? and column_name = ?")) {
             ps.setString(1, table);
             ps.setString(2, column);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next();
+            }
+        }
+    }
+
+    private static boolean columnNullable(Connection conn, String table, String column) throws Exception {
+        try (PreparedStatement ps = conn.prepareStatement(
+                "select is_nullable from information_schema.columns where table_schema = 'public' "
+                        + "and table_name = ? and column_name = ?")) {
+            ps.setString(1, table);
+            ps.setString(2, column);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() && "YES".equalsIgnoreCase(rs.getString(1));
+            }
+        }
+    }
+
+    private static boolean triggerExists(Connection conn, String schema, String table, String trigger)
+            throws Exception {
+        try (PreparedStatement ps = conn.prepareStatement(
+                "select 1 from information_schema.triggers where trigger_schema = ? "
+                        + "and event_object_table = ? and trigger_name = ?")) {
+            ps.setString(1, schema);
+            ps.setString(2, table);
+            ps.setString(3, trigger);
             try (ResultSet rs = ps.executeQuery()) {
                 return rs.next();
             }

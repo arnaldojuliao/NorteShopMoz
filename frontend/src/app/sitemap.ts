@@ -1,6 +1,7 @@
 import type { MetadataRoute } from "next";
 import { repo } from "@/lib/repo";
 import { site } from "@/config/site";
+import { categoryHref, flattenCategoryTree } from "@/lib/categories";
 
 
 
@@ -20,12 +21,12 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     { url: `${site.url}/privacidade`, changeFrequency: "yearly", priority: 0.2 },
   ];
 
-  const [categories, products] = await Promise.all([repo.getCategories(), repo.getProducts()]);
+  const [categoryTree, products] = await Promise.all([repo.getCategoryTree(), repo.getProducts()]);
 
-  const categoryRoutes = categories.map((c) => ({
-    url: `${site.url}/categoria/${c.slug}`,
+  const categoryRoutes = flattenCategoryTree(categoryTree).map((c) => ({
+    url: `${site.url}${categoryHref(c)}`,
     changeFrequency: "daily" as const,
-    priority: 0.7,
+    priority: c.level === 1 ? 0.7 : 0.6,
   }));
 
   const productRoutes = products.map((p) => ({

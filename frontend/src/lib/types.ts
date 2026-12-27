@@ -5,7 +5,7 @@
    ponto de troca entre dados locais e a API real.
    ──────────────────────────────────────────────────────────────── */
 
-export type Badge = "NOVO" | "OFERTA" | "MAIS VENDIDO" | "DESTAQUE";
+export type Badge = "NOVO" | "OFERTA" | "MAIS VENDIDO" | "DESTAQUE" | "TENDÊNCIA";
 
 export interface VariantOption {
   name: string;
@@ -43,6 +43,8 @@ export interface Product {
   bestseller?: boolean;
   isNew?: boolean;
   dealOfDay?: boolean;
+  /** Tendência (vendas/visitas a subir) — também aceite via selo/tag. */
+  trending?: boolean;
   variants?: ProductVariant[];
   deliveryDays: [number, number];
   freeShipping?: boolean;
@@ -55,12 +57,41 @@ export interface Product {
   createdAt?: string;
 }
 
+export interface CategoryRef {
+  slug: string;
+  name: string;
+}
+
 export interface Category {
+  /** UUID público (quando devolvido pela API). */
+  id?: string;
   slug: string;
   name: string;
   emoji: string;
   image: string;
   description: string;
+  parentSlug?: string | null;
+  level?: number;
+  displayOrder?: number;
+  active?: boolean;
+  featured?: boolean;
+  collection?: boolean;
+  productCount?: number;
+  createdAt?: string;
+  updatedAt?: string;
+  /** Caminho da raiz até à categoria (breadcrumbs). */
+  path?: CategoryRef[];
+  children?: Category[];
+  leaf?: boolean;
+}
+
+export interface CategoryProductsPage {
+  items: Product[];
+  page: number;
+  size: number;
+  totalItems: number;
+  totalPages: number;
+  hasNext: boolean;
 }
 
 export interface Review {
