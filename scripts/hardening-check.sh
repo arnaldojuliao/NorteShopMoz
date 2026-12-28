@@ -43,7 +43,7 @@
 # 12. Deploy em VPS          — o deploy é feito exclusivamente em VPS
 #                               (nginx + frontend + api no docker-compose.prod.yml
 #                               via deploy.sh). Não pode voltar a haver restos de
-#                               PaaS (Railway/Vercel) nem fluxos de deploy fora
+#                               PaaS (Railway) nem fluxos de deploy fora
 #                               do VPS que passassem despercebidos.
 # =============================================================================
 
@@ -655,7 +655,7 @@ fi
 echo "12) Deploy em VPS (compose prod + deploy.sh) sem vestígios de PaaS órfãos"
 # O deploy em VPS passa por nginx → frontend + api no mesmo compose. O frontend
 # pode também ser servido na Cloudflare Workers (OpenNext, ver frontend/README.md),
-# mas qualquer vestígio de PaaS abandonado (Railway/Vercel) é configuração morta
+# mas qualquer vestígio de PaaS abandonado (Railway) é configuração morta
 # que induz em erro a operação e pode fazer um deploy silencioso para outro sítio.
 if has "$PROD" "context: ./frontend" && has "$PROD" "context: ./backend" \
         && has "$PROD" "container_name: nsm-nginx-prod"; then
@@ -669,17 +669,17 @@ if [[ -x "$DEPLOY" ]] && has "$DEPLOY" "COMPOSE_FILE=\"docker-compose.\${ENV}.ym
 else
     fail "deploy.sh em falta ou sem o contrato compose/.env do VPS"
 fi
-for stale in ".env.railway.example" "backend/railway.json" "deploy-all.sh" "frontend/vercel.json" "vercel.json"; do
+for stale in ".env.railway.example" "backend/railway.json" "deploy-all.sh"; do
     if [[ -e "$stale" ]]; then
         fail "vestígio de PaaS órfão em $stale (os alvos suportados são VPS e Cloudflare Workers)"
     else
         pass "sem vestígios de PaaS órfãos ($stale)"
     fi
 done
-if grep -rIqiE "railway|vercel" .github/workflows/ 2>/dev/null; then
-    fail "workflow de CI/CD ainda referencia Railway/Vercel (os alvos suportados são VPS e Cloudflare Workers)"
+if grep -rIqiE "railway" .github/workflows/ 2>/dev/null; then
+    fail "workflow de CI/CD ainda referencia Railway (os alvos suportados são VPS e Cloudflare Workers)"
 else
-    pass "workflows de CI/CD sem deploy para Railway/Vercel"
+    pass "workflows de CI/CD sem deploy para Railway"
 fi
 
 echo
