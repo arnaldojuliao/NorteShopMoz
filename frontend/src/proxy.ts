@@ -67,9 +67,16 @@ export function proxy(request: NextRequest) {
   // forjar) e o rate limit passa a usar o IP do proxy. O header é sobrescrito
   // aqui, por isso um valor enviado pelo browser nunca chega à API.
   if (pathname.startsWith("/api") || pathname.startsWith("/uploads")) {
-    const secret = process.env.API_PROXY_SECRET;
-    if (!secret) return NextResponse.next();
     const headers = new Headers(request.headers);
+    // O browser envia `Origin` no POST/PUT/PATCH mesmo em pedidos same-origin.
+    // O backend valida CORS contra CORS_ALLOWED_ORIGINS (domínio principal) e
+    // recusava com 403 "Invalid CORS request" quando a loja era servida no
+    // domínio *.workers.dev. Aqui o pedido é do próprio Worker (server-to-server,
+    // já autenticado pelo browser na mesma origem), por isso o Origin do browser
+    // não deve chegar ao backend — sem Origin o Spring não aplica CORS.
+    headers.delete("origin");
+    const secret = process.env.API_PROXY_SECRET;
+    if (!secret) return NextResponse.next({ request: { headers } });
     headers.set("x-proxy-token", secret);
     // Na Cloudflare o IP real do visitante chega em CF-Connecting-IP (o browser
     // não o consegue forjar). Encaminha-se como X-Real-IP/X-Forwarded-For para

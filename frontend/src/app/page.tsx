@@ -11,6 +11,12 @@ import { selectFlashDeals } from "@/lib/deals";
 /** Quantos produtos as ofertas relâmpago mostram (7 = uma linha no desktop). */
 const FLASH_DEALS_SIZE = 7;
 
+// A home busca o catálogo à API em cada pedido: no deploy Cloudflare o cache
+// de páginas pré-geradas não é revalidado em runtime e uma home gerada no build
+// com a API indisponível (ou vazia) ficava com «Sem produtos» — sem imagens de
+// produtos — até ao deploy seguinte.
+export const dynamic = "force-dynamic";
+
 export const metadata: Metadata = {
   alternates: { canonical: "/" },
 };

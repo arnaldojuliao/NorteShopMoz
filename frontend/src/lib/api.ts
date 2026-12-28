@@ -62,8 +62,12 @@ export function apiBaseUrl(): string {
   return apiBases()[0];
 }
 
-const REQUEST_TIMEOUT_MS = 4_000;
+/** Durante o `next build` (pré-geração) a API pode estar mais lenta: mais tempo e retry. */
+const IS_BUILD = process.env.NEXT_PHASE === "phase-production-build";
+const REQUEST_TIMEOUT_MS = IS_BUILD ? 20_000 : 4_000;
 const CACHE_TTL_MS = 60_000;
+/** No build, o catálogo é reutilizado por centenas de páginas — cache mais longo. */
+const BUILD_CACHE_TTL_MS = 10 * 60_000;
 /** Janela de indisponibilidade após uma falha (evita timeouts em cascata). */
 const DOWN_WINDOW_MS = 30_000;
 
@@ -307,17 +311,22 @@ async function fetchApi(
   const bases = allowFallback ? apiBases() : [apiBaseUrl()];
   for (let i = 0; i < bases.length; i += 1) {
     const isLast = i === bases.length - 1;
+    // No build, um timeout pontual da API não deve falhar o deploy inteiro:
+    // tenta mais uma vez antes de passar à base seguinte/desistir.
+    const maxAttempts = IS_BUILD ? 2 : 1;
+    for (let attemptNo = 1; attemptNo <= maxAttempts; attemptNo += 1) {
     try {
       const res = await attempt(bases[i]);
       // 404/5xx de uma base não-final pode ser um host morto a responder com o
       // envelope de um proxy/edge (ex.: "Application not found", HTTP 404) e não
       // o backend. Só a última base responde de forma autoritária; antes disso
       // tenta-se a seguinte (o produto pode existir no backend vivo).
-      if (!isLast && (res.status === 404 || res.status >= 500)) continue;
-      return res;
-    } catch (err) {
-      // Falha de rede/timeout: tenta a base seguinte; na última, propaga.
-      if (isLast) throw err;
+        if (!isLast && (res.status === 404 || res.status >= 500)) break;
+        return res;
+      } catch (err) {
+        // Falha de rede/timeout: nova tentativa no build; na última tentativa/base, propaga.
+        if (isLast && attemptNo === maxAttempts) throw err;
+      }
     }
   }
   throw new Error("API indisponível");
@@ -357,7 +366,7 @@ export async function apiGet<T>(
     if (hit && hit.expires > Date.now()) return hit.value as T;
   }
 
-  if (Date.now() < apiDownUntil && !isDownWindowExempt(path)) {
+  if (!IS_BUILD && Date.now() < apiDownUntil && !isDownWindowExempt(path)) {
     throw new Error("API indisponível (janela de espera)");
   }
 
@@ -401,18 +410,21 @@ export async function apiGet<T>(
     const json = (await res.json()) as T;
     captureCsrfToken(json);
     if (!bypassCache) {
-      memoryCache.set(path, { value: json, expires: Date.now() + ttlMs });
+      const effectiveTtl = IS_BUILD ? Math.max(ttlMs, BUILD_CACHE_TTL_MS) : ttlMs;
+      memoryCache.set(path, { value: json, expires: Date.now() + effectiveTtl });
     }
     return json;
   } catch (err) {
     // Sem resposta HTTP → rede/timeout: o backend nunca viu o pedido. Um 404
     // legítimo (produto inexistente) NÃO desliga a API; um 5xx desliga, porque
-    // também provoca o fallback local silencioso.
+    // também provoca o fallback local silencioso. Durante o build não se ativa a
+    // janela de indisponibilidade: uma falha pontual não deve congelar as
+    // páginas seguintes (e o build deve falhar de forma clara se a API estiver em baixo).
     if (httpStatus === null) {
-      markApiDown();
+      if (!IS_BUILD) markApiDown();
       throw new ApiError(503, API_UNREACHABLE_MESSAGE);
     }
-    if (httpStatus >= 500) markApiDown();
+    if (httpStatus >= 500 && !IS_BUILD) markApiDown();
     throw err;
   }
 }
