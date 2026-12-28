@@ -23,7 +23,11 @@ import { isSupabaseAuthEnabled } from "@/lib/supabase/env";
 
 // `envOr` (e não `??`) porque um build arg ausente produz string vazia: com
 // `API_BASE = ""` o `fetch` do Node rejeita o URL relativo e o SSR/SSG falha.
-export const API_BASE = envOr(process.env.NEXT_PUBLIC_API_BASE_URL, "http://localhost:8080").replace(/\/+$/, "");
+// Em produção sem a variável, o fallback é same-origin (`""` → `/api/...`),
+// nunca `localhost:8080` — um build da Cloudflare sem build vars não pode
+// apontar o browser para a máquina do developer.
+const FALLBACK_API_BASE = process.env.NODE_ENV === "production" ? "" : "http://localhost:8080";
+export const API_BASE = envOr(process.env.NEXT_PUBLIC_API_BASE_URL, FALLBACK_API_BASE).replace(/\/+$/, "");
 
 /**
  * URL da API usada pelas chamadas que correm no SERVIDOR (route handlers do Next,

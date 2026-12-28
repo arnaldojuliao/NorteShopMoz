@@ -3,12 +3,25 @@ import type { NextConfig } from "next";
 import { envOr } from "./src/lib/env";
 
 // `envOr` porque um build arg ausente chega como string vazia (não undefined).
-const API_BASE = envOr(process.env.NEXT_PUBLIC_API_BASE_URL, "http://localhost:8080");
+// Em produção o fallback é same-origin; em dev, o backend local.
+const API_BASE = envOr(
+  process.env.NEXT_PUBLIC_API_BASE_URL,
+  process.env.NODE_ENV === "production" ? "/" : "http://localhost:8080",
+);
+
+// Workers Builds (Git) define WORKERS_CI=1. Mesmo que o comando de build seja
+// `npm run build` em vez de `npm run cf:build` (ou faltem build vars), o proxy
+// same-origin tem de apontar para a API pública e não ficar vazio.
+const IS_CF_WORKERS_BUILD =
+  process.env.WORKERS_CI === "1" || process.env.CF_PAGES === "1";
 
 // Destino do proxy same-origin (/api e /uploads), quando configurado.
 // No deploy em VPS o browser fala com a mesma origem (nginx) e define-se
 // NEXT_PUBLIC_API_BASE_URL; isto continua disponível para proxies/CDN externos.
-const API_PROXY_TARGET = envOr(process.env.API_PROXY_TARGET, "").replace(/\/+$/, "");
+const API_PROXY_TARGET = envOr(
+  process.env.API_PROXY_TARGET,
+  IS_CF_WORKERS_BUILD ? "https://norteshopmoz-api.duckdns.org" : "",
+).replace(/\/+$/, "");
 
 const remotePatterns: NonNullable<NextConfig["images"]>["remotePatterns"] = [
   { protocol: "https", hostname: "images.unsplash.com" },

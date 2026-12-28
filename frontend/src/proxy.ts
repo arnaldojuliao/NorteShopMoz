@@ -76,8 +76,7 @@ export function proxy(request: NextRequest) {
     // não deve chegar ao backend — sem Origin o Spring não aplica CORS.
     headers.delete("origin");
     const secret = process.env.API_PROXY_SECRET;
-    if (!secret) return NextResponse.next({ request: { headers } });
-    headers.set("x-proxy-token", secret);
+    if (secret) headers.set("x-proxy-token", secret);
     // Na Cloudflare o IP real do visitante chega em CF-Connecting-IP (o browser
     // não o consegue forjar). Encaminha-se como X-Real-IP/X-Forwarded-For para
     // o backend aplicar rate limit/lockout por cliente também atrás do Worker.
@@ -90,6 +89,17 @@ export function proxy(request: NextRequest) {
         headers.set("x-real-ip", cfIp);
         headers.set("x-forwarded-for", cfIp);
       }
+    }
+    // Rewrite em runtime para o backend: mesmo que o build não tenha gerado os
+    // rewrites de next.config (ex.: Workers Builds sem API_PROXY_TARGET), /api e
+    // /uploads continuam a funcionar em same-origin. Usa a var de runtime do
+    // Worker (wrangler.jsonc → vars.API_PROXY_TARGET).
+    const proxyTarget = process.env.API_PROXY_TARGET?.trim().replace(/\/+$/, "");
+    if (proxyTarget) {
+      return NextResponse.rewrite(
+        new URL(`${proxyTarget}${pathname}${request.nextUrl.search}`),
+        { request: { headers } },
+      );
     }
     return NextResponse.next({ request: { headers } });
   }
