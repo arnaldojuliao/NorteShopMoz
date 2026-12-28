@@ -27,7 +27,15 @@ import { isSupabaseAuthEnabled } from "@/lib/supabase/env";
 // nunca `localhost:8080` — um build da Cloudflare sem build vars não pode
 // apontar o browser para a máquina do developer.
 const FALLBACK_API_BASE = process.env.NODE_ENV === "production" ? "" : "http://localhost:8080";
-export const API_BASE = envOr(process.env.NEXT_PUBLIC_API_BASE_URL, FALLBACK_API_BASE).replace(/\/+$/, "");
+const configuredApiBase = envOr(process.env.NEXT_PUBLIC_API_BASE_URL, FALLBACK_API_BASE);
+// Em produção, um build var antigo com localhost/127.0.0.1 nunca pode ir para
+// o bundle: ignorar e usar same-origin (o proxy do Worker encaminha /api).
+export const API_BASE = (
+  process.env.NODE_ENV === "production" &&
+  /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(configuredApiBase.trim())
+    ? ""
+    : configuredApiBase
+).replace(/\/+$/, "");
 
 /**
  * URL da API usada pelas chamadas que correm no SERVIDOR (route handlers do Next,
