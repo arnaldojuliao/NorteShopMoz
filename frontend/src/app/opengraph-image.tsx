@@ -1,14 +1,11 @@
 import { ImageResponse } from "next/og";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 
-const fontData = readFileSync(
-  join(process.cwd(), "node_modules/next/dist/compiled/@vercel/og/Geist-Regular.ttf")
-);
-// Logo real (versão de 512px) embutido como data URI — a marca aparece no
-// preview sem carregar o master de 1,3 MB.
-const logoData = readFileSync(join(process.cwd(), "public/logo-512.png"));
-const LOGO_URI = `data:image/png;base64,${logoData.toString("base64")}`;
+import { OG_LOGO_DATA_URI } from "./og-logo";
+
+// Logótipo real (PNG 128px otimizado) embutido como data URI — a marca aparece
+// no preview sem ler ficheiros com `node:fs` (indisponível no Workers) nem
+// carregar o master de 1,3 MB. A fonte Geist por omissão do ImageResponse já é
+// a mesma usada antes via `readFileSync`.
 
 export const alt =
   "NorteShopMoz — Compras simples, seguras e acessíveis em Moçambique";
@@ -29,12 +26,11 @@ export default function OpengraphImage() {
           background:
             "linear-gradient(135deg, #0b1030 0%, #15215e 55%, #1f46e6 130%)",
           color: "#ffffff",
-          fontFamily: "Geist",
         }}
       >
         {/* topo: marca */}
         <div style={{ display: "flex", alignItems: "center", gap: 16 }}>
-          <img src={LOGO_URI} width={64} height={64} alt="" style={{ borderRadius: 18 }} />
+          <img src={OG_LOGO_DATA_URI} width={64} height={64} alt="" style={{ borderRadius: 18 }} />
           <div style={{ display: "flex", flexDirection: "column" }}>
             <span style={{ fontSize: 34, fontWeight: 700, letterSpacing: -1 }}>
               NorteShopMoz
@@ -90,7 +86,6 @@ export default function OpengraphImage() {
     ),
     {
       ...size,
-      fonts: [{ name: "Geist", data: fontData, weight: 400 }],
     }
   );
 }

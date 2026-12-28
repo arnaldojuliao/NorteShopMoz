@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { forwardedAuthHeaders } from "@/lib/api";
 import { repo } from "@/lib/repo";
 
 /**
@@ -7,10 +8,13 @@ import { repo } from "@/lib/repo";
  * (repo.getProducts) e conta localmente — antes fazia um pedido de produtos por
  * categoria (N+1).
  */
-export async function GET() {
+export async function GET(request: Request) {
+  // Encaminha X-Proxy-Token/IP real/sessão para o backend (rate limit por
+  // cliente atrás do Worker — ver src/app/api/products/route.ts).
+  const headers = forwardedAuthHeaders(request);
   const [categories, products] = await Promise.all([
-    repo.getCategories(),
-    repo.getProducts(),
+    repo.getCategories(headers),
+    repo.getProducts({}, headers),
   ]);
 
   const counts = new Map<string, number>();

@@ -1,3 +1,4 @@
+import { initOpenNextCloudflareForDev } from "@opennextjs/cloudflare";
 import type { NextConfig } from "next";
 import { envOr } from "./src/lib/env";
 
@@ -61,3 +62,11 @@ const nextConfig: NextConfig = {
 };
 
 export default nextConfig;
+
+// Necessário para `next dev` integrar com os bindings locais do Cloudflare
+// (Wrangler). Só em desenvolvimento: noutros comandos (`next build`,
+// `next typegen`, `next info`) não é preciso e chegou a deixar processos
+// pendurados em versões anteriores do OpenNext.
+if (process.env.NODE_ENV === "development") {
+  initOpenNextCloudflareForDev();
+}

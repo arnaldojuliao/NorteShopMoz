@@ -177,9 +177,14 @@ export const repo = {
     }
   },
 
-  async getCategories(): Promise<Category[]> {
+  async getCategories(headers?: Record<string, string>): Promise<Category[]> {
     try {
-      const { data } = await apiGet<ApiEnvelope<Category[]>>("/api/categories");
+      const { data } = await apiGet<ApiEnvelope<Category[]>>(
+        "/api/categories",
+        undefined,
+        false,
+        headers,
+      );
       return data.filter((c) => !isTestCategory(c.slug));
     } catch {
       return demoDataEnabled ? localCategories : [];
@@ -282,9 +287,17 @@ export const repo = {
     }
   },
 
-  async getProducts(query: ProductQuery = {}): Promise<Product[]> {
+  async getProducts(
+    query: ProductQuery = {},
+    headers?: Record<string, string>,
+  ): Promise<Product[]> {
     try {
-      const { data } = await apiGet<ApiEnvelope<Product[]>>(productsPath(query));
+      const { data } = await apiGet<ApiEnvelope<Product[]>>(
+        productsPath(query),
+        undefined,
+        false,
+        headers,
+      );
       let list = data.filter((p) => !isTestProduct(p));
       // Os produtos de teste da base de dados de desenvolvimento são ocultados
       // DEPOIS de o backend cortar pelo `limit`: como agora a ordem é do mais
@@ -294,6 +307,9 @@ export const repo = {
       if (query.limit && list.length < query.limit) {
         const all = await apiGet<ApiEnvelope<Product[]>>(
           productsPath({ ...query, limit: undefined }),
+          undefined,
+          false,
+          headers,
         );
         list = all.data.filter((p) => !isTestProduct(p));
       }
@@ -309,11 +325,16 @@ export const repo = {
     }
   },
 
-  async getProduct(slug: string): Promise<Product | undefined> {
+  async getProduct(
+    slug: string,
+    headers?: Record<string, string>,
+  ): Promise<Product | undefined> {
     try {
       const { data } = await apiGet<ApiEnvelope<Product>>(
         `/api/products/${encodeURIComponent(slug)}`,
         5 * 60_000, // TTL maior para o detalhe (estável)
+        false,
+        headers,
       );
       // Um produto de teste não tem página na loja (404), tal como um slug inválido.
       return isTestProduct(data) ? undefined : data;

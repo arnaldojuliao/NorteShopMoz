@@ -652,10 +652,11 @@ else
     fail "snippet não montado: o 'include' deixa o nginx sem arrancar"
 fi
 
-echo "12) Deploy exclusivamente em VPS (compose prod + deploy.sh)"
-# O deploy passa por nginx → frontend + api no mesmo compose; qualquer
-# vestígio de PaaS (Railway/Vercel) é configuração morta que induz em erro a
-# operação e pode fazer um deploy silencioso para outro sítio.
+echo "12) Deploy em VPS (compose prod + deploy.sh) sem vestígios de PaaS órfãos"
+# O deploy em VPS passa por nginx → frontend + api no mesmo compose. O frontend
+# pode também ser servido na Cloudflare Workers (OpenNext, ver frontend/README.md),
+# mas qualquer vestígio de PaaS abandonado (Railway/Vercel) é configuração morta
+# que induz em erro a operação e pode fazer um deploy silencioso para outro sítio.
 if has "$PROD" "context: ./frontend" && has "$PROD" "context: ./backend" \
         && has "$PROD" "container_name: nsm-nginx-prod"; then
     pass "compose de produção constrói frontend + api e serve-os pelo nginx no VPS"
@@ -670,15 +671,15 @@ else
 fi
 for stale in ".env.railway.example" "backend/railway.json" "deploy-all.sh" "frontend/vercel.json" "vercel.json"; do
     if [[ -e "$stale" ]]; then
-        fail "vestígio de PaaS em $stale (o deploy é exclusivamente na VPS)"
+        fail "vestígio de PaaS órfão em $stale (os alvos suportados são VPS e Cloudflare Workers)"
     else
-        pass "sem vestígios de PaaS ($stale)"
+        pass "sem vestígios de PaaS órfãos ($stale)"
     fi
 done
 if grep -rIqiE "railway|vercel" .github/workflows/ 2>/dev/null; then
-    fail "workflow de CI/CD ainda referencia Railway/Vercel (o deploy é na VPS)"
+    fail "workflow de CI/CD ainda referencia Railway/Vercel (os alvos suportados são VPS e Cloudflare Workers)"
 else
-    pass "workflows de CI/CD sem deploy para PaaS"
+    pass "workflows de CI/CD sem deploy para Railway/Vercel"
 fi
 
 echo

@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import type { Product } from "@/lib/types";
-import { apiGet } from "@/lib/api";
+import { apiGet, forwardedAuthHeaders } from "@/lib/api";
 import { productsPath, isTestProduct, repo, type ProductQuery } from "@/lib/repo";
 
 /**
@@ -24,9 +24,21 @@ export async function GET(request: NextRequest) {
     limit: sp.get("limit") ? Number(sp.get("limit")) : undefined,
   };
 
+  // Encaminha os cabeçalhos de confiança do proxy (X-Proxy-Token + IP real) e
+  // a sessão para o backend: no Cloudflare o IP de saída do Worker é público e
+  // partilhado, pelo que sem o IP real do cliente o rate limit por IP apanhava
+  // todos os visitantes no mesmo bucket. Também deixa o backend identificar a
+  // conta em sessão e usar o bucket por utilizador.
+  const headers = forwardedAuthHeaders(request);
+
   try {
     // Contrato exato do backend (meta.total = total de correspondências, mesmo com limit)
-    const envelope = await apiGet<{ data: Product[]; meta?: { total?: number } }>(productsPath(query));
+    const envelope = await apiGet<{ data: Product[]; meta?: { total?: number } }>(
+      productsPath(query),
+      undefined,
+      false,
+      headers,
+    );
     // Mesmo filtro de dados de teste do repo — este endpoint é público.
     let data = envelope.data.filter((p) => !isTestProduct(p));
     // O corte do backend pode ser gasto em produtos ocultos (a ordem é do mais
@@ -35,6 +47,9 @@ export async function GET(request: NextRequest) {
     if (query.limit && data.length < query.limit) {
       const all = await apiGet<{ data: Product[]; meta?: { total?: number } }>(
         productsPath({ ...query, limit: undefined }),
+        undefined,
+        false,
+        headers,
       );
       data = all.data.filter((p) => !isTestProduct(p));
       if (data.length > query.limit) data = data.slice(0, query.limit);

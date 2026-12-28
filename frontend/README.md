@@ -26,6 +26,11 @@ npm run start      # servidor de produção
 npm run lint       # ESLint
 npm test           # Vitest (unitários em src/lib/*.test.ts)
 npm run test:e2e   # Playwright (precisa do backend a correr — ver "Testes")
+
+# Cloudflare Workers (OpenNext) — ver secção própria abaixo
+npm run cf:build   # build para Workers (.open-next/)
+npm run cf:preview # build + pré-visualização local no workerd (http://localhost:8787)
+npm run cf:deploy  # build + deploy para a Cloudflare
 ```
 
 ## O que está implementado
@@ -207,6 +212,137 @@ REST é ainda validado de ponta a ponta pelo `backend/scripts/validate-api.mjs`
 (**115 verificações** — catálogo, auth, pedidos, pagamentos, avaliações,
 moderação, cupões, cancelamento, newsletter e endereços) contra a API a correr
 em `http://localhost:8081` (ver README do backend).
+
+<a id="cloudflare-workers"></a>
+## ☁️ Deploy na Cloudflare Workers (OpenNext)
+
+O frontend é convertido num Worker da Cloudflare com `@opennextjs/cloudflare`
+(`wrangler.jsonc` + `open-next.config.ts`). O deploy em VPS/Docker
+(`output: "standalone"`) mantém-se intacto.
+
+Arquitetura:
+
+- O Worker serve as páginas Next (SSG/SSR), as API routes internas e os
+  assets estáticos (`.open-next/assets`).
+- O browser usa `NEXT_PUBLIC_API_BASE_URL=/`: `/api/*` e `/uploads/*` são
+  reescritos no mesmo domínio para o backend (`API_PROXY_TARGET`, por omissão
+  `https://norteshopmoz-api.duckdns.org`). Os cookies HttpOnly
+  (`SameSite=Strict`/`Lax`) e o CSRF continuam first-party — **não** aponte
+  `NEXT_PUBLIC_API_BASE_URL` diretamente para o domínio do backend.
+- SSR/route handlers no servidor chamam `API_PROXY_TARGET` diretamente (não
+  dependem do domínio público). A API na VPS, o Supabase e o Upstash não mudam.
+- **Configuração atual (sem R2/DO)**: o cache das páginas pré-geradas usa os
+  Workers Static Assets (`staticAssetsIncrementalCache`, somente leitura). Não
+  é preciso ativar R2 nem criar buckets; as páginas pré-geradas são atualizadas
+  a cada novo build/deploy. O `next/image` usa o binding `IMAGES` (Cloudflare
+  Images, 5 000 transformações/mês grátis). Para ISR/revalidação automática em
+  runtime, ver a nota de upgrade opcional no fim desta secção.
+
+### Pré-requisitos
+
+- Conta Cloudflare; `npx wrangler login` para deploy local (ou
+  `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID`).
+- **Plano Workers Free funciona**, mas tem o limite de CPU de 10 ms por
+  invocação — renderização SSR mais pesada (checkout, admin, catálogo dinâmico)
+  pode devolver erro 1102. Para produção fiável recomenda-se **Workers Paid
+  (US$5/mês)**; o plano Free serve para testar/páginas em cache.
+
+### Variáveis
+
+**Build time** (Workers Builds → *Build variables and secrets*, ou exportadas na
+shell antes de `npm run cf:build`):
+
+| Variável | Valor |
+| --- | --- |
+| `NEXT_PUBLIC_SITE_URL` | URL canónica da loja (ex.: `https://loja.exemplo.mz`) — usada em SEO, sitemap, JSON-LD e redirects do Supabase. O default `https://norteshopmoz.com` é só placeholder. |
+| `NEXT_PUBLIC_API_BASE_URL` | `/` (same-origin; default do script) |
+| `API_PROXY_TARGET` | `https://norteshopmoz-api.duckdns.org` (default do script e do `wrangler.jsonc`) |
+| `NEXT_PUBLIC_SUPABASE_URL` / `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Opcional; ambas ativam o Supabase Auth. Vazias = cookies/JWT legado |
+| `NEXT_PUBLIC_GOOGLE_CLIENT_ID`, `NEXT_PUBLIC_FACEBOOK_APP_ID`, `NEXT_PUBLIC_SUPPORT_*`, etc. | Opcionais (marca/contactos/login social), iguais ao `.env` |
+
+**Runtime** (Worker → Settings → Variables and Secrets): o `wrangler.jsonc`
+define `NEXT_PUBLIC_API_BASE_URL=/` e `API_PROXY_TARGET`; `keep_vars: true`
+preserva variáveis/segredos adicionados no painel (ex.: `NEXT_PUBLIC_SITE_URL`
+em runtime, Supabase). Se mudar `API_PROXY_TARGET`, mantenha também no build
+(o rewrite `/api`/`/uploads` é gerado no build a partir dessa variável).
+
+- `API_PROXY_SECRET` (segredo, opcional mas recomendado em produção): tem de
+  ser igual a `PROXY_TOKEN` no backend. Com ele o middleware envia
+  `X-Proxy-Token` nas chamadas proxy e reencaminha `CF-Connecting-IP` como
+  `X-Real-IP`/`X-Forwarded-For` (rate limit/lockout por cliente real). Definir
+  com `npx wrangler secret put API_PROXY_SECRET` ou no painel.
+- **Backend** (API na VPS): `CORS_ALLOWED_ORIGINS` inclui a origem pública da
+  loja (ex.: `https://loja.exemplo.mz`) — o proxy reencaminha o `Origin` do
+  browser e o Spring CORS valida-o; `APP_BASE_URL` com o mesmo domínio,
+  `APP_COOKIE_SECURE=true`, `APP_COOKIE_DOMAIN` vazio (cookies host-only) e,
+  se usar `API_PROXY_SECRET`, `PROXY_TOKEN=<mesmo valor>`.
+- **Rate limit no SSR**: as páginas/route handlers no Worker chamam a API
+  diretamente a partir dos IPs de saída da Cloudflare (bucket `safe`, por
+  omissão 2000/min por IP). Os route handlers do catálogo encaminham o IP real
+  do cliente via `CF-Connecting-IP` quando `API_PROXY_SECRET` está definido,
+  mas o SSR puro continua a partilhar os IPs de saída do Worker; se o tráfego
+  dinâmico for alto, aumente `RATE_LIMIT_SAFE_MAX` na API ou monitorize os 429.
+- **Nota Next 16**: o `src/proxy.ts` corre como *Node middleware*, que o
+  OpenNext classifica como experimental (funciona na pré-visualização, mas
+  acompanhe as notas de versão do `@opennextjs/cloudflare` ao atualizar).
+
+### Desenvolvimento e deploy
+
+```bash
+cp .dev.vars.example .dev.vars   # opcional (NEXTJS_ENV, API_PROXY_SECRET local)
+npm run cf:preview               # build + workerd/wrangler dev em http://localhost:8787
+npm run cf:build                 # apenas gera .open-next/
+npm run cf:deploy                # build + deploy (precisa de login/token)
+npm run cf:upload                # build + upload de versão (gradual deployment)
+```
+
+> A pré-visualização precisa de acesso de rede à API para testar
+> login/checkout e o proxy same-origin.
+
+Ver também `.env.cloudflare.example`.
+
+**Workers Builds (Git, recomendado para produção):**
+
+1. Cloudflare Dashboard → *Workers & Pages* → *Create* → importar o repositório
+   GitHub. Nome do Worker `norteshopmoz` (igual a `wrangler.jsonc`).
+2. *Settings → Build*:
+   - **Root directory**: `frontend`
+   - **Build command**: `npm run cf:build`
+   - **Deploy command**: `npx @opennextjs/cloudflare deploy`
+   - **Build variables and secrets**: `NEXT_PUBLIC_SITE_URL` (domínio real) e,
+     se aplicável, as restantes `NEXT_PUBLIC_*` (Supabase, login social...).
+3. *Settings → Variables and Secrets* (runtime): adicionar `NEXT_PUBLIC_SITE_URL`
+   (para Server Components/route handlers que a leiam em runtime) e o segredo
+   `API_PROXY_SECRET` (se usar `PROXY_TOKEN` no backend).
+4. *Settings → Domains & Routes* → adicionar o domínio personalizado (ex.:
+   `loja.exemplo.mz`); a Cloudflare gere DNS/TLS. No Supabase Auth, adicionar
+   `https://<domínio>/auth/callback**` às Redirect URLs se o Supabase estiver
+   ativo.
+5. Confirmar `https://<domínio>/api/...` (proxy same-origin), login/checkout
+   (cookies), `/sitemap.xml` e `/opengraph-image`.
+
+**Deploy local (CLI):**
+
+```bash
+cd frontend
+npx wrangler login
+NEXT_PUBLIC_SITE_URL=https://loja.exemplo.mz npm run cf:deploy
+```
+
+> **Upgrade opcional — revalidação ISR automática (R2 free tier):** criar o
+> bucket `norteshopmoz-next-cache`, adicionar ao `wrangler.jsonc` os bindings
+> `r2_buckets` (`NEXT_INC_CACHE_R2_BUCKET`), `durable_objects`
+> (`NEXT_CACHE_DO_QUEUE` → `DOQueueHandler`), `migrations` (`new_sqlite_classes`)
+> e `services` (`WORKER_SELF_REFERENCE` → `norteshopmoz`), e trocar
+> `open-next.config.ts` para `r2IncrementalCache` + `doQueue` (modelo descrito
+> na documentação do OpenNext e nos comentários do `wrangler.jsonc`).
+
+Notas:
+
+- O rebuild é obrigatório ao mudar qualquer `NEXT_PUBLIC_*` (são inlined no
+  bundle do browser).
+- O restante backend (Spring Boot, Supabase, Upstash) mantém-se na VPS; a
+  Cloudflare aloja apenas o frontend e faz proxy same-origin para a API.
 
 ## Estrutura
 

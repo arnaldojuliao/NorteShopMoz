@@ -1,8 +1,8 @@
 # NorteShopMoz - Frontend CI
 #
 # Lint, testes, build e análise de segurança do frontend. O deploy é feito na
-# VPS via `./deploy.sh prod` (docker-compose.prod.yml) — não há deploy
-# automático para PaaS.
+# VPS via `./deploy.sh prod` (docker-compose.prod.yml) ou na Cloudflare Workers
+# (OpenNext — ver frontend/README.md); não há deploy automático para PaaS órfão.
 #
 # Environment Variables (build em CI):
 # - NEXT_PUBLIC_API_BASE_URL

@@ -1,0 +1,56 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "norteshopmoz",
+  "main": ".open-next/worker.js",
+  "compatibility_date": "2026-11-10",
+  "compatibility_flags": [
+    // APIs Node.js usadas pelo Next.js/OpenNext (Buffer, streams, etc.).
+    "nodejs_compat",
+    // Permite ao Worker chamar a API pública (norteshopmoz-api.duckdns.org).
+    "global_fetch_strictly_public",
+  ],
+  // Preserva variáveis/segredos definidos no painel da Cloudflare que não
+  // estejam neste ficheiro (ex.: NEXT_PUBLIC_SUPABASE_URL/ANON_KEY em runtime).
+  "keep_vars": true,
+  "assets": {
+    "directory": ".open-next/assets",
+    "binding": "ASSETS",
+  },
+  // Otimização de imagens do next/image através do Cloudflare Images.
+  "images": {
+    "binding": "IMAGES",
+  },
+  // Sem R2/Durable Objects: o cache de páginas pré-geradas usa os próprios
+  // Static Assets (open-next.config.ts → staticAssetsIncrementalCache).
+  //
+  // Upgrade opcional para ISR/revalidação automática (R2 free tier):
+  //   1. criar o bucket: npx wrangler r2 bucket create norteshopmoz-next-cache
+  //   2. adicionar em wrangler.jsonc:
+  //        "r2_buckets": [{ "binding": "NEXT_INC_CACHE_R2_BUCKET",
+  //                          "bucket_name": "norteshopmoz-next-cache" }],
+  //        "durable_objects": { "bindings": [{ "name": "NEXT_CACHE_DO_QUEUE",
+  //                                            "class_name": "DOQueueHandler" }] },
+  //        "migrations": [{ "tag": "v1", "new_sqlite_classes": ["DOQueueHandler"] }],
+  //        "services": [{ "binding": "WORKER_SELF_REFERENCE",
+  //                       "service": "norteshopmoz" }],
+  //   3. em open-next.config.ts usar r2IncrementalCache + doQueue.
+  //
+  // Variáveis de RUNTIME (não são segredos).
+  //
+  // NEXT_PUBLIC_SITE_URL é inlined no build (definir em Workers Builds →
+  // Build variables and secrets, e/ou exportar antes de `npm run cf:build`);
+  // se a app a ler em runtime, defini-la também nas Variables do Worker no
+  // painel (keep_vars preserva-a entre deploys). O default do build é
+  // https://norteshopmoz.com — substituir pelo domínio real!
+  //
+  // API_PROXY_SECRET (opcional, tem de coincidir com PROXY_TOKEN no backend)
+  // é um segredo: `npx wrangler secret put API_PROXY_SECRET`.
+  "vars": {
+    "NEXT_PUBLIC_API_BASE_URL": "/",
+    "API_PROXY_TARGET": "https://norteshopmoz-api.duckdns.org",
+    // O middleware só reencaminha CF-Connecting-IP como X-Real-IP/X-Forwarded-For
+    // quando este marcador está presente (runtime Cloudflare). No VPS fica
+    // ausente e mantêm-se os headers definidos pelo nginx.
+    "TRUST_CF_CONNECTING_IP": "true",
+  },
+}

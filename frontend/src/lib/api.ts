@@ -510,6 +510,15 @@ export function forwardedAuthHeaders(request: Request): Record<string, string> {
   if (authorization) headers.Authorization = authorization;
   const csrf = request.headers.get("x-csrf-token");
   if (csrf) headers["X-CSRF-Token"] = csrf;
+  // Cabeçalhos de confiança do proxy same-origin (definidos em src/proxy.ts):
+  // sem eles o pedido do route handler chegava ao backend sem X-Proxy-Token e
+  // sem o IP real do cliente (rate limit/lockout usavam o IP do Worker).
+  const proxyToken = request.headers.get("x-proxy-token");
+  if (proxyToken) headers["X-Proxy-Token"] = proxyToken;
+  const realIp = request.headers.get("x-real-ip");
+  if (realIp) headers["X-Real-IP"] = realIp;
+  const forwardedFor = request.headers.get("x-forwarded-for");
+  if (forwardedFor) headers["X-Forwarded-For"] = forwardedFor;
   return headers;
 }
 

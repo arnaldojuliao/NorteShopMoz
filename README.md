@@ -28,7 +28,8 @@ Plataforma de **e-commerce / dropshipping** moderna, totalmente responsiva e oti
 | Autenticação | Supabase Auth (opcional) · JWT local em cookies HttpOnly (modo legado) |
 | Base de dados | PostgreSQL 16 (Supabase gerido) |
 | Cache / carrinho | Redis 7 (Upstash gerido, TLS) |
-| Proxy reverso | Nginx |
+| Proxy reverso | Nginx (VPS) |
+| Hospedagem do frontend | Docker/Nginx na VPS ou Cloudflare Workers (OpenNext) |
 | Monitorização | Prometheus · Grafana · node/postgres/redis exporters · cAdvisor |
 | CI/CD | GitHub Actions → imagens Docker no GHCR |
 
@@ -138,7 +139,8 @@ As mais importantes:
 | `WHATSAPP_ADMIN_PHONE` | Número do admin (só dígitos, com indicativo). Recebe por WhatsApp o aviso de pedido em "Aguarda pagamento" que ficou sem link do gateway — além do email para `ADMIN_EMAIL`. Vazio = só email |
 | `NEXT_PUBLIC_SUPPORT_EMAIL` / `NEXT_PUBLIC_PRIVACY_EMAIL` | Emails institucionais exibidos no site (caixas humanas Zoho Mail; ver [`ZOHO_MAIL_SETUP.md`](ZOHO_MAIL_SETUP.md)). O Resend continua a ser o canal transacional automático |
 | `AUDIT_WEBHOOK_URL` | Export opcional dos eventos de auditoria para um SIEM/endpoint próprio (POST JSON assíncrono; falha aberta). Vazio = só log local |
-| `NEXT_PUBLIC_API_BASE_URL` | URL da API consumido pelo frontend |
+| `NEXT_PUBLIC_API_BASE_URL` | URL da API consumida pelo browser. Na Cloudflare Workers usar `/` (same-origin; o Worker faz proxy para a API) — ver [Frontend na Cloudflare Workers](#frontend-na-cloudflare-workers-opennext) |
+| `API_PROXY_TARGET` / `API_PROXY_SECRET` | Cloudflare Workers: destino do proxy same-origin (`/api`, `/uploads`) e segredo opcional igual a `PROXY_TOKEN` no backend |
 | `APP_COOKIE_SECURE` | Cookies `Secure` (obrigatório `true` com HTTPS; `false` só enquanto a loja servir HTTP) |
 | `APP_DOMAIN` | Domínio público do TLS. Se não for definido é derivado de `APP_BASE_URL` |
 | `CERTBOT_CERTS`, `CERTBOT_WWW` | Pastas dos certificados e do webroot do certbot (por omissão `./certbot/conf` e `./certbot/www`) |
@@ -195,8 +197,10 @@ cp .env.prod.example .env.prod    # preenche TODAS as variáveis obrigatórias
 ./deploy.sh prod                  # build + backup + up (docker-compose.prod.yml)
 ```
 
-O deploy é **exclusivamente em VPS** (nginx → frontend + api, com Supabase e
-Upstash geridos externamente); não há deployment para PaaS.
+O deploy completo em VPS usa `nginx → frontend + api`, com Supabase e
+Upstash geridos externamente. O **frontend** pode alternativamente ser
+publicado na **Cloudflare Workers** (OpenNext), mantendo o backend Spring Boot
+na VPS — ver [Frontend na Cloudflare Workers](#frontend-na-cloudflare-workers-opennext).
 
 Arquitetura:
 
@@ -207,6 +211,38 @@ Arquitetura:
   contentor `db` no VPS.
 - **Redis**: **Upstash** (`REDIS_HOST/REDIS_PORT/REDIS_PASSWORD`, TLS
   obrigatório). Não há contentor `redis`/`redis-cache` no VPS.
+
+### Frontend na Cloudflare Workers (OpenNext)
+
+O `frontend/` inclui a configuração completa para Cloudflare Workers
+(`wrangler.jsonc`, `open-next.config.ts`, `public/_headers` e scripts
+`cf:*`), sem alterar o deploy em VPS. O Worker serve o Next.js e faz proxy
+same-origin de `/api/*` e `/uploads/*` para a API (`API_PROXY_TARGET`), pelo
+que os cookies HttpOnly/CSRF continuam a funcionar.
+
+Resumo:
+
+```bash
+cd frontend
+npx wrangler login
+NEXT_PUBLIC_SITE_URL=https://SEU-DOMINIO.com npm run cf:deploy
+```
+
+- **Modo atual**: sem R2 nem Durable Objects — o frontend usa os Workers
+  Static Assets para o cache das páginas pré-geradas. A API Spring Boot,
+  Supabase (PostgreSQL) e Upstash (Redis) continuam na VPS/geridos como hoje.
+- **Plano**: o Workers Free funciona (100 000 pedidos/dia); o limite de 10 ms
+  de CPU por invocação pode causar erros 1102 em SSR pesado, pelo que Workers
+  Paid (US$5/mês) é recomendado para produção. Images tem 5 000
+  transformações/mês grátis.
+- **Backend**: definir `CORS_ALLOWED_ORIGINS` com a origem pública da loja,
+  `APP_BASE_URL` com o mesmo domínio, `APP_COOKIE_SECURE=true`,
+  `APP_COOKIE_DOMAIN` vazio e, opcionalmente, `PROXY_TOKEN` igual ao segredo
+  `API_PROXY_SECRET` do Worker (para rate limit/lockout pelo IP real do
+  cliente).
+- **Passo a passo completo** (Workers Builds, variáveis de build/runtime,
+  domínio personalizado e Supabase Auth): [frontend/README.md → Cloudflare Workers](frontend/README.md#cloudflare-workers)
+  e [`frontend/.env.cloudflare.example`](frontend/.env.cloudflare.example).
 
 ### Configurar o Supabase
 

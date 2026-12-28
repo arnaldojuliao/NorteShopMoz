@@ -3,7 +3,6 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import {
-  Bell,
   Globe,
   Headset,
   Heart,
@@ -11,7 +10,7 @@ import {
   Truck,
 } from "lucide-react";
 import { Avatar } from "@/components/ui/Avatar";
-import { PurchaseBoxIcon } from "@/components/layout/PurchaseBoxIcon";
+import { Logo } from "@/components/ui/Logo";
 import { site, telHref } from "@/config/site";
 import { useAuth, useAvatarSrc } from "@/context/AuthContext";
 import { useCart } from "@/context/CartContext";
@@ -105,24 +104,7 @@ export function Header({ className }: { className?: string }) {
           scrolled && "py-1.5 sm:py-2",
         )}
       >
-        <div className="flex shrink-0 items-center gap-1">
-          <Link
-            href="/configuracoes#notificacoes"
-            aria-label="Notificações"
-            title="Notificações"
-            className="flex items-center justify-center rounded-xl p-2.5 text-white transition hover:bg-white/15"
-          >
-            <Bell className="size-6" />
-          </Link>
-          <Link
-            href="/pedidos"
-            aria-label="Meus pedidos"
-            title="Meus pedidos"
-            className="flex items-center justify-center rounded-xl p-2.5 text-white transition hover:bg-white/15"
-          >
-            <PurchaseBoxIcon className="size-6" />
-          </Link>
-        </div>
+        <Logo light className="shrink-0" />
 
         <div className="flex min-w-0 flex-1 justify-center">
           <SearchForm className="w-full max-w-2xl" />

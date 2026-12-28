@@ -71,6 +71,19 @@ export function proxy(request: NextRequest) {
     if (!secret) return NextResponse.next();
     const headers = new Headers(request.headers);
     headers.set("x-proxy-token", secret);
+    // Na Cloudflare o IP real do visitante chega em CF-Connecting-IP (o browser
+    // não o consegue forjar). Encaminha-se como X-Real-IP/X-Forwarded-For para
+    // o backend aplicar rate limit/lockout por cliente também atrás do Worker.
+    // Só se confia neste header no runtime Cloudflare (TRUST_CF_CONNECTING_IP,
+    // definido no wrangler.jsonc): no VPS/nginx público um cliente podia enviar
+    // CF-Connecting-IP forjado e, com o token do proxy, escolher o próprio IP.
+    if (process.env.TRUST_CF_CONNECTING_IP === "true") {
+      const cfIp = request.headers.get("cf-connecting-ip")?.trim();
+      if (cfIp) {
+        headers.set("x-real-ip", cfIp);
+        headers.set("x-forwarded-for", cfIp);
+      }
+    }
     return NextResponse.next({ request: { headers } });
   }
 

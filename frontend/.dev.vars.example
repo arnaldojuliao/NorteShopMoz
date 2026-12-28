@@ -1,0 +1,11 @@
+# Variáveis locais do `wrangler dev` / `opennextjs-cloudflare preview`.
+# Copiar para `.dev.vars` (ignorado pelo git). As variáveis de build estão
+# documentadas em `.env.cloudflare.example` e têm defaults no script
+# `scripts/cloudflare-build.mjs`.
+#
+# Seleciona o ambiente dos ficheiros .env do Next carregados no runtime local.
+NEXTJS_ENV=development
+
+# Opcional — só se o backend de teste tiver PROXY_TOKEN definido com o mesmo
+# valor. Sem isto o middleware não envia X-Proxy-Token nem o IP do cliente.
+# API_PROXY_SECRET=
