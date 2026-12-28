@@ -234,9 +234,16 @@ Arquitetura:
 - **Configuração atual (sem R2/DO)**: o cache das páginas pré-geradas usa os
   Workers Static Assets (`staticAssetsIncrementalCache`, somente leitura). Não
   é preciso ativar R2 nem criar buckets; as páginas pré-geradas são atualizadas
-  a cada novo build/deploy. O `next/image` usa o binding `IMAGES` (Cloudflare
-  Images, 5 000 transformações/mês grátis). Para ISR/revalidação automática em
-  runtime, ver a nota de upgrade opcional no fim desta secção.
+  a cada novo build/deploy. No build Cloudflare o `next/image` usa
+  `unoptimized` (`CF_WORKERS_BUILD=1`/`WORKERS_CI=1`): as imagens vêm
+  diretamente das origens (Unsplash/Cloudinary, que já aplicam
+  `auto=format&w=…`), evitando o `/_next/image` sem `Cache-Control` (1–2 s por
+  imagem e quota de 5 000 transformações/mês do Cloudflare Images). O binding
+  `IMAGES` fica disponível como fallback; no VPS/Docker a otimização do
+  `next/image` mantém-se. Páginas de produto continuam pré-geradas; home,
+  exploração e categorias são dinâmicas (`force-dynamic`). Para ISR/
+  revalidação automática em runtime, ver a nota de upgrade opcional no fim
+  desta secção.
 
 ### Pré-requisitos
 

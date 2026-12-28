@@ -5,7 +5,7 @@ import CategoryPageClient from "./CategoryPageClient";
 import { isValidImageSrc, serializeJsonLd } from "@/lib/utils";
 import { site } from "@/config/site";
 import { envOr } from "@/lib/env";
-import { categoryHref, flattenCategoryTree } from "@/lib/categories";
+import { categoryHref } from "@/lib/categories";
 import type { Category } from "@/lib/types";
 
 const SITE_URL = envOr(process.env.NEXT_PUBLIC_SITE_URL, site.url);
@@ -14,12 +14,12 @@ interface PageProps {
   params: Promise<{ slug: string[] }>;
 }
 
-export async function generateStaticParams() {
-  const tree = await repo.getCategoryTree();
-  return flattenCategoryTree(tree)
-    .filter((c) => !c.collection && c.path && c.path.length > 0)
-    .map((c) => ({ slug: (c.path ?? []).map((p) => p.slug) }));
-}
+// Sem pré-geração estática (tal como a home): no modo Cloudflare sem R2 o
+// cache de Static Assets é só de leitura e não revalida em runtime — renderizar
+// estas páginas em cada pedido evita o erro «Page changed from static to
+// dynamic at runtime» (500) e mantém o catálogo atualizado sem novo deploy.
+// Com R2/ISR ativo pode voltar a `generateStaticParams` + revalidate.
+export const dynamic = "force-dynamic";
 
 async function resolveCategory(slugs: string[]): Promise<Category | null> {
   const last = slugs[slugs.length - 1];

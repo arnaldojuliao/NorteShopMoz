@@ -234,10 +234,13 @@ export const repo = {
     if (query.q) params.set("q", query.q);
     const qs = params.toString();
     try {
+      // Cache curto (60 s) também no servidor: a página de categoria é dinâmica
+      // e pedidos seguintes no mesmo isolate reutilizam o resultado sem voltar
+      // a chamar a API. A filtragem interactiva no browser continua a usar
+      // `apiGet(..., 0, true)` no CategoryPageClient.
       const { data } = await apiGet<{ data: CategoryProductsPage }>(
         `/api/categories/${encodeURIComponent(slug)}/products${qs ? `?${qs}` : ""}`,
-        0,
-        true,
+        60_000,
       );
       return data;
     } catch {

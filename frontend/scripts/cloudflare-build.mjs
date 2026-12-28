@@ -22,6 +22,8 @@ const defaults = {
   NEXT_PUBLIC_API_BASE_URL: "/",
   NEXT_PUBLIC_SITE_URL: "https://norteshopmoz.com",
   API_PROXY_TARGET: "https://norteshopmoz-api.duckdns.org",
+  // next.config.ts usa isto para desativar `/_next/image` (ver comentário lá).
+  CF_WORKERS_BUILD: "1",
 };
 
 for (const [key, value] of Object.entries(defaults)) {

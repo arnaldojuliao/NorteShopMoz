@@ -233,8 +233,10 @@ NEXT_PUBLIC_SITE_URL=https://SEU-DOMINIO.com npm run cf:deploy
   Supabase (PostgreSQL) e Upstash (Redis) continuam na VPS/geridos como hoje.
 - **Plano**: o Workers Free funciona (100 000 pedidos/dia); o limite de 10 ms
   de CPU por invocação pode causar erros 1102 em SSR pesado, pelo que Workers
-  Paid (US$5/mês) é recomendado para produção. Images tem 5 000
-  transformações/mês grátis.
+  Paid (US$5/mês) é recomendado para produção. No build Cloudflare as imagens
+  são servidas diretamente das origens (Unsplash/Cloudinary, já otimizadas),
+  sem `/_next/image` nem consumo de transformações do Cloudflare Images; o
+  VPS/Docker mantém a otimização do `next/image`.
 - **Backend**: definir `CORS_ALLOWED_ORIGINS` com a origem pública da loja,
   `APP_BASE_URL` com o mesmo domínio, `APP_COOKIE_SECURE=true`,
   `APP_COOKIE_DOMAIN` vazio e, opcionalmente, `PROXY_TOKEN` igual ao segredo

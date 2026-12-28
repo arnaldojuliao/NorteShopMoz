@@ -16,7 +16,10 @@
     "directory": ".open-next/assets",
     "binding": "ASSETS",
   },
-  // Otimização de imagens do next/image através do Cloudflare Images.
+  // Binding de otimização de imagens (next/image → Cloudflare Images). O build
+  // Cloudflare usa `images.unoptimized` (ver next.config.ts): as imagens são
+  // servidas diretamente das origens, sem `/_next/image` nem quota de
+  // transformações. O binding mantém-se como fallback para pedidos antigos.
   "images": {
     "binding": "IMAGES",
   },

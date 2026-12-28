@@ -9,11 +9,14 @@ const API_BASE = envOr(
   process.env.NODE_ENV === "production" ? "/" : "http://localhost:8080",
 );
 
-// Workers Builds (Git) define WORKERS_CI=1. Mesmo que o comando de build seja
-// `npm run build` em vez de `npm run cf:build` (ou faltem build vars), o proxy
-// same-origin tem de apontar para a API pública e não ficar vazio.
+// Workers Builds (Git) define WORKERS_CI=1 e o `cf:build` local define
+// CF_WORKERS_BUILD=1. Mesmo que o comando de build seja `npm run build` em vez
+// de `npm run cf:build` (ou faltem build vars), o proxy same-origin tem de
+// apontar para a API pública e não ficar vazio.
 const IS_CF_WORKERS_BUILD =
-  process.env.WORKERS_CI === "1" || process.env.CF_PAGES === "1";
+  process.env.CF_WORKERS_BUILD === "1" ||
+  process.env.WORKERS_CI === "1" ||
+  process.env.CF_PAGES === "1";
 
 // Destino do proxy same-origin (/api e /uploads), quando configurado.
 // No deploy em VPS o browser fala com a mesma origem (nginx) e define-se
@@ -71,6 +74,14 @@ const nextConfig: NextConfig = {
     remotePatterns,
     formats: ["image/avif", "image/webp"],
     deviceSizes: [480, 640, 768, 1024, 1280, 1600],
+    // Na Cloudflare Workers a otimização `/_next/image` (binding IMAGES) não
+    // envia Cache-Control quando a origem não responde `immutable`: cada imagem
+    // voltava a ser transformada (1–2 s, sem cache no edge) e consumia as
+    // 5 000 transformações/mês grátis — com dezenas de imagens por página
+    // pareciam não carregar. As origens (Unsplash/Cloudinary) já servem
+    // imagens redimensionadas e otimizadas (`auto=format&w=…`), por isso no
+    // Worker servem-se diretamente. No VPS/Docker mantém-se a otimização.
+    unoptimized: IS_CF_WORKERS_BUILD,
   },
 };
 
