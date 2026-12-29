@@ -232,8 +232,8 @@ export async function fetchOrderTracking(id: string, email?: string | null): Pro
   try {
     const { data } = await apiGet<{ data: Order }>(
       `/api/orders/${encodeURIComponent(id)}${contactQuery(email)}`,
-      60_000,
-      false,
+      0,
+      true,
     );
     return data;
   } catch {
@@ -287,11 +287,6 @@ export interface AdminOrdersPage {
   hasNext: boolean;
   /** Total de pedidos por estado — os contadores dos filtros, não os da página. */
   statusCounts: Record<string, number>;
-  /**
-   * Pedidos em «Aguarda pagamento» sem link — o badge do painel. São os que o
-   * admin tem de resolver à mão (colar o link no cartão do pedido).
-   */
-  paymentLinkPending?: number;
 }
 
 /**
@@ -400,6 +395,18 @@ export async function updateOrderTracking(id: string, status: OrderStatus, track
  */
 export async function cancelOrder(id: string): Promise<Order> {
   const res = await apiDelete<{ data: Order }>(`/api/orders/${encodeURIComponent(id)}`);
+  return res.data;
+}
+
+/**
+ * Repete/reinicia o pagamento de um pedido pendente sem criar outro pedido.
+ * Para cartão devolve o link existente; para mobile reenvia o pedido ao telefone.
+ */
+export async function retryOrderPayment(id: string, phone?: string): Promise<Order> {
+  const res = await apiPost<{ data: Order }>(
+    `/api/orders/${encodeURIComponent(id)}/payment`,
+    phone ? { phone } : {},
+  );
   return res.data;
 }
 

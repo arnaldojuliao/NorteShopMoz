@@ -37,7 +37,7 @@ export function BottomNav() {
             )}
           >
             <Home className="size-5" />
-            Home
+            Início
           </Link>
         </li>
 

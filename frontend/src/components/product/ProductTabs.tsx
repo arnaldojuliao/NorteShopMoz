@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { BadgeCheck, ChevronDown, Loader2, Send, Star } from "lucide-react";
 import type { Product, Review } from "@/lib/types";
 import { getFaqsFor } from "@/lib/data/reviews";
@@ -27,19 +27,52 @@ type TabId = (typeof tabs)[number]["id"];
 /** Seletor de estrelas (1–5) para o formulário de avaliação. */
 function StarPicker({ value, onChange }: { value: number; onChange: (v: number) => void }) {
   const [hover, setHover] = useState(0);
+  const buttons = useRef<(HTMLButtonElement | null)[]>([]);
+
+  const select = (v: number) => {
+    const clamped = Math.min(5, Math.max(1, v));
+    onChange(clamped);
+    buttons.current[clamped - 1]?.focus();
+  };
+
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === "ArrowRight" || e.key === "ArrowUp") {
+      e.preventDefault();
+      select((value || 0) + 1);
+    } else if (e.key === "ArrowLeft" || e.key === "ArrowDown") {
+      e.preventDefault();
+      select((value || 2) - 1);
+    } else if (e.key === "Home") {
+      e.preventDefault();
+      select(1);
+    } else if (e.key === "End") {
+      e.preventDefault();
+      select(5);
+    }
+  };
+
   return (
-    <div className="flex items-center gap-1" role="radiogroup" aria-label="Classificação">
+    <div
+      className="flex items-center gap-1"
+      role="radiogroup"
+      aria-label="Classificação"
+      onKeyDown={onKeyDown}
+    >
       {[1, 2, 3, 4, 5].map((n) => (
         <button
           key={n}
+          ref={(el) => {
+            buttons.current[n - 1] = el;
+          }}
           type="button"
           role="radio"
           aria-checked={value === n}
           aria-label={`${n} ${n === 1 ? "estrela" : "estrelas"}`}
+          tabIndex={value === 0 ? 0 : value === n ? 0 : -1}
           onMouseEnter={() => setHover(n)}
           onMouseLeave={() => setHover(0)}
           onClick={() => onChange(n)}
-          className="p-0.5 transition active:scale-90"
+          className="rounded p-0.5 transition active:scale-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-600"
         >
           <Star
             className={cn(
@@ -60,15 +93,24 @@ export function ProductTabs({ product }: { product: Product }) {
   const { user } = useAuth();
   const { openLogin } = useLoginModal();
   const { notify } = useToast();
+  const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
   // Avaliações reais: começa vazio e é preenchido pela API. Nunca há reviews
   // de demonstração — um produto sem avaliações não pode parecer avaliado.
   const [reviews, setReviews] = useState<Review[]>([]);
+  const [loadingReviews, setLoadingReviews] = useState(true);
+  const [reviewsError, setReviewsError] = useState(false);
+  const [reloadReviews, setReloadReviews] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const [form, setForm] = useState({ rating: 0, title: "", comment: "" });
 
   useEffect(() => {
     let alive = true;
+    queueMicrotask(() => {
+      if (!alive) return;
+      setLoadingReviews(true);
+      setReviewsError(false);
+    });
     apiGet<{ data: Review[] }>(
       `/api/products/${encodeURIComponent(product.slug)}/reviews`,
       15 * 60_000,
@@ -79,14 +121,53 @@ export function ProductTabs({ product }: { product: Product }) {
         setReviews(data.map((r) => ({ ...r, id: String(r.id) })));
       })
       .catch(() => {
+        if (!alive) return;
+        setReviewsError(true);
         // API indisponível — mantém a lista vazia (não inventar avaliações).
+      })
+      .finally(() => {
+        if (alive) setLoadingReviews(false);
       });
     return () => {
       alive = false;
     };
-  }, [product.slug]);
+  }, [product.slug, reloadReviews]);
+
+  // Mantém o resumo do BuyBox sincronizado com as avaliações reais carregadas.
+  useEffect(() => {
+    if (loadingReviews || reviewsError) return;
+    const count = reviews.length;
+    const value =
+      count > 0 ? reviews.reduce((sum, r) => sum + r.rating, 0) / count : 0;
+    window.dispatchEvent(
+      new CustomEvent("nsm:product-reviews-updated", { detail: { value, count } }),
+    );
+  }, [reviews, loadingReviews, reviewsError]);
+
+  // O botão de avaliação no BuyBox abre diretamente este separador.
+  useEffect(() => {
+    const onOpen = (e: Event) => {
+      const tab = (e as CustomEvent<string>).detail;
+      if (tabs.some((t) => t.id === tab)) setActive(tab as TabId);
+    };
+    window.addEventListener("nsm:open-product-tab", onOpen);
+    return () => window.removeEventListener("nsm:open-product-tab", onOpen);
+  }, []);
 
   const faqs = getFaqsFor(product);
+
+  const onTabKeyDown = (e: React.KeyboardEvent, index: number) => {
+    let next = index;
+    if (e.key === "ArrowRight") next = (index + 1) % tabs.length;
+    else if (e.key === "ArrowLeft") next = (index - 1 + tabs.length) % tabs.length;
+    else if (e.key === "Home") next = 0;
+    else if (e.key === "End") next = tabs.length - 1;
+    else return;
+    e.preventDefault();
+    const target = tabs[next];
+    setActive(target.id);
+    tabRefs.current[next]?.focus();
+  };
 
   const submitReview = async (e: FormEvent) => {
     e.preventDefault();
@@ -115,85 +196,132 @@ export function ProductTabs({ product }: { product: Product }) {
   };
 
   const logged = Boolean(user);
+  const reviewCount = reviews.length;
+  const averageRating =
+    reviewCount > 0
+      ? reviews.reduce((sum, r) => sum + r.rating, 0) / reviewCount
+      : 0;
 
   return (
-    <div className="mt-12">
-      <div
-        className="no-scrollbar flex gap-1 overflow-x-auto border-b border-slate-200"
-        role="tablist"
-        aria-label="Informação do produto"
-      >
-        {tabs.map((t) => (
-          <button
-            key={t.id}
-            role="tab"
-            id={`tab-${t.id}`}
-            aria-selected={active === t.id}
-            aria-controls={`panel-${t.id}`}
-            onClick={() => setActive(t.id)}
-            className={cn(
-              "whitespace-nowrap border-b-2 px-4 py-3 text-sm font-semibold transition",
-              active === t.id
-                ? "border-primary-600 text-primary-700"
-                : "border-transparent text-slate-500 hover:text-slate-800",
-            )}
-          >
-            {t.label}
-            {t.id === "avaliacoes" && (
-              <span className="ml-1.5 rounded-full bg-slate-100 px-1.5 py-0.5 text-xs text-slate-600">
-                {reviews.length}
-              </span>
-            )}
-          </button>
-        ))}
+    <div id="produto-info" className="mt-12 scroll-mt-24">
+      <div className="relative">
+        <div
+          className="no-scrollbar flex snap-x gap-1 overflow-x-auto border-b border-slate-200"
+          role="tablist"
+          aria-label="Informação do produto"
+        >
+          {tabs.map((t, i) => (
+            <button
+              key={t.id}
+              ref={(el) => {
+                tabRefs.current[i] = el;
+              }}
+              role="tab"
+              id={`tab-${t.id}`}
+              aria-selected={active === t.id}
+              aria-controls={`panel-${t.id}`}
+              tabIndex={active === t.id ? 0 : -1}
+              onClick={() => setActive(t.id)}
+              onKeyDown={(e) => onTabKeyDown(e, i)}
+              className={cn(
+                "snap-start whitespace-nowrap border-b-2 px-4 py-3 text-sm font-semibold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-600",
+                active === t.id
+                  ? "border-primary-600 text-primary-700"
+                  : "border-transparent text-slate-500 hover:text-slate-800",
+              )}
+            >
+              {t.label}
+              {t.id === "avaliacoes" && (
+                <span className="ml-1.5 rounded-full bg-slate-100 px-1.5 py-0.5 text-xs text-slate-600">
+                  {loadingReviews ? "…" : reviews.length}
+                </span>
+              )}
+            </button>
+          ))}
+        </div>
+        <div
+          aria-hidden
+          className="pointer-events-none absolute inset-y-0 right-0 w-10 bg-gradient-to-l from-page to-transparent sm:hidden"
+        />
       </div>
 
       <div
         role="tabpanel"
         id={`panel-${active}`}
         aria-labelledby={`tab-${active}`}
-        className="pt-6"
+        tabIndex={0}
+        className="pt-6 outline-none focus-visible:ring-2 focus-visible:ring-primary-600 focus-visible:ring-offset-4"
       >
         {active === "descricao" && (
           <div className="max-w-3xl space-y-4 text-sm leading-relaxed text-slate-600">
-            {product.description.map((p, i) => (
-              <p key={i}>{p}</p>
-            ))}
+            {product.shortDescription && (
+              <p className="text-base font-medium leading-relaxed text-slate-700">
+                {product.shortDescription}
+              </p>
+            )}
+            {product.description
+              .filter((p) => p !== product.shortDescription)
+              .map((p, i) => (
+                <p key={i}>{p}</p>
+              ))}
           </div>
         )}
 
         {active === "especificacoes" && (
-          <div className="max-w-3xl overflow-hidden rounded-2xl border border-slate-100">
-            {product.specs.map((s, i) => (
-              <div
-                key={s.label}
-                className={cn(
-                  "grid grid-cols-[minmax(0,1fr)_minmax(0,2fr)] gap-4 px-5 py-3.5 text-sm",
-                  i % 2 === 0 ? "bg-slate-50/70" : "bg-surface",
-                )}
-              >
-                <span className="font-semibold text-slate-700">{s.label}</span>
-                <span className="text-slate-600">{s.value}</span>
+          <div className="max-w-3xl">
+            {product.specs.length > 0 ? (
+              <div className="overflow-hidden rounded-2xl border border-slate-100">
+                {product.specs.map((s, i) => (
+                  <div
+                    key={`${s.label}-${i}`}
+                    className={cn(
+                      "grid grid-cols-[minmax(0,1fr)_minmax(0,2fr)] gap-4 px-5 py-3.5 text-sm",
+                      i % 2 === 0 ? "bg-slate-50/70" : "bg-surface",
+                    )}
+                  >
+                    <span className="font-semibold text-slate-700">{s.label}</span>
+                    <span className="text-slate-600">{s.value}</span>
+                  </div>
+                ))}
               </div>
-            ))}
+            ) : (
+              <p className="rounded-2xl border border-slate-100 p-6 text-center text-sm text-slate-500">
+                Ainda não há especificações técnicas registadas para este produto.
+              </p>
+            )}
           </div>
         )}
 
         {active === "avaliacoes" && (
           <div className="max-w-3xl space-y-6">
-            {reviews.length > 0 ? (
+            {loadingReviews ? (
+              <div className="space-y-3" aria-label="A carregar avaliações" role="status">
+                <div className="h-24 animate-pulse rounded-2xl bg-slate-100" />
+                <div className="h-28 animate-pulse rounded-2xl bg-slate-100" />
+              </div>
+            ) : reviewsError ? (
+              <div className="rounded-2xl border border-amber-200 bg-amber-50 p-5 text-sm text-amber-900">
+                <p className="font-semibold">Não foi possível carregar as avaliações.</p>
+                <p className="mt-1">Verifique a ligação ou tente novamente dentro de instantes.</p>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="mt-3"
+                  onClick={() => setReloadReviews((n) => n + 1)}
+                >
+                  Tentar novamente
+                </Button>
+              </div>
+            ) : reviewCount > 0 ? (
               <div className="flex items-center gap-4 rounded-2xl bg-slate-50 p-5">
                 <span className="font-display text-5xl font-extrabold text-slate-900">
-                  {(reviews.reduce((sum, r) => sum + r.rating, 0) / reviews.length).toFixed(1)}
+                  {averageRating.toFixed(1)}
                 </span>
                 <div>
-                  <Rating
-                    value={reviews.reduce((sum, r) => sum + r.rating, 0) / reviews.length}
-                    size="md"
-                  />
+                  <Rating value={averageRating} size="md" />
                   <p className="mt-1 text-sm text-slate-500">
-                    Baseado em {reviews.length}{" "}
-                    {reviews.length === 1 ? "avaliação" : "avaliações"}
+                    Baseado em {reviewCount} {reviewCount === 1 ? "avaliação" : "avaliações"}
                   </p>
                 </div>
               </div>
@@ -222,7 +350,10 @@ export function ProductTabs({ product }: { product: Product }) {
                   fica marcada como compra verificada.
                 </p>
                 <div className="mt-3">
-                  <StarPicker value={form.rating} onChange={(v) => setForm((f) => ({ ...f, rating: v }))} />
+                  <StarPicker
+                    value={form.rating}
+                    onChange={(v) => setForm((f) => ({ ...f, rating: v }))}
+                  />
                 </div>
                 <div className="mt-3 grid gap-3">
                   <Input
@@ -262,7 +393,7 @@ export function ProductTabs({ product }: { product: Product }) {
                   <button
                     type="button"
                     onClick={openLogin}
-                    className="font-semibold text-primary-700 hover:underline"
+                    className="rounded font-semibold text-primary-700 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-600"
                   >
                     Entre na sua conta
                   </button>{" "}
@@ -271,32 +402,30 @@ export function ProductTabs({ product }: { product: Product }) {
               </div>
             )}
 
-            {reviews.length === 0 ? (
-              <p className="rounded-2xl border border-slate-100 p-6 text-center text-sm text-slate-400">
-                Ainda não há avaliações para este produto. Seja o primeiro a avaliar!
-              </p>
-            ) : (
-              reviews.map((r) => (
-                <article key={r.id} className="rounded-2xl border border-slate-100 p-5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2.5">
-                      <Avatar name={r.author} className="size-9" textClassName="text-sm" />
-                      <div>
-                        <p className="text-sm font-semibold text-slate-800">{r.author}</p>
-                        <p className="text-xs text-slate-400">{formatDate(r.date)}</p>
+            {!loadingReviews && !reviewsError && reviewCount > 0 && (
+              <div className="space-y-4">
+                {reviews.map((r) => (
+                  <article key={r.id} className="rounded-2xl border border-slate-100 p-5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2.5">
+                        <Avatar name={r.author} className="size-9" textClassName="text-sm" />
+                        <div>
+                          <p className="text-sm font-semibold text-slate-800">{r.author}</p>
+                          <p className="text-xs text-slate-400">{formatDate(r.date)}</p>
+                        </div>
                       </div>
+                      {r.verified && (
+                        <span className="flex items-center gap-1 text-xs font-semibold text-emerald-700">
+                          <BadgeCheck className="size-4" aria-hidden /> Compra verificada
+                        </span>
+                      )}
                     </div>
-                    {r.verified && (
-                      <span className="flex items-center gap-1 text-xs font-semibold text-emerald-700">
-                        <BadgeCheck className="size-4" /> Compra verificada
-                      </span>
-                    )}
-                  </div>
-                  <Rating value={r.rating} size="xs" className="mt-2.5" />
-                  {r.title && <h4 className="mt-1.5 text-sm font-bold text-slate-800">{r.title}</h4>}
-                  <p className="mt-1 text-sm leading-relaxed text-slate-600">{r.comment}</p>
-                </article>
-              ))
+                    <Rating value={r.rating} size="xs" className="mt-2.5" />
+                    {r.title && <h4 className="mt-1.5 text-sm font-bold text-slate-800">{r.title}</h4>}
+                    <p className="mt-1 text-sm leading-relaxed text-slate-600">{r.comment}</p>
+                  </article>
+                ))}
+              </div>
             )}
           </div>
         )}
@@ -308,9 +437,12 @@ export function ProductTabs({ product }: { product: Product }) {
                 key={i}
                 className="group rounded-2xl border border-slate-100 open:bg-slate-50/60"
               >
-                <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-5 py-4 text-sm font-semibold text-slate-800 [&::-webkit-details-marker]:hidden">
+                <summary className="flex cursor-pointer list-none items-center justify-between gap-3 rounded-2xl px-5 py-4 text-sm font-semibold text-slate-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-600 [&::-webkit-details-marker]:hidden">
                   {f.q}
-                  <ChevronDown className="size-4 shrink-0 text-slate-400 transition-transform group-open:rotate-180" />
+                  <ChevronDown
+                    className="size-4 shrink-0 text-slate-400 transition-transform group-open:rotate-180"
+                    aria-hidden
+                  />
                 </summary>
                 <p className="px-5 pb-4 text-sm leading-relaxed text-slate-600">{f.a}</p>
               </details>

@@ -118,6 +118,9 @@ public class SecurityConfig {
                         // Métodos de pagamento disponíveis — público (o checkout
                         // desativa no UI os métodos que o servidor não consegue cobrar).
                         .requestMatchers(HttpMethod.GET, "/api/payments/methods").permitAll()
+                        // Chave pública VAPID — o browser precisa dela para subscrever
+                        // Web Push antes/in dependentemente da sessão.
+                        .requestMatchers(HttpMethod.GET, "/api/push/public-key").permitAll()
                         // Notificação do gateway de pagamento: pública (o provedor não
                         // tem sessão) mas assinada — a autenticação é o HMAC do corpo,
                         // validado em PaymentWebhookService. Sem segredo configurado

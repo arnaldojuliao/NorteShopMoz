@@ -30,6 +30,11 @@ for (const [key, value] of Object.entries(defaults)) {
   if (!process.env[key]?.trim()) process.env[key] = value;
 }
 process.env.NEXT_TELEMETRY_DISABLED ||= "1";
+// Redes que obrigam a proxy de saída (HTTP(S)_PROXY): o fetch do Node só
+// respeita essas variáveis com NODE_USE_ENV_PROXY=1 (tal como `npm run dev`).
+// Sem isto, a pré-geração das páginas tenta ligações diretas que expiram e o
+// build falha por timeout da API (ex.: /api/products).
+if (!process.env.NODE_USE_ENV_PROXY) process.env.NODE_USE_ENV_PROXY = "1";
 
 console.log(
   `[cloudflare-build] NEXT_PUBLIC_SITE_URL=${process.env.NEXT_PUBLIC_SITE_URL} ` +

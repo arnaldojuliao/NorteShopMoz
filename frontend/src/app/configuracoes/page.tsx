@@ -28,6 +28,7 @@ import {
   User,
 } from "lucide-react";
 import { AccountSidebar } from "@/components/account/AccountSidebar";
+import { PushNotificationsToggle } from "@/components/account/PushNotificationsToggle";
 import { Modal } from "@/components/ui/Modal";
 import { OtpInput } from "@/components/ui/OtpInput";
 import { Toggle } from "@/components/ui/Toggle";
@@ -836,6 +837,7 @@ export default function SettingsPage() {
             <Section title="Notificações" icon={Bell} id="notificacoes">
               <div className="px-4 py-1 sm:px-5">
                 <div className="divide-y divide-slate-100">
+                  <PushNotificationsToggle />
                   <Toggle
                     checked={notifPrefs.emailOffers}
                     onChange={(v) => updateNotifPref("emailOffers", v)}

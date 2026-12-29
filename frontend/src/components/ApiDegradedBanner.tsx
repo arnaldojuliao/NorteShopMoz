@@ -90,7 +90,7 @@ export function ApiDegradedBanner() {
     <div
       role="status"
       className={cn(
-        "fixed bottom-4 left-4 z-50 flex max-w-sm items-start gap-2.5 rounded-xl border px-3.5 py-3 shadow-card",
+        "fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom)+0.75rem)] left-4 right-4 z-[70] flex items-start gap-2.5 rounded-xl border px-3.5 py-3 shadow-card sm:right-auto sm:max-w-sm lg:bottom-4",
         "border-amber-200 bg-amber-50 text-amber-900",
         "dark:border-amber-200/20 dark:bg-amber-100 dark:text-amber-700",
       )}
@@ -104,9 +104,9 @@ export function ApiDegradedBanner() {
         type="button"
         onClick={() => setDismissed(true)}
         aria-label="Fechar aviso de ligação instável"
-        className="-m-1 shrink-0 rounded-md p-1 text-amber-700/70 transition hover:bg-amber-200/60 hover:text-amber-900 dark:text-amber-700/70 dark:hover:bg-amber-200/20 dark:hover:text-amber-500"
+        className="-m-1.5 flex size-10 shrink-0 items-center justify-center rounded-lg text-amber-700/70 transition hover:bg-amber-200/60 hover:text-amber-900 dark:text-amber-700/70 dark:hover:bg-amber-200/20 dark:hover:text-amber-500"
       >
-        <X className="size-3.5" aria-hidden />
+        <X className="size-4" aria-hidden />
       </button>
     </div>
   );

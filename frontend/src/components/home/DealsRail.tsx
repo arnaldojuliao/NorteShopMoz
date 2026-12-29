@@ -139,7 +139,7 @@ export function DealsRail({
       // Telemóvel/tablet: linha horizontal. Sem snap: com snap o navegador
       // repuxava a posição assim que a lista roda (micro-salto para trás). A
       // direita: grelha de 7 colunas, sem scroll e sem animação.
-      className="no-scrollbar -mx-4 flex gap-3 overflow-x-auto px-4 pb-1 sm:mx-0 sm:px-0 lg:grid lg:grid-cols-7 lg:gap-3 lg:overflow-visible lg:pb-0"
+      className="no-scrollbar -mx-3 flex gap-3 overflow-x-auto px-3 pb-1 sm:mx-0 sm:px-0 lg:grid lg:grid-cols-7 lg:gap-3 lg:overflow-visible lg:pb-0"
     >
       {order.map((idx, pos) => (
         <ProductCard

@@ -40,7 +40,7 @@ class OrderServiceTest {
     @Autowired
     OrderService orderService;
 
-    /** Cancelamento, timeline, expiração e link de pagamento (split do OrderService). */
+    /** Cancelamento, timeline e expiração (split do OrderService). */
     @Autowired
     OrderLifecycleService orderLifecycleService;
 
@@ -108,7 +108,7 @@ class OrderServiceTest {
         assertThat(order.getUserId()).isNull();
         // m-pesa é pago online com checkout hospedado (também no gateway simulado):
         // o pedido nasce "Aguarda pagamento" e só confirma quando a página de
-        // pagamento (demo/PaySuite) reporta o sucesso.
+        // pagamento (demo/Debito Pay) reporta o sucesso.
         assertThat(order.getStatus()).isIn(OrderStatus.PEDIDO_RECEBIDO, OrderStatus.AGUARDA_PAGAMENTO,
                 OrderStatus.PAGAMENTO_CONFIRMADO);
     }
@@ -266,22 +266,5 @@ class OrderServiceTest {
         assertThatThrownBy(() -> orderQueryService.getOrder(order.getId(), createPrincipal(user2.getId(), "CUSTOMER")))
                 .isInstanceOf(ApiException.class)
                 .hasMessageContaining("Não tem acesso a este pedido");
-    }
-
-    @Test
-    void setPaymentLinkByAdmin_gravaLinkParaPedidoAPagar() throws Exception {
-        String email = "link-" + UUID.randomUUID() + "@example.com";
-        Order order = orderService.createOrder(createOrderRequest(email), null, "k-" + UUID.randomUUID());
-        assertThat(order.getStatus()).isEqualTo(OrderStatus.AGUARDA_PAGAMENTO);
-
-        Order updated = orderLifecycleService.setPaymentLinkByAdmin(
-                order.getId(), " https://paysuite.tech/checkout/manual-1 ");
-
-        assertThat(updated.getCheckoutUrl()).isEqualTo("https://paysuite.tech/checkout/manual-1");
-        // Link nao-http(s) nao pode ser gravado (o valor e mostrado ao cliente).
-        assertThatThrownBy(() -> orderLifecycleService.setPaymentLinkByAdmin(
-                order.getId(), "javascript:alert(1)"))
-                .isInstanceOf(ApiException.class)
-                .hasMessageContaining("Link de pagamento inválido");
     }
 }

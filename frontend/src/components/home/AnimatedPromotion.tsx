@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { AnimatePresence, motion } from "framer-motion";
 import {
   CheckCircle2,
   Shield,
@@ -72,15 +71,12 @@ export function AnimatedPromotion({
       aria-live="polite"
       aria-label="Mensagens promocionais"
     >
-      <AnimatePresence mode="wait">
-        <motion.div
-          key={currentMessage.id}
-          initial={{ opacity: 0, y: 6 }}
-          animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0, y: -6 }}
-          transition={{ duration: 0.3, ease: [0.16, 1, 0.3, 1] }}
-          className="flex items-center gap-2 lg:gap-3 min-h-[44px] lg:min-h-[56px]"
-        >
+      {/* Animação CSS (não Framer Motion): o conteúdo já vem visível no SSR,
+          sem depender da hidratação para aparecer. */}
+      <div
+        key={currentMessage.id}
+        className="flex min-h-[44px] animate-fade-in items-center gap-2 lg:min-h-[56px] lg:gap-3"
+      >
           <div
             className={cn(
               "shrink-0 flex items-center justify-center rounded-full bg-primary-100 text-primary-700",
@@ -98,8 +94,7 @@ export function AnimatedPromotion({
               {currentMessage.subtitle}
             </p>
           </div>
-        </motion.div>
-      </AnimatePresence>
+      </div>
     </div>
   );
 }

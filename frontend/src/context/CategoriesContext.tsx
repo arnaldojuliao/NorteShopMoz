@@ -4,7 +4,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import { apiGet } from "@/lib/api";
 import { flattenCategoryTree } from "@/lib/categories";
 import type { Category } from "@/lib/types";
-import { newCategories as localCategories } from "@/lib/new-categories";
+import { localCategoryTree } from "@/lib/local-category-tree";
 
 interface CategoriesContextValue {
   tree: Category[];
@@ -27,9 +27,9 @@ export function CategoriesProvider({ children }: { children: ReactNode }) {
   const load = useCallback(async () => {
     try {
       const { data } = await apiGet<{ data: Category[] }>("/api/categories/tree", 5 * 60_000);
-      setTree(Array.isArray(data) && data.length > 0 ? data : localCategories);
+      setTree(Array.isArray(data) && data.length > 0 ? data : localCategoryTree);
     } catch {
-      setTree(localCategories);
+      setTree(localCategoryTree);
     } finally {
       setLoading(false);
     }

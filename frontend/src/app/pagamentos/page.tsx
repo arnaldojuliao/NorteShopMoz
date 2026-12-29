@@ -77,10 +77,10 @@ export default function PagamentosPage() {
           title: "Como pagar no checkout",
           body: (
             <p>
-              No checkout, escolha o método e clique em Comprar. A loja abre
-              logo a página segura do provedor, onde conclui com o número da
-              carteira (M-Pesa, e-Mola ou mKesh) ou o cartão — e o pedido fica
-              pago em minutos.
+              No checkout, escolha o método e clique em Comprar. Com cartão, a
+              loja abre logo a página segura da Debito Pay; com M-Pesa, e-Mola ou
+              mKesh, recebe um pedido de pagamento no telemóvel associado ao
+              número de contacto indicado — e o pedido fica pago em minutos.
             </p>
           ),
         },
@@ -88,11 +88,11 @@ export default function PagamentosPage() {
           title: "Perdeu o link de pagamento?",
           body: (
             <p>
-              Sem problema: abra o pedido em{" "}
+              Se escolheu cartão, abra o pedido em{" "}
               <Link href="/pedidos" className={linkClass}>Meus pedidos</Link> e use
-              o botão <strong>Pagar agora</strong> (ou “Gerar link de
-              pagamento”). Também pode falar com o suporte — a mensagem já vai
-              com o código, os artigos e o total.
+              o botão <strong>Pagar agora</strong>. Nas carteiras móveis, confirme
+              o pedido no telemóvel ou fale com o suporte — a mensagem já vai com o
+              código, os artigos e o total.
             </p>
           ),
         },

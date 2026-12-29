@@ -1,6 +1,7 @@
 "use client";
 
 import { LoginModal } from "@/components/auth/LoginModal";
+import { PushNotificationsSync } from "@/components/PushNotificationsSync";
 import { AuthProvider } from "@/context/AuthContext";
 import { CartProvider } from "@/context/CartContext";
 import { CategoriesProvider } from "@/context/CategoriesContext";
@@ -14,6 +15,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
   return (
     <ThemeProvider>
       <AuthProvider>
+        <PushNotificationsSync />
         <ToastProvider>
           <LoginModalProvider>
             <CurrencyProvider>

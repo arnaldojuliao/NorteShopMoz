@@ -5,10 +5,10 @@ import { expect, type Page } from '@playwright/test';
  *
  * O checkout deixou de ter campos de entrega inline: a morada vem do livro de
  * endereços e é editada no modal «Dados de entrega». O pagamento é de SELEÇÃO
- * apenas: o cliente escolhe o método e, ao comprar, é encaminhado para o link
- * de pagamento do provedor (PaySuite) — ou fica à espera do link que o admin
- * cola no pedido, quando o gateway não devolve um. Estes helpers concentram
- * esse caminho para os specs não o repetirem.
+ * apenas: no cartão, ao comprar, é encaminhado para o link de pagamento do
+ * provedor (Debito Pay); nas carteiras móveis fica à espera da confirmação no
+ * telemóvel/webhook. Estes helpers concentram esse caminho para os specs não o
+ * repetirem.
  */
 
 export const TEST_PRODUCT_URL = '/produto/capa-para-iphone';
@@ -69,9 +69,9 @@ export async function fillDeliveryAddress(
 }
 
 /**
- * Escolhe um método de pagamento — só a seleção: os métodos pagos online usam
- * link de pagamento (checkout hospedado do provedor, ou o que o admin cola no
- * pedido) e não pedem dados no checkout.
+ * Escolhe um método de pagamento — só a seleção: os métodos pagos online não
+ * pedem dados no checkout (o cartão vai para o checkout hospedado do provedor;
+ * as carteiras móveis recebem o pedido no telemóvel).
  */
 export async function choosePaymentMethod(
   page: Page,
@@ -89,10 +89,10 @@ export async function choosePaymentMethod(
  * Caminho completo (carrinho → entrega → pagamento → compra) e devolve o ID do
  * pedido.
  *
- * <p>Sem gateway a devolver link, o «Comprar» leva ao ecrã «Pedido registado»:
- * o pedido fica em «Aguarda pagamento» à espera do link que o admin cola no
- * painel (o cliente é avisado). O ecrã tem os dois botões — falar com o agente
- * de compra e continuar a comprar — e é daí que o helper lê o ID.</p>
+ * <p>Sem link do gateway (carteiras móveis ou modo simulado), o «Comprar» leva
+ * ao ecrã «Pedido registado»: o pedido fica em «Aguarda pagamento» à espera da
+ * confirmação do gateway/telemóvel. O ecrã tem os dois botões — falar com o
+ * agente de compra e continuar a comprar — e é daí que o helper lê o ID.</p>
  */
 export async function placeOrder(
   page: Page,

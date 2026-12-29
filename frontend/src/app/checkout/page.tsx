@@ -118,10 +118,10 @@ export default function CheckoutPage() {
     reference: "",
     notes: "",
   });
-  // Dados de pagamento online — NÃO são recolhidos aqui: todos os métodos
-  // pagos online usam link de pagamento (checkout hospedado da PaySuite). O
-  // cliente só seleciona o método e, ao comprar, é encaminhado para o link —
-  // que vem do provedor, ou é colado pelo admin quando o gateway não o devolve.
+  // Dados de pagamento online — NÃO são recolhidos aqui: no cartão o cliente é
+  // encaminhado para o checkout hospedado da Debito Pay; nas carteiras móveis a
+  // Debito Pay envia o pedido de pagamento para o telefone de contacto do
+  // endereço. O cliente só seleciona o método.
   const [addrModalOpen, setAddrModalOpen] = useState(false);
   // Endereço escolhido para ESTE pedido (o padrão só serve de valor inicial):
   // com vários endereços guardados, o cliente tem de poder trocar a morada sem
@@ -262,9 +262,9 @@ export default function CheckoutPage() {
    * O botão «Pagar agora» no ecrã cobre o caso de o browser bloquear a
    * navegação (ou de o cliente querer abrir noutro separador).
    *
-   * Só links EXTERNOS (o checkout da PaySuite, ou o link que o admin colou no
-   * pedido) abrem sozinhos — um endereço da própria loja nunca é um link de
-   * pagamento a abrir no ecrã do cliente.
+   * Só links EXTERNOS (o checkout hospedado da Debito Pay) abrem sozinhos — um
+   * endereço da própria loja nunca é um link de pagamento a abrir no ecrã do
+   * cliente.
    */
   useEffect(() => {
     const url = placedOrder?.checkoutUrl;
@@ -344,13 +344,15 @@ export default function CheckoutPage() {
       `Total a pagar: ${format(placedOrder.total)}\n` +
       `Método: ${placedOrder.paymentMethod}\n` +
       `Obrigado!`;
-    // Link de pagamento do PROVEDOR (o tipo que o admin também envia). Um link
-    // interno da loja não abre sozinho nem é «Pagar agora».
+    // Link de pagamento do PROVEDOR (cartão). Um link interno da loja não abre
+    // sozinho nem é «Pagar agora».
     const providerLink = isProviderPaymentLink(placedOrder.checkoutUrl);
-    // Pago online sem link do gateway: a loja vai enviar o link.
-    const awaitingLink =
-      !placedOrder.checkoutUrl &&
-      (paymentMethods.find((m) => m.name === placedOrder.paymentMethod)?.paidOnline ?? false);
+    // Pago online sem link do gateway: nas carteiras móveis o pedido segue
+    // para o telemóvel do cliente (USSD push/STK); no modo simulado não há link.
+    const placedMethod = paymentMethods.find((m) => m.name === placedOrder.paymentMethod);
+    const awaitingLink = !placedOrder.checkoutUrl && (placedMethod?.paidOnline ?? false);
+    const mobileMoneyPush =
+      awaitingLink && ["mpesa", "emola", "mkesh"].includes(placedMethod?.id ?? "");
     return (
       <div className="container-nsm py-6 pb-28">
         <div className="mx-auto max-w-2xl">
@@ -378,10 +380,15 @@ export default function CheckoutPage() {
                 <>
                   Abra a página de pagamento para concluir a compra.
                 </>
+              ) : mobileMoneyPush ? (
+                <>
+                  Enviámos um pedido de pagamento para o seu telemóvel. Confirme com o
+                  seu PIN — o estado do pedido atualiza automaticamente.
+                </>
               ) : awaitingLink ? (
                 <>
-                  A loja foi notificada e vai enviar-lhe o link de pagamento por email
-                  (e WhatsApp, se tiver o canal ligado) assim que estiver pronto.
+                  O pagamento está em processamento. Acompanhe o estado na página do
+                  pedido.
                 </>
               ) : (
                 <>
@@ -518,7 +525,7 @@ export default function CheckoutPage() {
     }
 
     // Sem validação de telefone/cartão: quem os recolhe é a página do link de
-    // pagamento (PaySuite em produção, página simulada em dev) — o servidor
+    // pagamento (Debito Pay em produção, página simulada em dev) — o servidor
     // também não os exige com checkout hospedado.
 
     setPlacing(true);
@@ -562,9 +569,9 @@ export default function CheckoutPage() {
       clear();
       setPlacedOrder(order);
       notify("Pedido registado com sucesso");
-      // Com link do provedor, o ecrã mostra 3 s de processamento e abre-o; sem
-      // link (gateway sem URL) fica o pedido registado e o admin é avisado por
-      // email para colar o link no painel.
+      // Com link do provedor (cartão), o ecrã mostra 3 s de processamento e
+      // abre-o; sem link (carteira móvel), fica o pedido registado e o cliente
+      // confirma no telemóvel.
       setRedirectSeconds(isProviderPaymentLink(order.checkoutUrl) ? 3 : null);
     } catch (err) {
       // Erro de validação do backend (ex.: dados de entrega inválidos)

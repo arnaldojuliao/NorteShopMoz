@@ -80,7 +80,12 @@ export function CategoryStrip({ hiddenOn }: { hiddenOn?: string[] }) {
           hidden ? "invisible max-h-0 opacity-0" : "visible max-h-14 opacity-100",
         )}
       >
-        <div className="container-nsm">
+        <div className="container-nsm relative">
+          {/* Indício de que a faixa continua para a direita (só mobile). */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-y-0 right-0 z-10 w-8 bg-gradient-to-l from-black/25 to-transparent sm:hidden"
+          />
           <ul className="no-scrollbar flex gap-1 overflow-x-auto px-2 py-1.5">
             <li className="shrink-0">
               <Link

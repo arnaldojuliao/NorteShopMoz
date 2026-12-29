@@ -8,7 +8,7 @@ describe("ProductTrustRotation", () => {
     render(<ProductTrustRotation />);
 
     const note = screen.getByRole("note");
-    expect(note).toHaveClass("h-4", "overflow-hidden");
+    expect(note).toHaveClass("h-3.5", "sm:h-4", "overflow-hidden");
     expect(screen.getByText("Entrega em segurança")).toBeInTheDocument();
     expect(note).toHaveTextContent("Garantia de reembolso");
     expect(note).toHaveTextContent("Devolução em 7 dias");

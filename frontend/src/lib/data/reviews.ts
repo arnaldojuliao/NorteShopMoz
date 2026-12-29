@@ -9,7 +9,7 @@ export function getFaqsFor(product: Product): { q: string; a: string }[] {
     },
     {
       q: "Como posso pagar?",
-      a: "Pode pagar com M-Pesa, e-Mola, mKesh ou cartão Visa/Mastercard na página segura do provedor, logo após finalizar a compra.",
+      a: "Pode pagar com M-Pesa, e-Mola, mKesh ou cartão Visa/Mastercard através da Debito Pay: no cartão é encaminhado para a página segura do provedor; nas carteiras móveis recebe o pedido de pagamento no telemóvel.",
     },
     {
       q: "O produto tem garantia?",

@@ -133,22 +133,25 @@ services:
       # Caminho fixo, montado num volume com o mesmo nome — ver volumes:.
       UPLOAD_DIR: /app/uploads
 
-      # Payments (PaySuite)
-      # `simulated` deixa os pagamentos online desativados em produção (os três
+      # Payments (Debito Pay)
+      # `simulated` deixa os pagamentos online desativados em produção (os
       # métodos do checkout respondem 503). Para cobrar a sério: PAYMENTS_MODE=live
-      # + PAYMENTS_API_KEY (PaySuite > Settings > API Access) — sem a chave a API
-      # NÃO arranca (ver PaySuitePaymentGateway), de propósito: um gateway "live"
-      # sem credenciais criaria pagamentos que nunca seriam cobrados.
+      # + PAYMENTS_API_KEY, PAYMENTS_MERCHANT_ID e PAYMENTS_WALLET_CODE
+      # (Debito Pay > Settings > API Keys/API) — sem eles a API NÃO arranca
+      # (ver DebitoPayPaymentGateway), de propósito: um gateway "live" sem
+      # credenciais criaria pagamentos que nunca seriam cobrados.
       PAYMENTS_MODE: ${PAYMENTS_MODE:-simulated}
-      PAYMENTS_BASE_URL: ${PAYMENTS_BASE_URL:-https://paysuite.tech/api/v1}
+      PAYMENTS_BASE_URL: ${PAYMENTS_BASE_URL:-https://api.debitopay.com/functions/v1}
       PAYMENTS_API_KEY: ${PAYMENTS_API_KEY:-}
-      # Chave partilhada para validar as notificações de pagamento
-      # (HMAC-SHA256 do corpo em X-Signature). Vazia → /api/payments/webhook
-      # responde 503 e, como a PaySuite confirma SÓ por webhook, todos os pedidos
-      # ficariam em "Aguarda pagamento".
+      PAYMENTS_MERCHANT_ID: ${PAYMENTS_MERCHANT_ID:-}
+      PAYMENTS_WALLET_CODE: ${PAYMENTS_WALLET_CODE:-}
+      # Segredo partilhado para validar as notificações de pagamento
+      # (HMAC-SHA256 de timestamp.corpo em X-DebitoPay-Signature +
+      # X-DebitoPay-Timestamp). Vazio → /api/payments/webhook responde 503 e
+      # nenhuma confirmação assíncrona é processada.
       PAYMENTS_WEBHOOK_SECRET: ${PAYMENTS_WEBHOOK_SECRET:-}
-      # URLs públicos da loja enviados em cada pagamento (notificação e regresso
-      # do cliente). Omitir usa a configuração de conta no painel da PaySuite.
+      # URLs públicos da loja (o webhook configura-se no painel da Debito Pay;
+      # return-url devolve o cliente após o pagamento).
       PAYMENTS_WEBHOOK_URL: ${PAYMENTS_WEBHOOK_URL:-}
       PAYMENTS_RETURN_URL: ${PAYMENTS_RETURN_URL:-}
       PAYMENTS_TIMEOUT_MS: ${PAYMENTS_TIMEOUT_MS:-15000}
@@ -162,12 +165,16 @@ services:
       # contentor e as funcionalidades ficavam silenciosamente desligadas.
       WHATSAPP_PROVIDER: ${WHATSAPP_PROVIDER:-generic}
       WHATSAPP_API_URL: ${WHATSAPP_API_URL:-}
+      WHATSAPP_API_URL: ${WHATSAPP_API_URL:-}
       WHATSAPP_API_TOKEN: ${WHATSAPP_API_TOKEN:-}
-      WHATSAPP_ADMIN_PHONE: ${WHATSAPP_ADMIN_PHONE:-}
       WHATSAPP_PHONE_NUMBER_ID: ${WHATSAPP_PHONE_NUMBER_ID:-}
       WHATSAPP_API_VERSION: ${WHATSAPP_API_VERSION:-v21.0}
       WHATSAPP_TEMPLATE_NAME: ${WHATSAPP_TEMPLATE_NAME:-}
       WHATSAPP_TEMPLATE_LANGUAGE: ${WHATSAPP_TEMPLATE_LANGUAGE:-pt_PT}
+      # Web Push (notificações do sistema no telemóvel, mesmo com a app fechada)
+      VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
+      VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
+      VAPID_SUBJECT: ${VAPID_SUBJECT:-mailto:suporte@norteshopmoz.com}
       AUDIT_WEBHOOK_URL: ${AUDIT_WEBHOOK_URL:-}
 
       # Social Login

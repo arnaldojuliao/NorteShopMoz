@@ -107,15 +107,19 @@ export function ProductCard({
       <div
         className={cn(
           "flex flex-1 flex-col",
-          compact ? "gap-1 p-2" : "gap-1.5 p-2.5",
+          compact
+            ? "gap-1 p-2"
+            : "gap-1 p-2 sm:gap-1.5 sm:p-2.5",
         )}
         style={{ containerType: "inline-size" }}
       >
         <Link href={`/produto/${product.slug}`} className="group/title">
           <h3
             className={cn(
-              "line-clamp-2 font-semibold leading-snug text-slate-900 transition-colors group-hover/title:text-primary-700",
-              compact ? "text-xs" : "text-[13px]",
+              "line-clamp-2 font-semibold text-slate-900 transition-colors group-hover/title:text-primary-700",
+              compact
+                ? "text-xs leading-tight"
+                : "text-xs leading-tight sm:text-[13px] sm:leading-snug",
             )}
           >
             {product.name}
@@ -124,7 +128,7 @@ export function ProductCard({
 
         {!compact && (
           <>
-            <p className="line-clamp-1 text-[11px] leading-tight text-slate-500">
+            <p className="line-clamp-1 text-xs leading-tight text-slate-500">
               {product.shortDescription}
             </p>
 
@@ -135,14 +139,20 @@ export function ProductCard({
         {/* Avaliação + etiqueta única (por prioridade): sempre na mesma linha;
             o texto diminui com a largura do cartão (container query). */}
         <div
-          className="flex min-w-0 flex-nowrap items-center gap-1 overflow-hidden whitespace-nowrap"
-          style={{ fontSize: "clamp(6px, 4.7cqw, 11px)" }}
+          className={cn(
+            "flex min-w-0 items-center gap-1",
+            compact
+              ? "flex-wrap gap-y-0.5"
+              : "flex-nowrap overflow-hidden whitespace-nowrap",
+          )}
+          style={{ fontSize: "clamp(11px, 6.2cqw, 12px)" }}
         >
           <Rating value={product.rating} count={product.ratingCount} size="xxs" className="shrink-0" />
           {label && (
             <span
               className={cn(
-                "min-w-0 truncate rounded-md px-1 py-0.5 font-bold leading-none",
+                "rounded-md px-1 py-0.5 font-bold leading-none",
+                compact ? "whitespace-nowrap" : "min-w-0 truncate",
                 LABEL_TONES[label.kind],
               )}
             >
@@ -151,13 +161,13 @@ export function ProductCard({
           )}
         </div>
 
-        <div className="mt-auto space-y-1.5 pt-0.5">
+        <div className="mt-auto space-y-1 pt-0 sm:space-y-1.5 sm:pt-0.5">
           <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
-            <span className="font-display text-sm font-bold text-slate-900 tabular-nums">
+            <span className="font-display text-sm font-bold leading-tight text-slate-900 tabular-nums">
               {format(product.price)}
             </span>
             {oldPrice && (
-              <span className="text-[11px] font-medium text-slate-400 line-through tabular-nums">
+              <span className="text-xs font-medium leading-tight text-slate-400 line-through tabular-nums">
                 {format(oldPrice)}
               </span>
             )}
@@ -172,7 +182,7 @@ export function ProductCard({
                 out ? "Produto esgotado" : `Adicionar ${product.name} ao carrinho`
               }
               className={cn(
-                "inline-flex h-8 w-full items-center justify-center gap-1 whitespace-nowrap rounded-xl px-2 text-[11px] font-semibold transition-all duration-200 md:text-xs",
+                "relative inline-flex h-10 w-full items-center justify-center gap-1 whitespace-nowrap rounded-xl px-2 text-xs font-semibold transition-all duration-200 after:absolute after:inset-x-0 after:-inset-y-0.5 after:content-[''] sm:h-9",
                 "bg-gradient-to-b from-brand to-brand-strong text-white shadow-sm hover:from-brand-strong hover:to-brand-deep active:scale-[0.98]",
                 "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-600",
                 "disabled:cursor-not-allowed disabled:opacity-60",
@@ -180,12 +190,12 @@ export function ProductCard({
             >
               {out ? (
                 <>
-                  <Package className="size-3.5 shrink-0" aria-hidden />
+                  <Package className="size-3 shrink-0 sm:size-3.5" aria-hidden />
                   Esgotado
                 </>
               ) : (
                 <>
-                  <ShoppingCart className="size-3.5 shrink-0" aria-hidden />
+                  <ShoppingCart className="size-3 shrink-0 sm:size-3.5" aria-hidden />
                   <span className="sm:hidden">Adicionar</span>
                   <span className="hidden sm:inline">Adicionar ao carrinho</span>
                 </>

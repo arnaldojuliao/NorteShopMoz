@@ -1,39 +1,176 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 import Link from "next/link";
+import { ArrowRight, TrendingUp } from "lucide-react";
 import { ProductImage } from "@/components/product/ProductImage";
+import { useCurrency } from "@/context/CurrencyContext";
+import { discountPct } from "@/lib/format";
+import { isTrendingProduct } from "@/lib/productLabel";
 import { cn } from "@/lib/utils";
 import type { Product } from "@/lib/types";
 
 const AUTO_SLIDE_MS = 6000;
+/** Número máximo de banners no carrossel. */
+const MAX_SLIDES = 3;
+/** Fotos verticais de produto à direita de cada banner. */
+const PRODUCTS_PER_SLIDE = 2;
 /** Duração aproximada do deslize suave programático (para normalizar clones). */
 const SMOOTH_SETTLE_MS = 520;
 
+/** Quantas miniaturas de produto compõem o fundo fotográfico do banner. */
+const BACKGROUND_TILES = 8;
+
+interface PromoBanner {
+  id: string;
+  products: Product[];
+}
+
 interface SlideItem {
-  product: Product;
+  banner: PromoBanner;
   clone: boolean;
   key: string;
   realIndex: number;
 }
 
+interface PromoCopy {
+  title: ReactNode;
+  /** Versão em texto simples do título, para aria-label. */
+  label: string;
+  subtitle: string;
+  trendIcon?: boolean;
+}
+
+function promoCopy(index: number, maxDiscount: number): PromoCopy {
+  if (index === 0) {
+    if (maxDiscount > 0) {
+      return {
+        title: (
+          <>
+            Até <span className="text-amber-300">{maxDiscount}%</span> de desconto
+          </>
+        ),
+        label: `Até ${maxDiscount}% de desconto`,
+        subtitle: "Em produtos selecionados",
+      };
+    }
+    return {
+      title: "Descontos especiais",
+      label: "Descontos especiais",
+      subtitle: "Em produtos selecionados",
+    };
+  }
+  if (index === 1) {
+    return {
+      title: "Tendências em alta",
+      label: "Tendências em alta",
+      subtitle: "O que todos estão a comprar",
+      trendIcon: true,
+    };
+  }
+  return {
+    title: "Ofertas imperdíveis",
+    label: "Ofertas imperdíveis",
+    subtitle: "Stock limitado. Aproveita já",
+  };
+}
+
+/**
+ * Agrupa os produtos em banners temáticos (2 fotos cada):
+ * 1. Descontos — os dois maiores descontos percentuais;
+ * 2. Tendências — produtos marcados como tendência e depois os restantes;
+ * 3. Ofertas — os produtos que sobrarem.
+ */
+function buildBanners(products: Product[]): PromoBanner[] {
+  const pctOf = (product: Product) =>
+    product.oldPrice && product.oldPrice > product.price
+      ? discountPct(product.oldPrice, product.price)
+      : 0;
+
+  const pool = [...products];
+  const banners: PromoBanner[] = [];
+
+  function pickWithFill(preferred: Product[]): Product[] {
+    const picks = preferred.slice(0, PRODUCTS_PER_SLIDE);
+    for (const product of pool) {
+      if (picks.length >= PRODUCTS_PER_SLIDE) break;
+      if (!picks.includes(product)) picks.push(product);
+    }
+    for (const product of picks) {
+      const idx = pool.indexOf(product);
+      if (idx >= 0) pool.splice(idx, 1);
+    }
+    return picks;
+  }
+
+  function pushBanner(picks: Product[]) {
+    if (picks.length === 0) return;
+    banners.push({ id: picks.map((p) => p.id).join("-"), products: picks });
+  }
+
+  // 1. Descontos: maiores percentagens primeiro.
+  if (pool.length > 0) {
+    const byDiscount = [...pool]
+      .filter((product) => pctOf(product) > 0)
+      .sort((a, b) => pctOf(b) - pctOf(a));
+    pushBanner(pickWithFill(byDiscount));
+  }
+
+  // 2. Tendências.
+  if (pool.length > 0 && banners.length < MAX_SLIDES) {
+    pushBanner(pickWithFill(pool.filter((product) => isTrendingProduct(product))));
+  }
+
+  // 3. Ofertas: restantes.
+  if (pool.length > 0 && banners.length < MAX_SLIDES) {
+    pushBanner(pickWithFill([]));
+  }
+
+  return banners;
+}
+
 /**
  * Carrossel de destaques da homepage — apenas mobile (`md:hidden`).
  *
- * Substitui no telemóvel a faixa rotativa de vantagens. É uma faixa de imagens
- * em largura total, encostada às laterais e a subir até ao topo (por trás do
- * cabeçalho transparente da homepage). Cada slide ocupa a largura toda e tem
- * 200px de altura. Avança sozinho a cada 6 segundos com deslize suave; pausa
- * enquanto o utilizador toca/arrasta e permite navegação pelos pontinhos.
+ * Cada slide é um banner promocional (não mostra nomes nem preços grandes):
+ * fundo em mosaico de fotos de produtos (sem cores lisas), texto grande à
+ * esquerda com informação de desconto, tendências ou ofertas e, à direita,
+ * duas fotos verticais de produto com borda branca de 3px e preço em etiqueta
+ * pequena. Máximo de 3 banners (2 produtos cada). Avança sozinho a cada 6
+ * segundos com deslize suave; pausa enquanto o utilizador toca/arrasta e
+ * permite navegação pelos pontinhos, sobrepostos na base.
  *
  * Loop infinito sem salto visível: existe um clone do último slide antes do
  * primeiro e um clone do primeiro depois do último. Ao chegar a um clone, o
- * carrossel salta instantaneamente para o slide real equivalente (mesma
- * imagem), por isso não se vê o «voltar para trás».
+ * carrossel salta instantaneamente para o slide real equivalente, por isso não
+ * se vê o «voltar para trás».
  */
 export function MobileFeaturedCarousel({ products }: { products: Product[] }) {
-  const slides = products.slice(0, 5);
+  const { format } = useCurrency();
+
+  const slides = buildBanners(products);
   const count = slides.length;
+  // Fotos de produtos para o fundo (mosaico fotográfico em vez de cores lisas).
+  const backgroundPhotos = Array.from(
+    new Set(products.flatMap((product) => product.images ?? []).filter(Boolean)),
+  );
+
+  const maxDiscount = (slides[0]?.products ?? []).reduce((max, product) => {
+    const pct =
+      product.oldPrice && product.oldPrice > product.price
+        ? discountPct(product.oldPrice, product.price)
+        : 0;
+    return Math.max(max, pct);
+  }, 0);
+
   // Os clones só entram depois da hidratação: no HTML inicial/SSR o primeiro
   // slide é logo o primeiro destaque real (sem flash do último slide).
   const mounted = useSyncExternalStore(
@@ -52,27 +189,27 @@ export function MobileFeaturedCarousel({ products }: { products: Product[] }) {
 
   const items: SlideItem[] =
     count < 2 || !mounted
-      ? slides.map((product, i) => ({
-          product,
+      ? slides.map((banner, i) => ({
+          banner,
           clone: false,
-          key: product.id,
+          key: banner.id,
           realIndex: i,
         }))
       : [
           {
-            product: slides[count - 1],
+            banner: slides[count - 1],
             clone: true,
             key: `clone-prev-${slides[count - 1].id}`,
             realIndex: count - 1,
           },
-          ...slides.map((product, i) => ({
-            product,
+          ...slides.map((banner, i) => ({
+            banner,
             clone: false,
-            key: product.id,
+            key: banner.id,
             realIndex: i,
           })),
           {
-            product: slides[0],
+            banner: slides[0],
             clone: true,
             key: `clone-next-${slides[0].id}`,
             realIndex: 0,
@@ -253,7 +390,7 @@ export function MobileFeaturedCarousel({ products }: { products: Product[] }) {
   return (
     <section
       aria-label="Destaques"
-      className="-mt-[61px] w-full pt-0 md:hidden"
+      className="relative -mt-[61px] w-full pt-0 md:hidden"
     >
       <div
         ref={trackRef}
@@ -268,57 +405,153 @@ export function MobileFeaturedCarousel({ products }: { products: Product[] }) {
         onTouchCancel={resumeAfterTouch}
       >
         {items.map((item, i) => {
-          const product = item.product;
+          const banner = item.banner;
+          const copy = promoCopy(item.realIndex % 3, maxDiscount);
+          const backgroundTiles =
+            backgroundPhotos.length > 0
+              ? Array.from(
+                  { length: BACKGROUND_TILES },
+                  (_, k) => backgroundPhotos[(k + item.realIndex * 3) % backgroundPhotos.length],
+                )
+              : [];
           return (
             <article
               key={item.key}
               aria-hidden={item.clone || undefined}
               aria-roledescription={item.clone ? undefined : "slide"}
-              aria-label={item.clone ? undefined : `${item.realIndex + 1} de ${count}: ${product.name}`}
-              className="relative h-[200px] w-full shrink-0 snap-start overflow-hidden bg-slate-900"
+              aria-label={item.clone ? undefined : `${item.realIndex + 1} de ${count}: ${copy.label}`}
+              className="relative h-[260px] w-full shrink-0 snap-start overflow-hidden bg-black"
             >
-              <ProductImage
-                src={product.images[0]}
-                alt={item.clone ? "" : product.name}
-                fill
-                sizes="(max-width: 768px) 100vw, 400px"
-                priority={i === (mounted && count > 1 ? 1 : 0)}
-                label={product.name}
-                imgClassName="object-cover"
-              />
-              {/* Gradiente discreto no topo para manter o cabeçalho legível. */}
-              <div className="pointer-events-none absolute inset-x-0 top-0 h-24 bg-gradient-to-b from-black/45 to-transparent" />
-              {!item.clone && (
-                <Link
-                  href={`/produto/${product.slug}`}
-                  aria-label={product.name}
-                  className="absolute inset-0"
-                />
+              {/* Fundo fotográfico: mosaico de fotos de produtos, escurecido
+                  para manter o texto e as fotos da direita legíveis. */}
+              {backgroundTiles.length > 0 && (
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 grid grid-cols-4 grid-rows-2"
+                >
+                  {backgroundTiles.map((src, k) => (
+                    <div
+                      key={`${item.key}-bg-${k}`}
+                      className="bg-cover bg-center"
+                      style={{ backgroundImage: `url("${src}")` }}
+                    />
+                  ))}
+                </div>
               )}
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 bg-black/60"
+              />
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 bg-gradient-to-r from-black/90 via-black/60 to-black/25"
+              />
+
+              <div className="relative z-10 flex h-full items-center gap-2.5 pb-11 pl-4 pr-3 pt-14">
+                {/* Texto promocional grande, sem nomes nem preços grandes. */}
+                <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+                  <p className="font-display text-[24px] font-extrabold leading-[1.05] tracking-tight text-white drop-shadow-sm min-[380px]:text-[27px]">
+                    {copy.title}
+                  </p>
+                  <p className="text-[13px] font-medium leading-snug text-white/85">
+                    {copy.subtitle}
+                  </p>
+                  {item.clone ? (
+                    <span className="mt-0.5 inline-flex w-fit items-center gap-1 rounded-full bg-white px-3 py-1.5 text-xs font-extrabold text-slate-900 shadow-sm">
+                      {copy.trendIcon ? (
+                        <TrendingUp className="size-3.5" aria-hidden />
+                      ) : null}
+                      Ver ofertas
+                      <ArrowRight className="size-3.5" aria-hidden />
+                    </span>
+                  ) : (
+                    <Link
+                      href="/explore"
+                      className="mt-0.5 inline-flex w-fit items-center gap-1 rounded-full bg-white px-3 py-1.5 text-xs font-extrabold text-slate-900 shadow-sm transition active:scale-95"
+                    >
+                      {copy.trendIcon ? (
+                        <TrendingUp className="size-3.5" aria-hidden />
+                      ) : null}
+                      Ver ofertas
+                      <ArrowRight className="size-3.5" aria-hidden />
+                    </Link>
+                  )}
+                </div>
+
+                {/* Duas fotos verticais de produto, cada uma com preço pequeno. */}
+                <div className="flex shrink-0 items-center gap-1.5">
+                  {banner.products.map((product) => {
+                    const cardClass =
+                      "relative block h-[108px] w-[74px] shrink-0 overflow-hidden rounded-xl border-[3px] border-solid border-white bg-white/10 shadow-lg min-[380px]:h-[118px] min-[380px]:w-[82px]";
+                    const inner = (
+                      <>
+                        <ProductImage
+                          src={product.images[0]}
+                          alt={item.clone ? "" : product.name}
+                          fill
+                          sizes="(max-width: 768px) 68px, 80px"
+                          priority={i === (mounted && count > 1 ? 1 : 0)}
+                          label=""
+                          imgClassName="object-cover"
+                        />
+                        <span className="absolute inset-x-1 bottom-1 truncate rounded-md bg-white/95 px-1 py-1 text-center text-[11px] font-extrabold leading-none text-slate-900 shadow-sm tabular-nums">
+                          {format(product.price)}
+                        </span>
+                      </>
+                    );
+                    return item.clone ? (
+                      <div key={product.id} className={cardClass}>
+                        {inner}
+                      </div>
+                    ) : (
+                      <Link
+                        key={product.id}
+                        href={`/produto/${product.slug}`}
+                        aria-label={`${product.name}: ${format(product.price)}`}
+                        className={cn(cardClass, "transition active:scale-[0.97]")}
+                      >
+                        {inner}
+                      </Link>
+                    );
+                  })}
+                </div>
+              </div>
             </article>
           );
         })}
       </div>
 
-      <div className="mt-2 flex items-center justify-center px-4">
-        {count > 1 && (
-          <div className="flex items-center gap-1.5" aria-label="Diapositivos de destaque">
-            {slides.map((product, i) => (
+      {count > 1 && (
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20">
+          {/* Gradiente na base para os pontinhos manterem contraste. */}
+          <div
+            aria-hidden="true"
+            className="absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-black/55 to-transparent"
+          />
+          <div
+            className="relative flex items-center justify-center"
+            aria-label="Diapositivos de destaque"
+          >
+            {slides.map((banner, i) => (
               <button
-                key={product.id}
+                key={banner.id}
                 type="button"
                 onClick={() => scrollToVirtual(i + 1)}
                 aria-label={`Ir para destaque ${i + 1}`}
                 aria-current={i === index ? "true" : undefined}
-                className={cn(
-                  "h-1.5 rounded-full transition-all duration-200",
-                  i === index ? "w-4 bg-primary-600" : "w-1.5 bg-slate-300",
-                )}
-              />
+                className="pointer-events-auto flex h-11 w-4 items-center justify-center"
+              >
+                <span
+                  className={cn(
+                    "block h-1.5 rounded-full shadow-sm transition-all duration-200",
+                    i === index ? "w-4 bg-white" : "w-1.5 bg-white/55",
+                  )}
+                />
+              </button>
             ))}
           </div>
-        )}
-      </div>
+        </div>
+      )}
     </section>
   );
 }

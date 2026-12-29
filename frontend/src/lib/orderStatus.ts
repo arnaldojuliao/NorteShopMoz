@@ -17,7 +17,7 @@ import type { Order, OrderStatus } from "@/lib/types";
  * pedido entregue poderia ser "avançado" para cancelado).
  */
 export const ORDER_STATUSES: OrderStatus[] = [
-  // Primeiro passo dos pagamentos com checkout hospedado (PaySuite): o pedido
+  // Primeiro passo dos pagamentos com checkout hospedado (Debito Pay): o pedido
   // existe mas ainda não foi pago. Fica na timeline para o admin o poder
   // confirmar à mão quando o webhook do provedor não chega.
   "Aguarda pagamento",
@@ -81,7 +81,7 @@ export const ORDER_TABS: OrderTab[] = [
     id: "a-processar",
     label: "A processar",
     // "Aguarda pagamento" é o estado inicial dos pedidos com checkout hospedado
-    // (PaySuite): enquanto o cliente não paga, é um pedido a processar.
+    // (Debito Pay): enquanto o cliente não paga, é um pedido a processar.
     statuses: ["Aguarda pagamento", "Pedido recebido", "Pagamento confirmado", "Em preparação"],
   },
   { id: "enviados", label: "Enviados", statuses: ["Enviado", "Em trânsito"] },

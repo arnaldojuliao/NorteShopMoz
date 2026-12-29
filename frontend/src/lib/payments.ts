@@ -9,9 +9,9 @@ import type { PaymentMethod } from "@/lib/types";
  *
  * Todos os métodos usam LINK de pagamento (checkout hospedado): o checkout só
  * pede a SELEÇÃO do método — ao comprar, o cliente é encaminhado para a página
- * do provedor (PaySuite), que é quem recolhe telefone/cartão e confirma por
- * webhook. Quando o gateway não devolve link, o admin cola-o no pedido e o
- * cliente é avisado.
+ * do provedor (Debito Pay): no cartão é o checkout hospedado; nas carteiras
+ * móveis a Debito Pay envia o pedido de pagamento para o telemóvel do cliente.
+ * A confirmação chega sempre por webhook.
  *
  * Não reintroduzir métodos OFFLINE (pagamento na entrega, transferência): foram
  * removidos a pedido e o backend rejeita esses rótulos com 400.
@@ -53,13 +53,13 @@ export const paymentMethods: PaymentMethod[] = [
 
 /**
  * O link é a página de pagamento do PROVEDOR (ex.:
- * `https://paysuite.tech/checkout/01m59hkmj6v7ejvmkzvwqce7z5`) — e não uma
+ * `https://debitopay.com/checkout/01m59hkmj6v7ejvmkzvwqce7z5`) — e não uma
  * página da própria loja?
  *
  * Só estes links abrem sozinhos depois dos 3 s de processamento e só estes são
- * apresentados como «Pagar agora»: o que o cliente paga tem de vir do provedor
- * (ou ser o link que o admin colou no pedido), nunca uma página da própria
- * loja — essa não é a página do provedor e não recolhe pagamento nenhum.
+ * apresentados como «Pagar agora»: o que o cliente paga tem de vir do provedor,
+ * nunca uma página da própria loja — essa não é a página do provedor e não
+ * recolhe pagamento nenhum.
  */
 export function isProviderPaymentLink(url: string | null | undefined): boolean {
   if (!url) return false;

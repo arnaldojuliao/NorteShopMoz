@@ -79,7 +79,7 @@ class ProductionConfigGuardTest {
                 whatsappProvider, whatsappToken, whatsappPhoneNumberId);
     }
 
-    /** Guarda sem URL de webhook configurado (usa a configuração de conta da PaySuite). */
+    /** Guarda sem URL de webhook configurado (usa a configuração de conta da Debito Pay). */
     private static ProductionConfigGuard guardSemWebhookUrl(Environment environment,
             String paymentsMode) {
         return new ProductionConfigGuard(environment, paymentsMode, "segredo-webhook", "",

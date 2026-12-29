@@ -33,7 +33,7 @@ interface CategoryPageClientProps {
     bestseller?: boolean;
     isNew?: boolean;
     dealOfDay?: boolean;
-    variants?: Array<{ type: "Cor" | "Tamanho"; options: Array<{ name: string; hex?: string }> }>;
+    variants?: Array<{ type: string; options: Array<{ name: string; hex?: string }> }>;
     deliveryDays: [number, number];
     freeShipping?: boolean;
     tags: string[];

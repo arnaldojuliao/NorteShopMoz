@@ -22,8 +22,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 
 /**
  * Ciclo de vida do pedido depois da criação: cancelamento, transições de
- * estado (timeline), expiração de pagamentos abandonados e link de pagamento
- * definido pelo admin.
+ * estado (timeline) e expiração de pagamentos abandonados.
  *
  * <p>Extraído do {@link OrderService} (que fica só com a criação/checkout): as
  * regras de progressão vivem em {@link OrderStatus#canTransitionTo(OrderStatus)}
@@ -41,10 +40,11 @@ public class OrderLifecycleService {
     private final CouponService couponService;
     private final StockService stockService;
     private final WhatsAppNotificationService whatsApp;
+    private final WebPushService webPush;
 
     public OrderLifecycleService(OrderRepository orderRepository, ProductRepository productRepository,
             EmailService emailService, PaymentService paymentService, CouponService couponService,
-            StockService stockService, WhatsAppNotificationService whatsApp) {
+            StockService stockService, WhatsAppNotificationService whatsApp, WebPushService webPush) {
         this.orderRepository = orderRepository;
         this.productRepository = productRepository;
         this.emailService = emailService;
@@ -52,6 +52,7 @@ public class OrderLifecycleService {
         this.couponService = couponService;
         this.stockService = stockService;
         this.whatsApp = whatsApp;
+        this.webPush = webPush;
     }
 
     // ── Cancelamento ─────────────────────────────────────────────────────────────
@@ -142,6 +143,7 @@ public class OrderLifecycleService {
                 }
                 emailService.sendOrderCancellation(cancelled);
                 whatsApp.sendOrderStatusUpdate(cancelled);
+                webPush.sendOrderStatusUpdate(cancelled);
             }
         });
         return cancelled;
@@ -215,6 +217,7 @@ public class OrderLifecycleService {
             public void afterCommit() {
                 emailService.sendOrderStatusUpdate(updated);
                 whatsApp.sendOrderStatusUpdate(updated);
+                webPush.sendOrderStatusUpdate(updated);
             }
         });
         return updated;
@@ -224,7 +227,7 @@ public class OrderLifecycleService {
 
     /**
      * Cancela os pedidos em "Aguarda pagamento" criados antes do corte e repõe o
-     * stock — o carrinho do checkout é pago fora da loja (PaySuite/página do
+     * stock — o carrinho do checkout é pago fora da loja (Debito Pay/página do
      * provedor) e um cliente que desista deixa o stock reservado para sempre se
      * ninguém cancelar. Corre agendado ({@code AbandonedOrderCleanup},
      * {@code app.orders.payment-expiry-minutes}, 24 h por omissão; 0 = desligado).
@@ -253,41 +256,5 @@ public class OrderLifecycleService {
             }
         }
         return expired;
-    }
-
-    /**
-     * Admin cola o link de pagamento de um pedido em «Aguarda pagamento».
-     *
-     * <p>Serve o caso em que o gateway não devolveu link no checkout (ou o
-     * pedido foi criado sem gateway). Ao gravar, o cliente é avisado por email
-     * e WhatsApp — e a página de acompanhamento passa a mostrar «Pagar agora».
-     * É o ÚNICO caminho para um link: o cliente não gera o seu próprio (cobranças
-     * novas sem supervisão criariam pagamentos duplicados).</p>
-     */
-    @Transactional
-    public Order setPaymentLinkByAdmin(String id, String url) {
-        Order order = orderRepository.findById(id)
-                .orElseThrow(() -> ApiException.notFound("Pedido não encontrado"));
-        if (order.getStatus() != OrderStatus.AGUARDA_PAGAMENTO) {
-            throw ApiException.badRequest("Este pedido não está à espera de pagamento (estado: "
-                    + order.getStatus().getLabel() + ")");
-        }
-        String link = url == null ? "" : url.trim();
-        if (link.isEmpty() || link.length() > 500
-                || !(link.startsWith("https://") || link.startsWith("http://"))) {
-            throw ApiException.badRequest("Link de pagamento inválido — use um URL http(s) até 500 caracteres.");
-        }
-        order.setCheckoutUrl(link);
-        Order saved = orderRepository.save(order);
-        log.info("Link de pagamento definido manualmente para o pedido {}", order.getId());
-        // Notificação só DEPOIS DO COMMIT: um rollback nunca pode ter avisado o cliente.
-        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-            @Override
-            public void afterCommit() {
-                emailService.sendPaymentLinkReady(saved);
-                whatsApp.sendPaymentLinkReady(saved);
-            }
-        });
-        return saved;
     }
 }

@@ -315,19 +315,6 @@ export async function fetchSalesStatsPeriod(from: string, to: string) {
   return data;
 }
 
-/**
- * Admin define o link de pagamento de um pedido em «Aguarda pagamento» —
- * usado quando o gateway não devolveu link no checkout. O cliente é avisado
- * pelo servidor (email/WhatsApp) ao gravar.
- */
-export async function setOrderPaymentLink(id: string, url: string): Promise<Order> {
-  const { data } = await apiPost<{ data: Order }>(
-    `/api/orders/admin/${encodeURIComponent(id)}/payment-link`,
-    { url },
-  );
-  return data;
-}
-
 /** URL do export CSV (mesmos filtros do painel) — usado num link de download. */
 export function adminOrdersExportUrl(from: string, to: string, status?: OrderStatus | ""): string {
   const params = new URLSearchParams();

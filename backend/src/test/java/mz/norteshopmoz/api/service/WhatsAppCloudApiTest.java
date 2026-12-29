@@ -2,6 +2,7 @@ package mz.norteshopmoz.api.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -10,15 +11,14 @@ import java.io.IOException;
 import java.math.BigDecimal;
 import java.net.InetSocketAddress;
 import java.time.Instant;
-import java.util.ArrayList;
-import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import mz.norteshopmoz.api.config.AppProperties;
 import mz.norteshopmoz.api.domain.Order;
 import mz.norteshopmoz.api.domain.OrderAddress;
-import mz.norteshopmoz.api.domain.OrderItem;
 import mz.norteshopmoz.api.domain.OrderStatus;
+import mz.norteshopmoz.api.domain.UserAccount;
 import mz.norteshopmoz.api.repository.UserRepository;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -30,7 +30,7 @@ import org.junit.jupiter.api.Test;
  */
 class WhatsAppCloudApiTest {
 
-    private static final String ADMIN_PHONE = "+258 84 123 4567";
+    private static final String USER_ID = "u-cloud";
     private static final String PHONE_NUMBER_ID = "123456789";
     private static final String TOKEN = "token-da-meta";
 
@@ -75,28 +75,37 @@ class WhatsAppCloudApiTest {
 
     private WhatsAppNotificationService service(String phoneNumberId, String apiVersion,
                                                 String templateName, String templateLanguage) {
+        return service(TOKEN, phoneNumberId, apiVersion, templateName, templateLanguage);
+    }
+
+    private WhatsAppNotificationService service(String token, String phoneNumberId, String apiVersion,
+                                                String templateName, String templateLanguage) {
+        UserRepository users = mock(UserRepository.class);
+        when(users.findById(USER_ID)).thenReturn(Optional.of(UserAccount.builder()
+                .id(USER_ID)
+                .phone("+258 84 123 4567")
+                .notifWhatsappOrder(true)
+                .build()));
         AppProperties props = new AppProperties(
                 null, null,
                 new AppProperties.Mail(null, "loja@norteshopmoz.com", "https://loja.mz"),
                 null, null, null, null,
-                new AppProperties.Whatsapp("cloud", baseUrl(), TOKEN, ADMIN_PHONE,
+                new AppProperties.Whatsapp("cloud", baseUrl(), token,
                         phoneNumberId, apiVersion, templateName, templateLanguage), null);
-        return new WhatsAppNotificationService(mock(UserRepository.class), props);
+        return new WhatsAppNotificationService(users, props);
     }
 
-    private Order orderWithoutLink() {
+    private Order order() {
         return Order.builder()
                 .id("NSM-CLOUD-1")
+                .userId(USER_ID)
                 .date(Instant.now())
-                .items(new ArrayList<>(List.of(
-                        OrderItem.builder()
-                                .productId("p-1").slug("camisola").name("Camisola")
-                                .image("img.jpg").price(new BigDecimal("900")).qty(1).build())))
                 .subtotal(new BigDecimal("900"))
                 .shipping(BigDecimal.ZERO)
                 .discount(BigDecimal.ZERO)
                 .total(new BigDecimal("900"))
-                .status(OrderStatus.AGUARDA_PAGAMENTO)
+                .status(OrderStatus.ENVIADO)
+                .trackingCode("TRK-9")
                 .address(OrderAddress.builder()
                         .fullName("Cliente Cloud").phone("841234567")
                         .email("cliente@example.com").address("Rua 1")
@@ -111,7 +120,7 @@ class WhatsAppCloudApiTest {
         WhatsAppNotificationService service = service(PHONE_NUMBER_ID, "", null, null);
         assertThat(service.enabled()).isTrue();
 
-        service.sendPaymentLinkRequestToAdmin(orderWithoutLink());
+        service.sendOrderStatusUpdate(order());
 
         assertThat(received.await(5, TimeUnit.SECONDS))
                 .as("a Cloud API falsa recebeu o POST")
@@ -124,8 +133,8 @@ class WhatsAppCloudApiTest {
         assertThat(lastBody.path("text").path("preview_url").asBoolean()).isFalse();
         assertThat(lastBody.path("text").path("body").asText())
                 .contains("NSM-CLOUD-1")
-                .contains("Camisola")
-                .contains("https://loja.mz/admin");
+                .contains("TRK-9")
+                .contains("https://loja.mz/pedido/NSM-CLOUD-1");
     }
 
     @Test
@@ -134,7 +143,7 @@ class WhatsAppCloudApiTest {
                 PHONE_NUMBER_ID, "v22.0", "order_update", "pt_PT");
         assertThat(service.enabled()).isTrue();
 
-        service.sendPaymentLinkRequestToAdmin(orderWithoutLink());
+        service.sendOrderStatusUpdate(order());
 
         assertThat(received.await(5, TimeUnit.SECONDS)).isTrue();
         assertThat(lastPath).isEqualTo("/v22.0/" + PHONE_NUMBER_ID + "/messages");
@@ -148,24 +157,18 @@ class WhatsAppCloudApiTest {
         assertThat(component.path("parameters").path(0).path("type").asText()).isEqualTo("text");
         assertThat(component.path("parameters").path(0).path("text").asText())
                 .contains("NSM-CLOUD-1")
-                .contains("https://loja.mz/admin");
+                .contains("https://loja.mz/pedido/NSM-CLOUD-1");
     }
 
     @Test
     void semTokenOuPhoneNumberIdCanalFicaDesligadoENaoEnvia() throws Exception {
-        WhatsAppNotificationService semToken = new WhatsAppNotificationService(
-                mock(UserRepository.class),
-                new AppProperties(null, null,
-                        new AppProperties.Mail(null, "loja@norteshopmoz.com", "https://loja.mz"),
-                        null, null, null, null,
-                        new AppProperties.Whatsapp("cloud", baseUrl(), "", ADMIN_PHONE,
-                                PHONE_NUMBER_ID, null, null, null), null));
+        WhatsAppNotificationService semToken = service("", PHONE_NUMBER_ID, null, null, null);
         assertThat(semToken.enabled()).isFalse();
-        semToken.sendPaymentLinkRequestToAdmin(orderWithoutLink());
+        semToken.sendOrderStatusUpdate(order());
 
-        WhatsAppNotificationService semNumero = service("", null, null, null);
+        WhatsAppNotificationService semNumero = service(TOKEN, null, null, null, null);
         assertThat(semNumero.enabled()).isFalse();
-        semNumero.sendPaymentLinkRequestToAdmin(orderWithoutLink());
+        semNumero.sendOrderStatusUpdate(order());
 
         assertThat(received.await(1, TimeUnit.SECONDS))
                 .as("nada foi enviado sem credenciais completas da Cloud API")

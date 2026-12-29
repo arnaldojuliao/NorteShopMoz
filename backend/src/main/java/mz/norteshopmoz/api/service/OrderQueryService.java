@@ -105,14 +105,8 @@ public class OrderQueryService {
             statusCounts.put(((OrderStatus) row[0]).getLabel(), ((Number) row[1]).longValue());
         }
 
-        // Badge do painel: pedidos a aguardar pagamento que ficaram sem link do
-        // gateway (o admin tem de colar um). Contagem no SQL — não depende da
-        // página/filtro que está aberta no painel.
-        long missingPaymentLink = orderRepository.countMissingPaymentLink(OrderStatus.AGUARDA_PAGAMENTO);
-
         return new OrderPage(result.getContent(), result.getNumber(), result.getSize(),
-                result.getTotalElements(), result.getTotalPages(), result.hasNext(), statusCounts,
-                missingPaymentLink);
+                result.getTotalElements(), result.getTotalPages(), result.hasNext(), statusCounts);
     }
 
     @Transactional(readOnly = true)

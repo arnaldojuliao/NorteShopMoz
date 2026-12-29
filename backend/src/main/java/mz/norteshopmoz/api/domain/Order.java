@@ -101,16 +101,14 @@ public class Order {
     private String trackingCode;
 
     /**
-     * URL da página de pagamento do provedor (PaySuite), para pedidos em
-     * "Aguarda pagamento".
+     * URL da página de pagamento do provedor (Debito Pay), devolvida pelo
+     * gateway no checkout (cartão). Mobile money não devolve URL: o pedido é
+     * enviado diretamente para o telemóvel do cliente.
      *
      * <p>Persistido (V12) de propósito: se o cliente fechar o browser sem pagar,
      * a página de acompanhamento (/pedido/{id}) continua a poder enviá-lo para
      * pagar — e o email de confirmação inclui o botão "Pagar agora". Para
-     * pedidos em estados seguintes fica null (o webhook limpa-o ao confirmar), e
-     * para pedidos sem link o admin cola-o no painel
-     * ({@code POST /api/orders/admin/{id}/payment-link}) — é o único caminho,
-     * o cliente nunca gera o seu próprio.</p>
+     * pedidos em estados seguintes fica null (o webhook limpa-o ao confirmar).</p>
      */
     @Column(length = 500)
     private String checkoutUrl;

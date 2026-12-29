@@ -1,18 +1,17 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { usePathname } from "next/navigation";
-import { Bell, ChevronLeft, Heart, Share2 } from "lucide-react";
+import { ChevronLeft, Heart, Share2 } from "lucide-react";
 import { CategoryStrip } from "@/components/layout/CategoryStrip";
+import { NotificationMenu } from "@/components/layout/NotificationMenu";
 import { PurchaseBoxIcon } from "@/components/layout/PurchaseBoxIcon";
 import { SearchCombobox } from "@/components/layout/SearchCombobox";
-import { useAuth } from "@/context/AuthContext";
 import { useFavorites } from "@/context/FavoritesContext";
 import { useToast } from "@/context/ToastContext";
 import { cn } from "@/lib/utils";
-import { markNotificationsRead, useHasUnreadNotifications } from "@/lib/notifications";
 
 /**
  * Cabeçalho mobile das páginas de loja — **só** na home, em `/categorias` e em
@@ -30,59 +29,38 @@ import { markNotificationsRead, useHasUnreadNotifications } from "@/lib/notifica
  * a pedido — o cabeçalho ficou mais curto (105px). O desktop mantém a sua
  * barra de anúncio, no `Header`.
  *
- * O ícone de notificações leva às preferências de notificação, em
- * `/configuracoes#notificacoes` (o projeto não tem um centro de notificações).
+ * O ícone de notificações abre uma caixa suspensa com a lista de
+ * notificações (`NotificationMenu`), em vez de navegar para outra página.
  */
 export function MobileStoreHeader({ className }: { className?: string }) {
-  const { user } = useAuth();
   const { count: favCount } = useFavorites();
   const { notify } = useToast();
-  const hasUnreadNotifications = useHasUnreadNotifications(user?.id ?? null);
   const router = useRouter();
   const pathname = usePathname();
   // Na página de produto o cabeçalho muda de papel: seta de recuo no lugar do
   // logo, partilhar no lugar dos favoritos e sem faixa de categorias.
   const isProduct = pathname.startsWith("/produto/");
-  // Em todas as rotas com cabeçalho mobile, EXCETO /categorias: o cabeçalho
-  // esconde-se ao rolar para BAIXO e volta ao rolar para CIMA (comportamento
-  // de app de compras). Em /categorias fica sempre fixo, a pedido.
-  // `lastY` guarda o último Y; só muda de estado com delta > 4px para não
-  // tremular com micro-gestos e `y < 80` garante o topo sempre com cabeçalho.
-  const [hidden, setHidden] = useState(false);
+  // O cabeçalho fica sempre fixo no topo (não se esconde ao rolar).
+  // Na home, fica transparente enquanto a página está no topo.
   const [atTop, setAtTop] = useState(pathname === "/");
-  const lastY = useRef(0);
-  const hideOnScroll = pathname !== "/categorias";
   const isHome = pathname === "/";
   const transparent = isHome && atTop;
 
   useEffect(() => {
-    if (!hideOnScroll) return;
-    const onScroll = () => {
-      const y = window.scrollY;
-      if (isHome) setAtTop(y <= 8);
-      const delta = y - lastY.current;
-      if (y < 80) {
-        setHidden(false);
-      } else if (delta > 4) {
-        setHidden(true);
-      } else if (delta < -4) {
-        setHidden(false);
-      }
-      lastY.current = y;
-    };
+    if (!isHome) return;
+    const onScroll = () => setAtTop(window.scrollY <= 8);
     onScroll();
     window.addEventListener("scroll", onScroll, { passive: true });
     return () => window.removeEventListener("scroll", onScroll);
-  }, [hideOnScroll, isHome]);
+  }, [isHome]);
 
   return (
     <header
       className={cn(
-        "sticky top-0 z-50 text-white transition-[transform,background-color,box-shadow] duration-300 ease-out md:hidden",
+        "sticky top-0 z-50 text-white transition-[background-color,box-shadow] duration-300 ease-out md:hidden",
         transparent
           ? "bg-transparent shadow-none"
           : "bg-gradient-to-r from-header to-header-strong shadow-md shadow-header/20",
-        hideOnScroll && hidden && "-translate-y-full",
         className,
       )}
     >
@@ -112,25 +90,7 @@ export function MobileStoreHeader({ className }: { className?: string }) {
           </button>
         ) : (
           <div className="flex shrink-0 items-center">
-            <Link
-              href="/configuracoes#notificacoes"
-              aria-label={hasUnreadNotifications ? "Notificações (por ler)" : "Notificações"}
-              title="Notificações"
-              onClick={() => markNotificationsRead(user?.id ?? null)}
-              className={cn(
-                "relative flex size-10 shrink-0 items-center justify-center rounded-full text-white transition hover:bg-white/15 active:scale-95",
-                transparent && "drop-shadow-[0_1px_2px_rgba(0,0,0,0.55)]",
-              )}
-            >
-              <Bell className="size-6" />
-              {hasUnreadNotifications && (
-                <span
-                  aria-hidden="true"
-                  data-testid="notifications-dot"
-                  className="absolute right-1.5 top-1.5 size-2.5 rounded-full bg-danger ring-2 ring-white"
-                />
-              )}
-            </Link>
+            <NotificationMenu transparent={transparent} />
             <Link
               href="/pedidos"
               aria-label="Meus pedidos"

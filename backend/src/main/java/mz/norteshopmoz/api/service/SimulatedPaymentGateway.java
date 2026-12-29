@@ -16,11 +16,10 @@ import org.springframework.stereotype.Component;
  * {@code Aguarda pagamento} — sem página de pagamento própria.
  *
  * <p>Existiu uma página {@code /pagamento-simulado} que imitava o provedor e
- * confirmava o pedido sem dinheiro nenhum; foi removida. O link que o cliente
- * abre é sempre o do provedor (PaySuite) ou o que o admin cola no pedido — em
- * dev, o pedido fica a aguardar esse link, exatamente como em produção quando
- * o gateway não devolve um. Quem confirma um pagamento é o webhook assinado,
- * nunca a loja.</p>
+ * confirmava o pedido sem dinheiro nenhum; foi removida. Em produção o link que
+ * o cliente abre é sempre o do provedor (Debito Pay) ou o pagamento é
+ * confirmado no telemóvel; em dev o pedido fica a aguardar confirmação. Quem
+ * confirma um pagamento é o webhook assinado, nunca a loja.</p>
  *
  * <p><strong>Nunca é registado no perfil {@code prod}</strong>: um deploy com
  * {@code PAYMENTS_MODE=simulated} (o valor por omissão) não pode confirmar
@@ -42,14 +41,13 @@ public class SimulatedPaymentGateway implements PaymentGateway {
 
     public SimulatedPaymentGateway(AppProperties props) {
         // Sem estado: já não existe página de pagamento própria (o link vem do
-        // provedor, ou é o admin que o cola no pedido). O parâmetro mantém-se
-        // para o bean continuar igual ao dos gateways reais.
+        // provedor no cartão; as carteiras móveis confirmam no telemóvel). O
+        // parâmetro mantém-se para o bean continuar igual ao dos gateways reais.
     }
 
     /**
      * Cria a cobrança <strong>pendente</strong> — referência do provedor, sem
-     * {@code checkout_url}. O link que o cliente abre vem da PaySuite ou do
-     * admin (campo do pedido no painel); este gateway não tem página própria.
+     * {@code checkout_url}. Este gateway não tem página própria.
      */
     @Override
     public PaymentCharge charge(String reference, String methodId, String phone, String cardLast4,
@@ -60,12 +58,12 @@ public class SimulatedPaymentGateway implements PaymentGateway {
             throw new IllegalArgumentException("Valor de cobrança inválido: " + amount);
         }
         String paymentId = "SIM-" + randomCode(10);
-        // Sem página de pagamento própria: o link que o cliente abre é o do
-        // provedor (PaySuite) ou o que o admin cola no painel. Antes gerava-se
-        // aqui um link interno (/pagamento-simulado) que parecia um pagamento a
-        // sério e confirmava pedidos sem dinheiro nenhum — foi removido.
+        // Sem página de pagamento própria: em dev o pedido fica a aguardar a
+        // confirmação do webhook assinado. Antes gerava-se aqui um link interno
+        // (/pagamento-simulado) que parecia um pagamento a sério e confirmava
+        // pedidos sem dinheiro nenhum — foi removido.
         log.info("[PAGAMENTO SIMULADO] Cobrança {} criada (método {}, {} {}) SEM link de pagamento "
-                        + "— o pedido {} fica a aguardar o link enviado pelo admin.",
+                        + "— o pedido {} fica a aguardar confirmação.",
                 paymentId, methodId, amount, currency, reference);
         return new PaymentCharge(paymentId, null);
     }
@@ -76,7 +74,7 @@ public class SimulatedPaymentGateway implements PaymentGateway {
         log.info("[PAGAMENTO SIMULADO] Estorno registado para a referência {} ({})", reference, amount);
     }
 
-    /** A página de pagamento é própria (como a PaySuite) — o checkout não recolhe dados. */
+    /** A página de pagamento é própria (como a Debito Pay) — o checkout não recolhe dados. */
     @Override
     public boolean hostedCheckout() {
         return true;

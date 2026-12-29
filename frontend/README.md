@@ -42,7 +42,7 @@ npm run cf:deploy  # build + deploy para a Cloudflare
 - **Páginas internas**: produto (galeria, variantes, tabs com avaliações
   submetidas por clientes, JSON-LD), categoria (filtros + ordenação), pesquisa,
   carrinho, checkout com os métodos de pagamento online moçambicanos (M-Pesa,
-  e-Mola, mKesh e cartão Visa/Mastercard — checkout hospedado da PaySuite;
+  e-Mola, mKesh e cartão Visa/Mastercard — checkout hospedado da Debito Pay;
   `simulated` em dev),
   área de conta (perfil, pedidos, favoritos, endereços sincronizados, estado dos
   pedidos) e autenticação real (Supabase Auth ou JWT local em modo legado).
@@ -118,11 +118,13 @@ legados exigem prova de contacto). Rotas proxy same-origin:
 (admin — encaminha o `Authorization`; só avança na timeline, 400 ao recuar) e
 `GET /api/admin/orders` (lista admin de todos os pedidos, com filtro `?status=`).
 
-**Pagamentos online (M-Pesa, e-Mola, cartão)** — ativos no checkout. Com o
-gateway real (PaySuite, `PAYMENTS_MODE=live`) o servidor devolve `checkoutUrl` e o
-checkout **redireciona** o cliente para a página de pagamento do provedor, que
-recolhe os dados do método; o pedido entra em **“Aguarda pagamento”** e só passa a
-“Pagamento confirmado” quando o webhook do provedor chega. Em modo `simulated`
+**Pagamentos online (M-Pesa, e-Mola, mKesh, cartão)** — ativos no checkout. Com o
+gateway real (Debito Pay, `PAYMENTS_MODE=live`) o servidor cria o pagamento e, no
+cartão, devolve `checkoutUrl` — o checkout **redireciona** o cliente para a página
+de pagamento do provedor, que recolhe os dados do cartão. Mobile money usa o
+telefone de contacto do endereço para a Debito Pay enviar o pedido de pagamento ao
+telemóvel. O pedido entra em **“Aguarda pagamento”** e só passa a “Pagamento
+confirmado” quando o webhook assinado do provedor chega. Em modo `simulated`
 (dev) a cobrança é imediata, com referência gerada localmente, e não há
 redirecionamento — `GET /api/payments/methods` expõe `hostedCheckout` para o
 checkout escolher entre os dois fluxos.

@@ -13,7 +13,8 @@ export interface VariantOption {
 }
 
 export interface ProductVariant {
-  type: "Cor" | "Tamanho";
+  /** Tipo de variante: "Cor", "Tamanho", "Metros", … */
+  type: string;
   options: VariantOption[];
 }
 
@@ -187,8 +188,9 @@ export interface Order {
   /** Referência da cobrança online (M-Pesa/e-Mola/mKesh/cartão) — opcional. */
   paymentReference?: string;
   /**
-   * URL da página de pagamento do provedor (PaySuite). Persistida desde a V12:
-   * vem na criação, no histórico e depois de o admin a gerar ou colar de novo.
+   * URL da página de pagamento do provedor (Debito Pay), devolvida pelo gateway
+   * na criação (cartão). Persistida desde a V12: fica disponível no histórico e
+   * na página do pedido.
    */
   checkoutUrl?: string;
   /** Código do cupão aplicado ao pedido — opcional. */

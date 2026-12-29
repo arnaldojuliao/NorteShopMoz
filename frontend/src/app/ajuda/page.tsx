@@ -10,7 +10,7 @@ export const metadata: Metadata = {
 const faqs = [
   {
     q: "Como faço uma encomenda?",
-    a: "Procure o produto, adicione ao carrinho e finalize a compra no checkout. Ao comprar, recebe um link de pagamento para concluir com o método escolhido.",
+    a: "Procure o produto, adicione ao carrinho e finalize a compra no checkout. Ao comprar, conclui o pagamento pelo método escolhido: com cartão é encaminhado para a página segura da Debito Pay; com carteira móvel recebe o pedido no telemóvel.",
   },
   {
     q: "Quanto demora a entrega?",
@@ -18,11 +18,11 @@ const faqs = [
   },
   {
     q: "Que métodos de pagamento aceitam?",
-    a: "Aceitamos M-Pesa, e-Mola, mKesh e cartão Visa/Mastercard, todos pagos online através de um link de pagamento seguro. No checkout escolhe apenas o método — os dados (número da carteira ou cartão) são pedidos na página de pagamento.",
+    a: "Aceitamos M-Pesa, e-Mola, mKesh e cartão Visa/Mastercard, todos processados online pela Debito Pay. No checkout escolhe o método: no cartão é encaminhado para a página segura do provedor; nas carteiras móveis recebe um pedido de pagamento no telemóvel (associado ao número de contacto indicado).",
   },
   {
-    q: "Onde vejo o link de pagamento?",
-    a: "Depois de clicar em Comprar, a loja mostra o ecrã “Aguarde o link de pagamento” com o resumo da compra. O link chega pela conversa com o fornecedor (WhatsApp) e também fica no email de confirmação e na página do pedido. Se o link expirar, a página do pedido gera um novo.",
+    q: "Onde pago ou acompanho o pedido?",
+    a: "No cartão, é encaminhado automaticamente para a página de pagamento da Debito Pay; se fechar a página, pode voltar a pagar pela página do pedido em «Meus pedidos». Nas carteiras móveis (M-Pesa, e-Mola, mKesh), confirme o pedido no seu telemóvel. O estado fica sempre disponível no email de confirmação e na página do pedido.",
   },
   {
     q: "E se o produto não for o que esperava?",

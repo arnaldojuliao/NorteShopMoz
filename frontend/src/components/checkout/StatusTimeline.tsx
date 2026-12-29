@@ -21,7 +21,7 @@ const steps: { status: OrderStatus; icon: typeof Truck; label: string }[] = [
 ];
 
 export function StatusTimeline({ current }: { current: OrderStatus }) {
-  // Pagamento pendente (checkout hospedado da PaySuite) sai da timeline: o
+  // Pagamento pendente (checkout hospedado da Debito Pay) sai da timeline: o
   // pedido foi criado mas nenhum passo do percurso está concluído — mostrá-lo
   // como "Pedido recebido" dava a ideia errada de que já nada falta pagar.
   if (current === "Aguarda pagamento") {

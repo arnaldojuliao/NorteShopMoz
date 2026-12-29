@@ -49,7 +49,7 @@ function isRecentProduct(createdAt: string | undefined, now: number): boolean {
   return now - created <= RECENT_PRODUCT_DAYS * DAY_MS;
 }
 
-function isTrending(product: LabelSource): boolean {
+export function isTrendingProduct(product: LabelSource): boolean {
   if (product.trending) return true;
   const badgeNames = (product.badges ?? []).map((b) => String(b).toUpperCase());
   if (badgeNames.some((b) => b === "TENDÊNCIA" || b === "TENDENCIA")) return true;
@@ -84,7 +84,7 @@ export function getProductLabel(product: LabelSource, now: number = Date.now()):
     return { kind: "new", text: "Novidade" };
   }
 
-  if (isTrending(product)) {
+  if (isTrendingProduct(product)) {
     return { kind: "trending", text: "Tendência" };
   }
 

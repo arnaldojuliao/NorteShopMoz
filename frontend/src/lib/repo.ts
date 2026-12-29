@@ -10,7 +10,7 @@ import {
   products as localProducts,
   searchProducts as localSearch,
 } from "@/lib/data/products";
-import { newCategories as localCategories } from "@/lib/new-categories";
+import { localCategoryTree } from "@/lib/local-category-tree";
 
 /**
  * Repositório de dados — ÚNICO ponto de acesso aos dados.
@@ -173,7 +173,7 @@ export const repo = {
       const { data } = await apiGet<{ data: Category[] }>("/api/categories/tree", 60_000);
       return (data ?? []).filter((c) => !isTestCategory(c.slug));
     } catch {
-      return demoDataEnabled ? localCategories : [];
+      return demoDataEnabled ? localCategoryTree : [];
     }
   },
 
@@ -187,7 +187,7 @@ export const repo = {
       );
       return data.filter((c) => !isTestCategory(c.slug));
     } catch {
-      return demoDataEnabled ? localCategories : [];
+      return demoDataEnabled ? localCategoryTree : [];
     }
   },
 

@@ -62,7 +62,7 @@ const faqs = [
   },
   {
     q: "Aceitam M-Pesa ou e-Mola?",
-    a: "Sim! Aceitamos M-Pesa, e-Mola e cartão bancário (Visa/Mastercard), processados pela PaySuite. Veja a página de Pagamentos para os detalhes.",
+    a: "Sim! Aceitamos M-Pesa, e-Mola e cartão bancário (Visa/Mastercard), processados pela Debito Pay. Veja a página de Pagamentos para os detalhes.",
   },
 ];
 

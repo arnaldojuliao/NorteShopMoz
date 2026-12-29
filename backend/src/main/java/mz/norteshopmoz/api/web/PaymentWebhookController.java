@@ -14,9 +14,10 @@ import org.springframework.web.bind.annotation.RestController;
  * Notificações do gateway de pagamento (webhook).
  *
  * <p><strong>Público, de propósito</strong>: o provedor de pagamentos não tem
- * sessão na loja. A autenticação é a assinatura HMAC do corpo
- * ({@code X-Signature}, como a PaySuite a envia; aceita-se também o antigo
- * {@code X-NSM-Signature}), verificada em {@link PaymentWebhookService} — sem
+ * sessão na loja. A autenticação é a assinatura HMAC-SHA256
+ * ({@code X-DebitoPay-Signature} + {@code X-DebitoPay-Timestamp}, como a Debito
+ * Pay a envia; aceita-se também o antigo {@code X-Signature} só com o corpo),
+ * verificada em {@link PaymentWebhookService} — sem
  * ela, qualquer pessoa que descobrisse o URL poderia confirmar pagamentos que
  * nunca aconteceram. Sem {@code PAYMENTS_WEBHOOK_SECRET} configurado, o
  * endpoint responde 503 em vez de aceitar notificações não assinadas.</p>
@@ -44,10 +45,12 @@ public class PaymentWebhookController {
     @PostMapping("/webhook")
     public ResponseEntity<?> webhook(
             @RequestBody(required = false) String rawBody,
-            @RequestHeader(value = "X-Signature", required = false) String signature,
-            @RequestHeader(value = "X-NSM-Signature", required = false) String legacySignature) {
-        String orderId = webhookService.handle(rawBody,
-                signature != null ? signature : legacySignature);
+            @RequestHeader(value = "X-DebitoPay-Signature", required = false) String signature,
+            @RequestHeader(value = "X-DebitoPay-Timestamp", required = false) String timestamp,
+            @RequestHeader(value = "X-Signature", required = false) String legacySignature) {
+        String effectiveSignature = signature != null ? signature : legacySignature;
+        String orderId = webhookService.handle(rawBody, effectiveSignature,
+                signature != null ? timestamp : null);
         return ResponseEntity.ok(ApiResponse.data(Map.of("orderId", orderId)));
     }
 }

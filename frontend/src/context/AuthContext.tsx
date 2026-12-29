@@ -12,6 +12,7 @@ import {
 } from "react";
 import { useRouter } from "next/navigation";
 import { apiGet, apiPost, apiPut, ApiError } from "@/lib/api";
+import { unsubscribeFromPush } from "@/lib/push";
 import { useLocalStorageState } from "@/lib/hooks";
 import { hasStoredUser, setStoredUser, clearUserOrders } from "@/lib/orders";
 import type { UserProfile } from "@/lib/types";
@@ -350,6 +351,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const logout = useCallback(async () => {
+    // Remove a subscrição push deste dispositivo enquanto a sessão ainda é
+    // válida — para não continuar a receber avisos da conta que saiu.
+    try {
+      await unsubscribeFromPush(true);
+    } catch {
+      /* best-effort — o logout não pode falhar por causa do push */
+    }
     if (SUPABASE_ENABLED) {
       const supabase = getSupabaseBrowserClient();
       if (supabase) {

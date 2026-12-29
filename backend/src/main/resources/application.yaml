@@ -375,25 +375,30 @@ app:
     api-secret: ${CLOUDINARY_API_SECRET:}
   payments:
     # Modo do gateway de pagamentos: `simulated` (padrão, sem cobrança real) ou
-    # `live` (usa a PaySuite — ver PaySuitePaymentGateway).
+    # `live` (usa a Debito Pay — ver DebitoPayPaymentGateway).
     mode: ${PAYMENTS_MODE:simulated}
-    # Integração PaySuite (só usada com `mode: live`).
+    # Integração Debito Pay (só usada com `mode: live`).
     #
-    # base-url: raiz da API (https://paysuite.tech/api/v1 em produção;
-    #   https://paysuite.test/api/v1 no sandbox). O adaptador chama POST /payments
-    #   para criar o pagamento e POST /refunds para estornar.
-    # api-key: token do comerciante (PaySuite > Settings > API Access), enviado
-    #   em `Authorization: Bearer …`.
-    # webhook-secret: chave partilhada que assina as notificações de pagamento
-    #   (HMAC-SHA256 do corpo cru no cabeçalho X-Signature).
-    # webhook-url / return-url: URLs públicos da loja enviados em cada pagamento
-    #   (para onde a PaySuite notifica e devolve o cliente). Opcionais: sem eles
-    #   usa-se a configuração de conta no painel da PaySuite.
+    # base-url: raiz da API (https://api.debitopay.com/functions/v1 em produção;
+    #   em sandbox usa-se a mesma URL com uma chave sk_sandbox_…). O adaptador
+    #   chama POST /payment-orchestrator (action=process) para criar o pagamento.
+    # api-key: chave do comerciante (Debito Pay > Settings > API Keys; sk_live_…
+    #   ou sk_sandbox_…), enviada em `Authorization: Bearer …`.
+    # merchant-id / wallet-code: UUID do merchant e código público de 5 dígitos
+    #   da carteira (Debito Pay > Settings > API).
+    # webhook-secret: segredo partilhado que assina as notificações de pagamento
+    #   (HMAC-SHA256 de timestamp.corpo cru em X-DebitoPay-Signature +
+    #   X-DebitoPay-Timestamp).
+    # webhook-url / return-url: URLs públicos da loja (o webhook configura-se no
+    #   painel da Debito Pay; return-url é enviado em cada pagamento para onde a
+    #   Debito Pay devolve o cliente). Opcionais.
     #
-    # Com `mode: live` e api-key vazia a aplicação NÃO arranca: um gateway
+    # Com `mode: live` e credenciais em falta a aplicação NÃO arranca: um gateway
     # "live" sem credenciais criaria pagamentos que nunca seriam cobrados.
-    base-url: ${PAYMENTS_BASE_URL:https://paysuite.tech/api/v1}
+    base-url: ${PAYMENTS_BASE_URL:https://api.debitopay.com/functions/v1}
     api-key: ${PAYMENTS_API_KEY:}
+    merchant-id: ${PAYMENTS_MERCHANT_ID:}
+    wallet-code: ${PAYMENTS_WALLET_CODE:}
     webhook-secret: ${PAYMENTS_WEBHOOK_SECRET:}
     webhook-url: ${PAYMENTS_WEBHOOK_URL:}
     return-url: ${PAYMENTS_RETURN_URL:}
@@ -424,10 +429,6 @@ app:
     provider: ${WHATSAPP_PROVIDER:generic}
     api-url: ${WHATSAPP_API_URL:}
     api-token: ${WHATSAPP_API_TOKEN:}
-    # Número do admin (só dígitos, com indicativo: 25884...). Recebe os avisos
-    # operacionais da loja — hoje o pedido em «Aguarda pagamento» que ficou sem
-    # link do gateway. Vazio = o admin só é avisado por email (ADMIN_EMAIL).
-    admin-phone: ${WHATSAPP_ADMIN_PHONE:}
     # ── Apenas para provider=cloud ──────────────────────────────────────────
     # ID do número no Meta for Developers (WhatsApp > API Setup).
     phone-number-id: ${WHATSAPP_PHONE_NUMBER_ID:}
@@ -438,6 +439,14 @@ app:
     # completo da notificação. Vazio = envia texto livre.
     template-name: ${WHATSAPP_TEMPLATE_NAME:}
     template-language: ${WHATSAPP_TEMPLATE_LANGUAGE:pt_PT}
+
+  # Web Push (notificações do sistema no telemóvel, mesmo com a app fechada).
+  # Gere um par VAPID com `node scripts/generate-vapid-keys.mjs`.
+  # Sem chaves válidas o canal fica desligado (o frontend não pede permissão).
+  webpush:
+    public-key: ${VAPID_PUBLIC_KEY:}
+    private-key: ${VAPID_PRIVATE_KEY:}
+    subject: ${VAPID_SUBJECT:mailto:suporte@norteshopmoz.com}
 
 logging:
   level:

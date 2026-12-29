@@ -258,7 +258,7 @@ function OrdersView() {
           <div
             role="tablist"
             aria-label="Filtrar pedidos por estado"
-            className="no-scrollbar -mx-4 mt-4 flex gap-1 overflow-x-auto px-4 sm:mx-0 sm:px-0"
+            className="no-scrollbar -mx-3 mt-4 flex gap-1 overflow-x-auto px-3 sm:mx-0 sm:px-0"
           >
             {ORDER_TABS.map((tab) => {
               const isActive = tab.id === activeTab;

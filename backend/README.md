@@ -63,13 +63,13 @@ backend/src/main/java/mz/norteshopmoz/api/
 │   ├── CollectionCatalog / CollectionService.java # coleções dinâmicas (Só para você/Novidades/Em promoção)
 │   ├── ProductQuery / ProductSpecifications.java  # filtros/ordenação/pesquisa
 │   ├── OrderService.java             # criação de pedidos (recalcula totais)
-│   ├── OrderLifecycleService.java    # cancelamento, timeline, expiração e link de pagamento
+│   ├── OrderLifecycleService.java    # cancelamento, timeline e expiração
 │   ├── OrderQueryService.java        # leituras, paginação, estatísticas e export CSV
 │   ├── OrderIdempotencyService.java  # anti duplo-submit (Idempotency-Key)
 │   ├── PaymentService.java           # registo/validação dos métodos de pagamento
 │   ├── PaymentGateway.java           # contrato de cobrança (interface extensível)
-│   ├── PaySuitePaymentGateway.java   # adaptador da PaySuite (PAYMENTS_MODE=live)
-│   ├── PaymentWebhookService.java    # confirmação assíncrona (X-Signature)
+│   ├── DebitoPayPaymentGateway.java  # adaptador da Debito Pay (PAYMENTS_MODE=live)
+│   ├── PaymentWebhookService.java    # confirmação assíncrona (X-DebitoPay-Signature)
 │   ├── SimulatedPaymentGateway.java  # gateway simulado (PAYMENTS_MODE=simulated)
 │   ├── AuthService.java              # registo/login (BCrypt) + verificação/reset
 │   ├── CartService / FavoriteService / AddressService / NewsletterService
@@ -150,15 +150,15 @@ cd backend && mvn -B -DskipTests package
 | `SUPABASE_SERVICE_ROLE_KEY` | vazio                                       | **Reservada** para operações administrativas futuras no backend. Secreta; nunca no frontend |
 | `CORS_ALLOWED_ORIGINS`  | `http://localhost:3000`                        | Origens permitidas (vírgula separa)    |
 | `PAYMENTS_MODE`         | `simulated`                                    | Gateway de pagamentos (`simulated`/`live`) |
-| `PAYMENTS_API_KEY`      | —                                              | Token da PaySuite (obrigatório com `live`) |
-| `PAYMENTS_BASE_URL`     | `https://paysuite.tech/api/v1`                 | Raiz da API (`paysuite.test/api/v1` = sandbox) |
-| `PAYMENTS_WEBHOOK_SECRET` | —                                            | Assina as notificações (`X-Signature`)  |
+| `PAYMENTS_API_KEY`      | —                                              | Chave da Debito Pay (`sk_live_…`/`sk_sandbox_…`, obrigatória com `live`) |
+| `PAYMENTS_MERCHANT_ID` / `PAYMENTS_WALLET_CODE` | —                                    | UUID do merchant e código da carteira (obrigatórios com `live`) |
+| `PAYMENTS_BASE_URL`     | `https://api.debitopay.com/functions/v1`       | Raiz da API da Debito Pay (sandbox usa a mesma URL com chave `sk_sandbox_…`) |
+| `PAYMENTS_WEBHOOK_SECRET` | —                                            | Assina as notificações (`X-DebitoPay-Signature` + `X-DebitoPay-Timestamp`) |
 | `PAYMENTS_WEBHOOK_URL` / `PAYMENTS_RETURN_URL` | —                       | URLs públicos enviados em cada pagamento |
 | `WHATSAPP_PROVIDER`     | `generic`                                       | Canal WhatsApp: `generic` (POST `{to, message}`) ou `cloud` (WhatsApp Cloud API oficial da Meta) |
 | `WHATSAPP_API_URL` / `WHATSAPP_API_TOKEN` | —                             | Em `generic`: endpoint e Bearer opcional. Em `cloud`: `WHATSAPP_API_TOKEN` é o token da Meta; `WHATSAPP_API_URL` é opcional (substitui `https://graph.facebook.com`) |
 | `WHATSAPP_PHONE_NUMBER_ID` / `WHATSAPP_API_VERSION` | — / `v21.0`           | Modo `cloud`: ID do número (Meta → WhatsApp → API Setup) e versão do Graph API |
 | `WHATSAPP_TEMPLATE_NAME` / `WHATSAPP_TEMPLATE_LANGUAGE` | — / `pt_PT`         | Modo `cloud`: template aprovado com `{{1}}` (mensagens fora da janela de 24h); vazio = texto livre |
-| `WHATSAPP_ADMIN_PHONE`  | —                                              | Número do admin (só dígitos, com indicativo) para avisos de pedidos sem link de pagamento |
 
 ---
 
@@ -309,17 +309,20 @@ utilizador autenticado. Com sessão de cookie, a escrita exige CSRF
 
 - `PAYMENTS_MODE=simulated` (omissão, dev/testes) — o servidor força uma
   referência realista sem cobrar e o pedido entra em **"Aguarda pagamento"**
-  (ex.: `SIM-4F3K9Q2X7Z`), à espera do link que o admin cola no painel.
-- `PAYMENTS_MODE=live` — o adaptador da **PaySuite** cria o pagamento
-  (`POST {base-url}/payments`) e devolve `checkout_url`: o checkout redireciona o
-  cliente para a página do provedor e o pedido nasce em **"Aguarda pagamento"**
-  com `paymentReference` (o id do pagamento na PaySuite). Só quando chega o
-  webhook assinado (`payment.success`) é que passa a "Pagamento confirmado".
-  Como é a página da PaySuite que recolhe telefone/cartão, o checkout não os pede
-  (`GET /api/payments/methods` devolve `hostedCheckout: true`).
+  (ex.: `SIM-4F3K9Q2X7Z`), à espera de confirmação do webhook.
+- `PAYMENTS_MODE=live` — o adaptador da **Debito Pay** cria o pagamento
+  (`POST {base-url}/payment-orchestrator`, `{action: "process"}`) e devolve
+  `payment_id` e, para cartão, `checkout_url`: o checkout redireciona o cliente
+  para a página do provedor e o pedido nasce em **"Aguarda pagamento"** com
+  `paymentReference` (o `payment_id` na Debito Pay). Cartão usa checkout
+  hospedado; mobile money (M-Pesa/e-Mola/mKesh) envia o telefone de contacto do
+  endereço para a Debito Pay despoletar o pedido de pagamento no telemóvel. Só
+  quando chega o webhook assinado (`payment.completed`) é que o pedido passa a
+  "Pagamento confirmado".
 
 **`POST /api/payments/webhook`** → 200 — **público**: recebe as notificações da
-PaySuite e valida-as com HMAC-SHA256 do corpo cru no cabeçalho `X-Signature`
+Debito Pay e valida-as com HMAC-SHA256 de `timestamp.corpo` nos cabeçalhos
+`X-DebitoPay-Signature` e `X-DebitoPay-Timestamp`
 (`PAYMENTS_WEBHOOK_SECRET`). Sem segredo configurado responde 503 e nenhum
 pagamento é confirmado por essa via; uma notificação repetida é inofensiva
 (idempotente).

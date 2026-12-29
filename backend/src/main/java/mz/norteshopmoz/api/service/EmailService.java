@@ -19,7 +19,6 @@ import mz.norteshopmoz.api.domain.OrderStatus;
 import mz.norteshopmoz.api.domain.UserAccount;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.scheduling.annotation.Async;
@@ -44,15 +43,12 @@ public class EmailService {
     private final String apiKey;
     private final String from;
     private final String baseUrl;
-    private final String adminEmail;
     private final ShippingConfig shippingConfig;
 
-    public EmailService(AppProperties props, ShippingConfig shippingConfig,
-            @Value("${app.admin.email:admin@norteshopmoz.com}") String adminEmail) {
+    public EmailService(AppProperties props, ShippingConfig shippingConfig) {
         this.apiKey = props.mail().resendApiKey();
         this.from = props.mail().from();
         this.baseUrl = props.mail().baseUrl().replaceAll("/+$", "");
-        this.adminEmail = adminEmail == null ? "" : adminEmail.trim();
         this.shippingConfig = shippingConfig;
         // Cliente construído diretamente (sem depender de auto-configuração), com timeouts
         // que toleram redes móveis/instáveis (o envio é assíncrono — não bloqueia pedidos).
@@ -393,97 +389,6 @@ public class EmailService {
 
         sendHtml(a.getEmail(), "Pedido " + order.getId() + " cancelado — NorteShopMoz", html,
                 trackingUrl(order));
-    }
-
-    /**
-     * Aviso ao ADMIN: um pedido ficou em «Aguarda pagamento» sem link do
-     * gateway. Sem este email, o pedido só era descoberto quando o cliente
-     * reclamasse — e o stock ficava reservado até expirar.
-     */
-    @Async
-    public void sendPaymentLinkRequest(Order order) {
-        if (order == null) {
-            return;
-        }
-        if (isBlank(adminEmail)) {
-            log.info("Aviso de link de pagamento não enviado — ADMIN_EMAIL em falta (pedido {})",
-                    order.getId());
-            return;
-        }
-        OrderAddress a = order.getAddress();
-        String html = """
-                %s
-                <h2 style="margin:0 0 8px;font-size:18px">Pedido %s precisa de link de pagamento</h2>
-                <p style="margin:0 0 16px;font-size:14px;line-height:1.6">
-                  O pedido <strong>%s</strong> está em «Aguarda pagamento» e o gateway
-                  não devolveu um link. Abra o painel, cole o link no campo do pedido
-                  e o cliente é avisado automaticamente por email.
-                </p>
-                <p style="margin:0 0 16px;font-size:13px;color:#334155">
-                  <strong>Cliente:</strong> %s · %s<br>
-                  <strong>Total:</strong> %s<br>
-                  <strong>Método:</strong> %s
-                </p>
-                <a href="%s" style="%s">Abrir painel de pedidos</a>
-                %s
-                """.formatted(
-                header(),
-                escapeHtml(order.getId()),
-                escapeHtml(order.getId()),
-                escapeHtml(a == null || a.getFullName() == null ? "" : a.getFullName()),
-                escapeHtml(a == null || a.getPhone() == null ? "" : a.getPhone()),
-                formatMeticais(order.getTotal()),
-                escapeHtml(order.getPaymentMethod() == null ? "" : order.getPaymentMethod()),
-                baseUrl + "/admin",
-                buttonStyle(),
-                footer());
-        sendHtml(adminEmail, "Pedido " + order.getId() + " — link de pagamento em falta",
-                html, baseUrl + "/admin");
-    }
-
-    /** Aviso ao cliente: o link de pagamento do pedido já está disponível. */
-    @Async
-    public void sendPaymentLinkReady(Order order) {
-        if (order == null) {
-            return;
-        }
-        String link = order.getCheckoutUrl();
-        if (isBlank(link)) {
-            return;
-        }
-        if (order.getAddress() == null || isBlank(order.getAddress().getEmail())) {
-            log.info("Aviso de link pronto não enviado para o pedido {} — email em falta",
-                    order.getId());
-            return;
-        }
-        String firstName = escapeHtml(order.getAddress().getFullName().split(" ")[0]);
-        String html = """
-                %s
-                <h2 style="margin:0 0 8px;font-size:18px">O seu link de pagamento está pronto, %s</h2>
-                <p style="margin:0 0 16px;font-size:14px;line-height:1.6">
-                  Já pode concluir o pagamento do pedido <strong>%s</strong> (%s).
-                  O link é da página segura do provedor.
-                </p>
-                <a href="%s" style="%s">Pagar agora</a>
-                <p style="margin:16px 0 0;font-size:13px;color:#334155">
-                  Se o botão não funcionar, copie este endereço: %s
-                </p>
-                <p style="margin:12px 0 0;font-size:13px">
-                  <a href="%s" style="color:#1f46e6">Acompanhar pedido</a>
-                </p>
-                %s
-                """.formatted(
-                header(),
-                firstName,
-                escapeHtml(order.getId()),
-                formatMeticais(order.getTotal()),
-                escapeHtml(link),
-                buttonStyle(),
-                escapeHtml(link),
-                escapeHtml(trackingUrl(order)),
-                footer());
-        sendHtml(order.getAddress().getEmail(),
-                "Link de pagamento pronto — pedido " + order.getId(), html, link);
     }
 
     /* ── Envio comum ────────────────────────────────────────────── */

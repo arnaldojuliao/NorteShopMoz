@@ -12,8 +12,6 @@ import java.util.Map;
 import java.util.Optional;
 import mz.norteshopmoz.api.config.AppProperties;
 import mz.norteshopmoz.api.domain.Order;
-import mz.norteshopmoz.api.domain.OrderAddress;
-import mz.norteshopmoz.api.domain.OrderItem;
 import mz.norteshopmoz.api.domain.OrderStatus;
 import mz.norteshopmoz.api.domain.UserAccount;
 import mz.norteshopmoz.api.repository.UserRepository;
@@ -80,8 +78,6 @@ public class WhatsAppNotificationService {
     /** Template aprovado para mensagens iniciadas pela empresa (null = texto livre). */
     private final String templateName;
     private final String templateLanguage;
-    /** Número do admin para avisos operacionais (null = só email). */
-    private final String adminPhone;
     private final String storeBaseUrl;
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final HttpClient http;
@@ -91,7 +87,6 @@ public class WhatsAppNotificationService {
         AppProperties.Whatsapp cfg = props == null ? null : props.whatsapp();
         this.provider = resolveProvider(cfg == null ? null : cfg.provider());
         this.apiToken = blankToNull(cfg == null ? null : cfg.apiToken());
-        this.adminPhone = cfg == null ? null : normalizePhone(cfg.adminPhone());
         String configuredUrl = blankToNull(cfg == null ? null : cfg.apiUrl());
         String configuredTemplate = blankToNull(cfg == null ? null : cfg.templateName());
         String configuredLang = blankToNull(cfg == null ? null : cfg.templateLanguage());
@@ -207,70 +202,6 @@ public class WhatsAppNotificationService {
         } catch (RuntimeException e) {
             log.warn("Falha ao preparar WhatsApp do pedido {} (ignorado)", order.getId(), e);
         }
-    }
-
-    /**
-     * O link de pagamento foi publicado pelo admin — avisa o cliente que já
-     * pode pagar (mesmas preferências do canal; best-effort).
-     */
-    public void sendPaymentLinkReady(Order order) {
-        if (order == null || order.getCheckoutUrl() == null || order.getCheckoutUrl().isBlank()) {
-            return;
-        }
-        String message = "O link de pagamento do pedido " + order.getId()
-                + " já está pronto: " + order.getCheckoutUrl();
-        sendToOrderCustomer(order, message);
-    }
-
-    /**
-     * Aviso ao ADMIN: um pedido ficou em «Aguarda pagamento» sem link do
-     * gateway. O email é o canal garantido
-     * ({@link EmailService#sendPaymentLinkRequest}); este é o empurrão no
-     * telemóvel para o link ser colado depressa — o stock está reservado e o
-     * prazo do cliente já corre.
-     *
-     * <p>Sem {@code app.whatsapp.admin-phone} configurado não envia nada (só
-     * loga em DEBUG): não há destinatário a inventar.</p>
-     */
-    public void sendPaymentLinkRequestToAdmin(Order order) {
-        if (order == null) {
-            return;
-        }
-        if (!enabled() || adminPhone == null) {
-            log.debug("Aviso de link de pagamento ao admin não enviado (canal ou número em falta) — pedido {}",
-                    order.getId());
-            return;
-        }
-        OrderAddress a = order.getAddress();
-        String resumo = resumoItens(order);
-        String message = "Pedido " + order.getId() + " sem link de pagamento"
-                + (resumo.isEmpty() ? "" : ": " + resumo)
-                + ". Total " + order.getTotal() + " MT"
-                + (a == null || a.getPhone() == null || a.getPhone().isBlank()
-                        ? "" : " — cliente " + a.getPhone())
-                + ". Cole o link em " + storeBaseUrl() + "/admin";
-        send(adminPhone, message);
-    }
-
-    /** «2× Camisola, 1× Boné» — o suficiente para o admin saber do que se trata. */
-    private static String resumoItens(Order order) {
-        if (order.getItems() == null || order.getItems().isEmpty()) {
-            return "";
-        }
-        StringBuilder sb = new StringBuilder();
-        int n = 0;
-        for (OrderItem item : order.getItems()) {
-            if (n == 3) {
-                sb.append(", …");
-                break;
-            }
-            if (n > 0) {
-                sb.append(", ");
-            }
-            sb.append(item.getQty()).append("× ").append(item.getName());
-            n++;
-        }
-        return sb.toString();
     }
 
     /**

@@ -12,7 +12,7 @@ Plataforma de **e-commerce / dropshipping** moderna, totalmente responsiva e oti
 - 🛒 **Carrinho de compras** para visitantes (armazenado em Redis) e clientes registados
 - 👤 **Autenticação** com **Supabase Auth** (registo, login, verificação de email, recuperação de palavra-passe e login social Google/Facebook) ou JWT local em modo legado, com validação no backend por JWKS
 - 📦 **Checkout autenticado** (conta de cliente) com chaves de idempotência
-- 💳 **Pagamentos** em modo `simulated` (sem cobrança real) ou `live` (PaySuite: M-Pesa, e-Mola, mKesh e cartão, com checkout hospedado e confirmação por webhook)
+- 💳 **Pagamentos** em modo `simulated` (sem cobrança real) ou `live` (Debito Pay: M-Pesa, e-Mola, mKesh e cartão, com checkout hospedado e confirmação por webhook)
 - 🔁 **Devoluções** com fluxo próprio: pedido do cliente dentro da janela, aprovação da operação e reembolso automático (pagamento online) — falhas de webhook e estornos vão para a fila de reconciliação
 - 🧑‍💼 **Painel admin** completo: pedidos com pastas semanais e tracking, estatísticas por período com export CSV, CRUD de produtos, categorias, cupões, inventário com histórico de stock, avaliações, utilizadores (promover/bloquear) e incidências de pagamento
 - 📧 **Email transacional** via Resend (verificação de conta, notificações) e canal WhatsApp opcional (provedor genérico ou WhatsApp Cloud API oficial da Meta, respeita as preferências do cliente)
@@ -129,14 +129,14 @@ As mais importantes:
 | `SUPABASE_SERVICE_ROLE_KEY` | Reservada para operações administrativas futuras no backend. **Nunca** usar no frontend nem em variáveis `NEXT_PUBLIC_*` |
 | `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Frontend (**build time**): ativam o Supabase Auth no browser quando **ambas** estão preenchidas. Vazias = fluxo legado de cookies/JWT local. A anon key é pública; a service role key não |
 | `NEXT_PUBLIC_SITE_URL` / `NEXT_PUBLIC_APP_URL` | Origem pública da loja usada nos `redirectTo` do Supabase (`/auth/callback?next=…`). Sem valor, o browser usa a própria origem |
-| `PAYMENTS_MODE` | `simulated` (omissão) ou `live` — `live` usa a PaySuite e exige `PAYMENTS_API_KEY`; sem ela a API **não arranca** e, com `simulated`, o arranque em `prod` avisa que a loja **não** cobra online (o checkout esconde M-Pesa/e-Mola/cartão) |
-| `PAYMENTS_API_KEY` / `PAYMENTS_WEBHOOK_SECRET` | Token da PaySuite (Settings → API Access) e chave que assina as notificações (`X-Signature`). Sem o segredo, os pedidos ficam presos em "Aguarda pagamento", porque a PaySuite confirma só por webhook |
-| `PAYMENTS_WEBHOOK_URL` / `PAYMENTS_RETURN_URL` | URLs públicos da loja enviados em cada pagamento (notificação e regresso do cliente). Omitir usa a configuração de conta na PaySuite |
+| `PAYMENTS_MODE` | `simulated` (omissão) ou `live` — `live` usa a Debito Pay e exige `PAYMENTS_API_KEY`, `PAYMENTS_MERCHANT_ID` e `PAYMENTS_WALLET_CODE`; sem eles a API **não arranca** e, com `simulated`, o arranque em `prod` avisa que a loja **não** cobra online (o checkout esconde M-Pesa/e-Mola/cartão) |
+| `PAYMENTS_API_KEY` / `PAYMENTS_MERCHANT_ID` / `PAYMENTS_WALLET_CODE` | Chave do comerciante (Debito Pay → Settings → API Keys), UUID do merchant e código público de 5 dígitos da carteira (Settings → API) |
+| `PAYMENTS_WEBHOOK_SECRET` | Segredo que assina as notificações da Debito Pay (`X-DebitoPay-Signature` + `X-DebitoPay-Timestamp`, HMAC-SHA256 de `timestamp.corpo`). Sem o segredo, o webhook responde 503 e os pedidos ficam presos em "Aguarda pagamento" |
+| `PAYMENTS_WEBHOOK_URL` / `PAYMENTS_RETURN_URL` | URLs públicos da loja (o webhook configura-se no painel da Debito Pay e `return-url` é enviado em cada pagamento para onde o cliente regressa) |
 | `WHATSAPP_PROVIDER` | `generic` (omissão) ou `cloud` (WhatsApp Cloud API oficial da Meta). Sem credenciais válidas o canal fica desligado (o email continua a ser o canal garantido; só contas com a preferência ligada recebem) |
 | `WHATSAPP_API_URL` / `WHATSAPP_API_TOKEN` | Canal WhatsApp. Em `generic`: endpoint POST JSON `{to, message}` com Bearer opcional. Em `cloud`: `WHATSAPP_API_TOKEN` é o access token da Meta, `WHATSAPP_API_URL` é opcional e substitui a base `https://graph.facebook.com` (proxy/testes) |
 | `WHATSAPP_PHONE_NUMBER_ID` / `WHATSAPP_API_VERSION` | Modo `cloud`: ID do número (Meta for Developers → WhatsApp → API Setup) e versão do Graph API (omissão `v21.0`). Ambos obrigatórios, exceto a versão |
 | `WHATSAPP_TEMPLATE_NAME` / `WHATSAPP_TEMPLATE_LANGUAGE` | Modo `cloud`: template aprovado para mensagens iniciadas pela empresa (fora da janela de 24h); o corpo deve ter `{{1}}`, que recebe o texto da notificação. Idioma omissão `pt_PT`. Vazio = texto livre |
-| `WHATSAPP_ADMIN_PHONE` | Número do admin (só dígitos, com indicativo). Recebe por WhatsApp o aviso de pedido em "Aguarda pagamento" que ficou sem link do gateway — além do email para `ADMIN_EMAIL`. Vazio = só email |
 | `NEXT_PUBLIC_SUPPORT_EMAIL` / `NEXT_PUBLIC_PRIVACY_EMAIL` | Emails institucionais exibidos no site (caixas humanas Zoho Mail; ver [`ZOHO_MAIL_SETUP.md`](ZOHO_MAIL_SETUP.md)). O Resend continua a ser o canal transacional automático |
 | `AUDIT_WEBHOOK_URL` | Export opcional dos eventos de auditoria para um SIEM/endpoint próprio (POST JSON assíncrono; falha aberta). Vazio = só log local |
 | `NEXT_PUBLIC_API_BASE_URL` | URL da API consumida pelo browser. Na Cloudflare Workers usar `/` (same-origin; o Worker faz proxy para a API) — ver [Frontend na Cloudflare Workers](#frontend-na-cloudflare-workers-opennext) |

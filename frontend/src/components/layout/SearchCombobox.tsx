@@ -597,7 +597,7 @@ query.trim() === "" ? (
             type="submit"
             aria-label="Pesquisar"
             className={cn(
-              "absolute right-1 top-1/2 flex size-8 -translate-y-1/2 items-center justify-center rounded-lg transition active:scale-95",
+              "absolute right-0.5 top-1/2 flex size-9 -translate-y-1/2 items-center justify-center rounded-lg transition after:absolute after:-inset-1 after:content-[''] active:scale-95",
               submitButtonClassName ?? "bg-primary-600 text-white hover:bg-primary-700",
             )}
           >

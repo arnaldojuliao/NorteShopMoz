@@ -1,7 +1,6 @@
 package mz.norteshopmoz.api.web;
 
 import jakarta.validation.Valid;
-import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -231,6 +230,28 @@ public class OrderController {
     }
 
     /**
+     * Repete/reinicia o pagamento de um pedido em «Aguarda pagamento» —
+     * POST /api/orders/{id}/payment. Só o dono do pedido pode chamar. Não cria
+     * outro pedido nem mexe no stock.
+     */
+    @PostMapping("/{id}/payment")
+    public ResponseEntity<?> retryPayment(
+            @PathVariable String id,
+            @RequestBody(required = false) PaymentRetryRequest request,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        if (principal == null) {
+            throw ApiException.unauthorized("Não autenticado");
+        }
+        String phone = request == null ? null : request.phone();
+        return ResponseEntity.ok(ApiResponse.data(
+                orderService.retryPayment(id, principal.id(), phone)));
+    }
+
+    /** Corpo opcional do POST /api/orders/{id}/payment (telefone do mobile money). */
+    public record PaymentRetryRequest(
+            @Size(max = 20, message = "Telefone demasiado longo") String phone) {}
+
+    /**
      * Transiciona o estado do pedido (admin) — PATCH /api/orders/{id}/status.
      * Apenas utilizadores com role ADMIN; transições apenas para a frente.
      * Aceita opcionalmente o código de tracking do envio.
@@ -256,25 +277,4 @@ public class OrderController {
         // OrderService.getOrder.
         return ResponseEntity.ok(ApiResponse.data(orderQueryService.getOrder(id, principal, email)));
     }
-
-    /**
-     * Admin define o link de pagamento de um pedido em «Aguarda pagamento» —
-     * POST /api/orders/admin/{id}/payment-link. Usado quando o gateway não
-     * devolveu link no checkout: o admin cola-o aqui e o cliente é avisado.
-     * É o ÚNICO caminho para um link: o cliente nunca gere o seu próprio.
-     */
-    @PostMapping("/admin/{id}/payment-link")
-    public ResponseEntity<?> setPaymentLink(
-            @PathVariable String id,
-            @Valid @RequestBody PaymentLinkRequest request,
-            @AuthenticationPrincipal UserPrincipal principal) {
-        requireAdmin(principal, "Apenas administradores podem definir o link de pagamento");
-        return ResponseEntity.ok(ApiResponse.data(
-                orderLifecycleService.setPaymentLinkByAdmin(id, request.url())));
-    }
-
-    /** Corpo do POST /api/orders/admin/{id}/payment-link. */
-    public record PaymentLinkRequest(
-            @NotBlank(message = "Link de pagamento é obrigatório")
-            @Size(max = 500, message = "Link demasiado longo") String url) {}
 }

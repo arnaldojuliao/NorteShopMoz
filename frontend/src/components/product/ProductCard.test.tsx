@@ -41,14 +41,14 @@ describe("ProductCard", () => {
     render(<ProductCard product={{ ...baseProduct, shortDescription: longDescription }} />);
 
     const description = screen.getByText(longDescription);
-    expect(description).toHaveClass("line-clamp-1", "text-[11px]");
+    expect(description).toHaveClass("line-clamp-1", "text-xs");
 
     const trust = screen.getByRole("note");
-    expect(trust).toHaveClass("h-4");
+    expect(trust).toHaveClass("h-3.5", "sm:h-4");
     expect(description.compareDocumentPosition(trust) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
-    // Espaçamentos compactos no bloco de informação.
-    expect(description.parentElement).toHaveClass("gap-1.5", "p-2.5");
+    // Espaçamentos compactos no bloco de informação (mais compactos no mobile).
+    expect(description.parentElement).toHaveClass("gap-1", "p-2", "sm:gap-1.5", "sm:p-2.5");
   });
 
   it("mostra a etiqueta de desconto na linha das estrelas e não na imagem", () => {

@@ -69,7 +69,7 @@ class CsrfProtectionFilterBearerTest {
 
     @Test
     void bearerLegacyContinuaAExigirCsrf() throws Exception {
-        MockHttpServletRequest request = request("POST", "/api/orders/admin/o-1/payment-link");
+        MockHttpServletRequest request = request("POST", "/api/orders/admin/o-1/status");
         request.addHeader("Authorization", "Bearer legacy-access");
         Claims claims = mock(Claims.class);
         when(claims.get("typ", String.class)).thenReturn("access");

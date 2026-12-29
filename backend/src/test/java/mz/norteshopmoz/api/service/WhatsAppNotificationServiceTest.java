@@ -2,6 +2,7 @@ package mz.norteshopmoz.api.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -10,33 +11,31 @@ import java.io.IOException;
 import java.math.BigDecimal;
 import java.net.InetSocketAddress;
 import java.time.Instant;
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import mz.norteshopmoz.api.config.AppProperties;
 import mz.norteshopmoz.api.domain.Order;
 import mz.norteshopmoz.api.domain.OrderAddress;
-import mz.norteshopmoz.api.domain.OrderItem;
 import mz.norteshopmoz.api.domain.OrderStatus;
+import mz.norteshopmoz.api.domain.UserAccount;
 import mz.norteshopmoz.api.repository.UserRepository;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 /**
- * Aviso WhatsApp ao admin — pedido em «Aguarda pagamento» que ficou sem link.
+ * Notificações WhatsApp ao cliente (preferência {@code notifWhatsappOrder}) —
+ * pedido de confirmação/atualização de estado.
  *
  * <p>Um {@link HttpServer} do próprio JDK faz de provedor: guarda o POST
- * {@code {to, message}} e os cabeçalhos, para o teste verificar o destinatário
- * (o número do ADMIN, não o cliente), o conteúdo e o Bearer. Sem WireMock: é
- * uma dependência nova para um contrato de duas chaves.</p>
+ * {@code {to, message}} e os cabeçalhos, para o teste verificar o destinatário,
+ * o conteúdo e o Bearer.</p>
  */
 class WhatsAppNotificationServiceTest {
 
-    private static final String ADMIN_PHONE = "+258 84 123 4567";
+    private static final String USER_ID = "u-1";
+    private static final String CUSTOMER_PHONE = "+258 84 123 4567";
 
     private HttpServer server;
     private final ObjectMapper objectMapper = new ObjectMapper();
@@ -76,34 +75,40 @@ class WhatsAppNotificationServiceTest {
         return "http://127.0.0.1:" + server.getAddress().getPort() + "/send";
     }
 
-    private WhatsAppNotificationService service(String adminPhone) {
+    private WhatsAppNotificationService service(String provider, String url,
+            boolean notifWhatsappOrder, String accountPhone) {
+        UserRepository users = mock(UserRepository.class);
+        when(users.findById(USER_ID)).thenReturn(Optional.of(UserAccount.builder()
+                .id(USER_ID)
+                .phone(accountPhone)
+                .notifWhatsappOrder(notifWhatsappOrder)
+                .build()));
         AppProperties props = new AppProperties(
                 null, null,
                 new AppProperties.Mail(null, "loja@norteshopmoz.com", "https://loja.mz"),
                 null, null, null, null,
-                new AppProperties.Whatsapp("generic", apiUrl(), "segredo-do-provedor", adminPhone,
+                new AppProperties.Whatsapp(provider, url, "segredo-do-provedor",
                         null, null, null, null), null);
-        return new WhatsAppNotificationService(mock(UserRepository.class), props);
+        return new WhatsAppNotificationService(users, props);
     }
 
-    private Order orderWithoutLink() {
+    private WhatsAppNotificationService service() {
+        return service("generic", apiUrl(), true, CUSTOMER_PHONE);
+    }
+
+    private Order order() {
         return Order.builder()
-                .id("NSM-ADMIN-1")
+                .id("NSM-CLIENTE-1")
+                .userId(USER_ID)
                 .date(Instant.now())
-                .items(new ArrayList<>(List.of(
-                        OrderItem.builder()
-                                .productId("p-1").slug("camisola").name("Camisola")
-                                .image("img.jpg").price(new BigDecimal("900")).qty(2).build(),
-                        OrderItem.builder()
-                                .productId("p-2").slug("bone").name("Boné")
-                                .image("img.jpg").price(new BigDecimal("100")).qty(1).build())))
                 .subtotal(new BigDecimal("1900"))
                 .shipping(BigDecimal.ZERO)
                 .discount(BigDecimal.ZERO)
                 .total(new BigDecimal("1900"))
-                .status(OrderStatus.AGUARDA_PAGAMENTO)
+                .status(OrderStatus.ENVIADO)
+                .trackingCode("TRK-123")
                 .address(OrderAddress.builder()
-                        .fullName("Cliente Link").phone("841234567")
+                        .fullName("Cliente Teste").phone("841234567")
                         .email("cliente@example.com").address("Rua 1")
                         .city("Maputo").province("Maputo").build())
                 .paymentMethod("M-Pesa")
@@ -111,81 +116,63 @@ class WhatsAppNotificationServiceTest {
     }
 
     @Test
-    void avisaONumeroDoAdminComOPedidoEOLinkDoPainel() throws Exception {
-        service(ADMIN_PHONE).sendPaymentLinkRequestToAdmin(orderWithoutLink());
+    void enviaAtualizacaoDeEstadoParaOCliente() throws Exception {
+        service().sendOrderStatusUpdate(order());
 
         assertThat(received.await(5, TimeUnit.SECONDS))
                 .as("o provedor falso recebeu o POST")
                 .isTrue();
 
-        // Só dígitos: é o formato que o provedor espera.
         assertThat(lastBody.path("to").asText()).isEqualTo("258841234567");
         String message = lastBody.path("message").asText();
         assertThat(message)
-                .contains("NSM-ADMIN-1")
-                .contains("Camisola")
-                .contains("1900")
-                .contains("841234567")
-                .contains("https://loja.mz/admin");
+                .contains("NSM-CLIENTE-1")
+                .contains("Enviado")
+                .contains("TRK-123")
+                .contains("https://loja.mz/pedido/NSM-CLIENTE-1");
         assertThat(lastAuthorization).isEqualTo("Bearer segredo-do-provedor");
     }
 
     @Test
     void providerDesconhecidoCaiEmGeneric() throws Exception {
-        AppProperties props = new AppProperties(
-                null, null,
-                new AppProperties.Mail(null, "loja@norteshopmoz.com", "https://loja.mz"),
-                null, null, null, null,
-                new AppProperties.Whatsapp("provedor-desconhecido", apiUrl(), "segredo-do-provedor",
-                        ADMIN_PHONE, null, null, null, null), null);
-        WhatsAppNotificationService service =
-                new WhatsAppNotificationService(mock(UserRepository.class), props);
-
-        assertThat(service.enabled()).isTrue();
-        service.sendPaymentLinkRequestToAdmin(orderWithoutLink());
+        service("provedor-desconhecido", apiUrl(), true, CUSTOMER_PHONE)
+                .sendOrderConfirmation(order());
 
         assertThat(received.await(5, TimeUnit.SECONDS)).isTrue();
-        assertThat(lastBody.path("message").asText()).contains("NSM-ADMIN-1");
+        assertThat(lastBody.path("message").asText()).contains("NSM-CLIENTE-1");
         assertThat(lastAuthorization).isEqualTo("Bearer segredo-do-provedor");
     }
 
     @Test
-    void semNumeroDoAdminNaoEnviaNada() throws Exception {
-        // Canal ligado, mas nenhum destinatário configurado: não se inventa um.
-        service("").sendPaymentLinkRequestToAdmin(orderWithoutLink());
+    void semCredenciaisNaoEnviaNada() throws Exception {
+        WhatsAppNotificationService service = service("generic", "", true, CUSTOMER_PHONE);
+
+        assertThat(service.enabled()).isFalse();
+        service.sendOrderStatusUpdate(order());
 
         assertThat(received.await(1, TimeUnit.SECONDS))
-                .as("nada foi enviado sem WHATSAPP_ADMIN_PHONE")
+                .as("nada foi enviado sem WHATSAPP_API_URL")
                 .isFalse();
         assertThat(lastBody).isNull();
     }
 
     @Test
-    void naoAvisaPedidoInexistente() throws Exception {
-        service(ADMIN_PHONE).sendPaymentLinkRequestToAdmin(null);
-
+    void semPreferenciaOuTelefoneNaoEnvia() throws Exception {
+        service("generic", apiUrl(), false, CUSTOMER_PHONE).sendOrderStatusUpdate(order());
         assertThat(received.await(1, TimeUnit.SECONDS)).isFalse();
+
+        service("generic", apiUrl(), true, "").sendOrderStatusUpdate(order());
+        assertThat(received.await(1, TimeUnit.SECONDS)).isFalse();
+        assertThat(lastBody).isNull();
     }
 
-    /** Resumo de itens é limitado: o telemóvel do admin não é um recibo. */
     @Test
-    void resumoDeItensNaoPassaDeTres() throws Exception {
-        Order order = orderWithoutLink();
-        List<OrderItem> items = new ArrayList<>(order.getItems());
-        Map<String, OrderItem> extra = new LinkedHashMap<>();
-        for (int i = 0; i < 3; i++) {
-            extra.put("p-x" + i, OrderItem.builder()
-                    .productId("p-x" + i).slug("extra-" + i).name("Extra " + i)
-                    .image("img.jpg").price(new BigDecimal("10")).qty(1).build());
-        }
-        items.addAll(extra.values());
-        order.setItems(items);
+    void pedidoInexistenteOuDeConvidadoNaoEnvia() throws Exception {
+        Order guest = order();
+        guest.setUserId(null);
+        service().sendOrderStatusUpdate(guest);
+        service().sendOrderStatusUpdate(null);
 
-        service(ADMIN_PHONE).sendPaymentLinkRequestToAdmin(order);
-
-        assertThat(received.await(5, TimeUnit.SECONDS)).isTrue();
-        String message = lastBody.path("message").asText();
-        assertThat(message).contains("Camisola").contains("Boné");
-        assertThat(message).contains("…");
+        assertThat(received.await(1, TimeUnit.SECONDS)).isFalse();
     }
 }

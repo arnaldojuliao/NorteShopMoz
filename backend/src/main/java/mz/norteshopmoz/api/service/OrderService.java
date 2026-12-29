@@ -45,7 +45,7 @@ import org.springframework.transaction.support.TransactionTemplate;
  *       tudo e estorna a cobrança — o cliente nunca fica cobrado sem pedido.</li>
  * </ul>
  *
- * <p>Cancelamento, transições de estado, expiração e link de pagamento vivem em
+ * <p>Cancelamento, transições de estado e expiração vivem em
  * {@link OrderLifecycleService}; leitura/estatísticas em {@code OrderQueryService}.</p>
  */
 @Service
@@ -70,6 +70,8 @@ public class OrderService {
     private final StockService stockService;
     /** Canal WhatsApp (preferências notifWhatsappOrder) — best-effort, falha aberta. */
     private final WhatsAppNotificationService whatsApp;
+    /** Notificações do sistema (Web Push) — chegam mesmo com a app fechada. */
+    private final WebPushService webPush;
     /**
      * Transação programática das escritas do checkout (stock + cupão + pedido).
      * O {@code createOrder} não é {@code @Transactional} porque a cobrança no
@@ -82,7 +84,7 @@ public class OrderService {
             OrderIdempotencyService idempotency, PaymentService paymentService,
             CouponService couponService, OrderThrottleService orderThrottle,
             StockService stockService, WhatsAppNotificationService whatsApp,
-            TransactionTemplate transactions) {
+            WebPushService webPush, TransactionTemplate transactions) {
         this.orderRepository = orderRepository;
         this.productRepository = productRepository;
         this.emailService = emailService;
@@ -93,6 +95,7 @@ public class OrderService {
         this.orderThrottle = orderThrottle;
         this.stockService = stockService;
         this.whatsApp = whatsApp;
+        this.webPush = webPush;
         this.transactions = transactions;
     }
 
@@ -257,8 +260,11 @@ public class OrderService {
         PaymentGateway.PaymentCharge charge;
         try {
             // Defensivo: um gateway pode não devolver cobrança; nesse caso o pedido
-            // fica à espera do link que o admin cola no painel.
-            charge = paymentService.authorize(method, orderId, request.paymentInfo(), chargeAmount);
+            // fica em «Aguarda pagamento» e só avança com a confirmação do gateway.
+            // O telefone de contacto do endereço serve de fallback: a Debito Pay
+            // precisa dele para enviar o pedido de pagamento às carteiras móveis.
+            charge = paymentService.authorize(method, orderId,
+                    paymentInfoWithPhoneFallback(request), chargeAmount);
         } catch (RuntimeException e) {
             // A cobrança não chegou a acontecer (ou foi rejeitada): liberta a
             // reserva para o cliente poder tentar de novo com a mesma chave.
@@ -270,9 +276,8 @@ public class OrderService {
 
         // Cobrança aceite: um método pago online NUNCA nasce confirmado — só o
         // provedor (webhook assinado) pode dizer que o dinheiro entrou. O pedido
-        // fica em "Aguarda pagamento" com o link do gateway quando ele o devolve;
-        // sem link (gateway em baixo, ou modo simulado), fica à espera do link
-        // que o admin cola no painel — e é avisado para isso.
+        // fica em "Aguarda pagamento" com o link do gateway (cartão) ou aguarda
+        // a confirmação enviada ao telemóvel (carteiras móveis) / webhook.
         final String paymentReference = charge == null ? null : charge.reference();
         final String checkoutUrl = charge == null ? null : charge.checkoutUrl();
 
@@ -332,14 +337,7 @@ public class OrderService {
                         idempotency.complete(userId, idempotencyKey, saved);
                         emailService.sendOrderConfirmation(saved);
                         whatsApp.sendOrderConfirmation(saved);
-                        // Pedido online sem link do gateway: o admin tem de o
-                        // colar no painel. Avisá-lo AGORA, não quando o cliente
-                        // reclamar — o stock está reservado e o prazo corre.
-                        if (saved.getStatus() == OrderStatus.AGUARDA_PAGAMENTO
-                                && (saved.getCheckoutUrl() == null || saved.getCheckoutUrl().isBlank())) {
-                            emailService.sendPaymentLinkRequest(saved);
-                            whatsApp.sendPaymentLinkRequestToAdmin(saved);
-                        }
+                        webPush.sendOrderConfirmation(saved);
                         // Quota do travão do checkout: só conta pedidos que
                         // existem MESMO (após commit) — ver OrderThrottleService.
                         orderThrottle.recordCreated(saved.getAddress().getEmail(),
@@ -362,6 +360,73 @@ public class OrderService {
             }
             throw e;
         }
+    }
+
+    /**
+     * Repete a cobrança de um pedido existente em «Aguarda pagamento» (sem criar
+     * outro pedido nem voltar a descontar stock).
+     *
+     * <p>Se o pedido já tiver um link de pagamento hospedado (cartão), devolve-o
+     * sem chamar o gateway outra vez — evita pagamentos duplicados por duplo
+     * clique ou retry. Em carteiras móveis, reenvia o pedido de pagamento para o
+     * telemóvel indicado (ou o telefone do endereço).</p>
+     */
+    public Order retryPayment(String orderId, String userId, String phoneOverride) {
+        if (userId == null || userId.isBlank()) {
+            throw ApiException.unauthorized("Não autenticado");
+        }
+        Order order = orderRepository.findById(orderId)
+                .orElseThrow(() -> ApiException.notFound("Pedido não encontrado"));
+        if (order.getUserId() == null || !order.getUserId().equals(userId)) {
+            throw ApiException.forbidden("Não tem acesso a este pedido");
+        }
+        if (order.getStatus() != OrderStatus.AGUARDA_PAGAMENTO) {
+            throw ApiException.badRequest("Este pedido já não está à espera de pagamento.");
+        }
+        if (order.getCheckoutUrl() != null && !order.getCheckoutUrl().isBlank()) {
+            return order;
+        }
+        PaymentService.PaymentMethodInfo method = paymentService.resolve(order.getPaymentMethod())
+                .orElseThrow(() -> ApiException.badRequest(
+                        "Método de pagamento indisponível: " + order.getPaymentMethod()));
+        String phone = phoneOverride != null && !phoneOverride.isBlank()
+                ? phoneOverride
+                : order.getAddress() == null ? null : order.getAddress().getPhone();
+        PaymentGateway.PaymentCharge charge = paymentService.authorize(method, order.getId(),
+                new OrderRequest.PaymentInfoRequest(phone, null), order.getTotal());
+        if (charge == null) {
+            throw ApiException.serviceUnavailable(
+                    "Não foi possível iniciar o pagamento — tente novamente.");
+        }
+        final String newReference = charge.reference();
+        final String newCheckoutUrl = charge.checkoutUrl();
+        return transactions.execute(status -> {
+            Order managed = orderRepository.findById(orderId)
+                    .orElseThrow(() -> ApiException.notFound("Pedido não encontrado"));
+            if (managed.getStatus() != OrderStatus.AGUARDA_PAGAMENTO) {
+                throw ApiException.badRequest("Este pedido já não está à espera de pagamento.");
+            }
+            managed.setPaymentReference(newReference);
+            if (newCheckoutUrl != null && !newCheckoutUrl.isBlank()) {
+                managed.setCheckoutUrl(newCheckoutUrl);
+            }
+            return orderRepository.save(managed);
+        });
+    }
+
+    /**
+     * Garante que o telefone de contacto do endereço é usado quando o payload
+     * não traz {@code paymentInfo.phone} (o checkout atual só recolhe o método).
+     */
+    private static OrderRequest.PaymentInfoRequest paymentInfoWithPhoneFallback(OrderRequest request) {
+        OrderRequest.PaymentInfoRequest info = request.paymentInfo();
+        String phone = info == null ? null : info.phone();
+        String cardLast4 = info == null ? null : info.cardLast4();
+        if (phone == null || phone.isBlank()) {
+            phone = request.address() == null ? null : request.address().phone();
+        }
+        return phone == null && cardLast4 == null
+                ? null : new OrderRequest.PaymentInfoRequest(phone, cardLast4);
     }
 
     /**

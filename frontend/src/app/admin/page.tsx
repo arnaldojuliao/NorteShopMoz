@@ -75,7 +75,7 @@ import {
   type CreateProductPayload,
 } from "@/lib/products";
 import { createCoupon, deleteCoupon, listCoupons } from "@/lib/coupons";
-import { fetchSalesStatsPeriod, adminOrdersExportUrl, setOrderPaymentLink } from "@/lib/admin";
+import { fetchSalesStatsPeriod, adminOrdersExportUrl } from "@/lib/admin";
 import type { Category, Coupon, Order, OrderStatus, Product } from "@/lib/types";
 import { flattenCategoryTree } from "@/lib/categories";
 import { cn } from "@/lib/utils";
@@ -93,7 +93,6 @@ const EMPTY_ORDERS_PAGE: AdminOrdersPage = {
   totalPages: 0,
   hasNext: false,
   statusCounts: {},
-  paymentLinkPending: 0,
 };
 
 function OrderSkeleton() {
@@ -133,9 +132,8 @@ const BADGE_OPTIONS = ["NOVO", "OFERTA", "MAIS VENDIDO", "TENDÊNCIA"] as const;
 
 type SpecDraft = { label: string; value: string };
 type OptionDraft = { name: string; hex: string };
-type VariantDraft = { type: "Cor" | "Tamanho"; options: OptionDraft[] };
-
-const VARIANT_TYPES = ["Cor", "Tamanho"] as const;
+const VARIANT_TYPES = ["Cor", "Tamanho", "Metros"] as const;
+type VariantDraft = { type: (typeof VARIANT_TYPES)[number]; options: OptionDraft[] };
 
 function categoryChain(flat: Category[], slug: string): Category[] {
   const bySlug = new Map(flat.map((c) => [c.slug, c]));
@@ -182,7 +180,7 @@ export default function AdminPage() {
   const [ordersPage, setOrdersPage] = useState(0);
   const [advancingId, setAdvancingId] = useState<string | null>(null);
   const [cancellingId, setCancellingId] = useState<string | null>(null);
-  // Os rascunhos do tracking e do link de pagamento vivem no AdminOrderCard.
+  // O rascunho do tracking vive no AdminOrderCard.
   // Pasta semanal aberta na vista "Todos" (null = mostra as pastas).
   const [openWeek, setOpenWeek] = useState<string | null>(null);
   // Chave da pasta com avanço em massa em curso (botão desabilitado).
@@ -372,7 +370,9 @@ export default function AdminPage() {
       badges: (p.badges ?? []).filter((b) => (BADGE_OPTIONS as readonly string[]).includes(b)) as string[],
       specs: (p.specs ?? []).map((s) => ({ label: s.label, value: s.value })),
       variants: (p.variants ?? []).map((v) => ({
-        type: v.type === "Tamanho" ? "Tamanho" : "Cor",
+        type: (VARIANT_TYPES as readonly string[]).includes(v.type)
+          ? (v.type as VariantDraft["type"])
+          : "Tamanho",
         options: (v.options ?? []).map((o) => ({ name: o.name, hex: o.hex ?? "" })),
       })),
       deliveryDays: `${p.deliveryDays?.[0] ?? 3}–${p.deliveryDays?.[1] ?? 7}`,
@@ -804,20 +804,6 @@ export default function AdminPage() {
     }
   };
 
-  /**
-   * Baixa o badge de «pedidos sem link» quando um deixa de contar: recebeu
-   * link, foi cancelado ou avançou de estado. Sem isto o número só acertava
-   * no próximo carregamento da página.
-   */
-  const dropMissingLink = (order: Order) => {
-    if (order.status !== "Aguarda pagamento" || order.checkoutUrl) return;
-    setOrdersResult((prev) =>
-      prev
-        ? { ...prev, paymentLinkPending: Math.max(0, (prev.paymentLinkPending ?? 0) - 1) }
-        : prev,
-    );
-  };
-
   const advance = async (order: Order) => {
     const index = ORDER_STATUSES.indexOf(order.status);
     if (index < 0 || index >= ORDER_STATUSES.length - 1) return;
@@ -832,7 +818,6 @@ export default function AdminPage() {
           .map((o) => (o.id === updated.id ? updated : o))
           .sort((a, b) => Date.parse(b.date) - Date.parse(a.date)),
       );
-      dropMissingLink(order);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         logout();
@@ -861,7 +846,6 @@ export default function AdminPage() {
     try {
       const updated = await cancelOrder(order.id);
       setOrders((prev) => (prev ?? []).map((o) => (o.id === updated.id ? updated : o)));
-      dropMissingLink(order);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         logout();
@@ -903,7 +887,6 @@ export default function AdminPage() {
         setOrders((prev) =>
           (prev ?? []).map((x) => (x.id === updated.id ? updated : x)),
         );
-        dropMissingLink(o);
       } catch {
         failures++;
       }
@@ -1106,15 +1089,6 @@ export default function AdminPage() {
     setOrders((prev) => (prev ?? []).map((x) => (x.id === updated.id ? updated : x)));
   };
 
-  /** Grava o link de pagamento colado pelo admin e atualiza o badge de pendentes. */
-  const savePaymentLink = async (order: Order, url: string) => {
-    const updated = await setOrderPaymentLink(order.id, url);
-    setOrders((prev) => (prev ?? []).map((x) => (x.id === updated.id ? updated : x)));
-    // O badge conta pedidos SEM link: resolver um (e não só reescrever um link
-    // existente) baixa o número já aqui.
-    dropMissingLink(order);
-  };
-
   /** Cartão de pedido individual — usado na pasta aberta e nos filtros por estado. */
   const renderOrderCard = (o: Order) => (
     <AdminOrderCard
@@ -1126,7 +1100,6 @@ export default function AdminPage() {
       onCancel={cancel}
       onPrintReceipt={printOrderReceipt}
       onSaveTracking={saveTracking}
-      onSavePaymentLink={savePaymentLink}
     />
   );
 
@@ -1247,24 +1220,6 @@ export default function AdminPage() {
           </div>
         </div>
         <div className="flex items-center gap-2">
-          {/* Badge do cabeçalho: visível em QUALQUER secção (produtos, stock,
-              estatísticas…) — um pedido sem link está a segurar stock e um
-              cliente à espera. Clicar abre a lista filtrada. */}
-          {(ordersResult?.paymentLinkPending ?? 0) > 0 && (
-            <button
-              onClick={() => {
-                setSection("pedidos");
-                setStatusFilter("Aguarda pagamento");
-                goToPage(0);
-                window.scrollTo({ top: 0, behavior: "smooth" });
-              }}
-              className="flex items-center gap-1.5 rounded-full border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-bold text-amber-900 transition hover:bg-amber-100"
-              title="Pedidos à espera de link de pagamento — abrir a lista"
-            >
-              <ClipboardList className="size-3.5" aria-hidden />
-              {ordersResult?.paymentLinkPending} sem link de pagamento
-            </button>
-          )}
           {section === "pedidos" && (
             <Button variant="outline" size="sm" onClick={() => void reload()} disabled={refreshing}>
               <RefreshCw className={cn("size-3.5", refreshing && "animate-spin")} /> Atualizar
@@ -1322,17 +1277,6 @@ export default function AdminPage() {
             )}
           >
             <tab.icon className="size-4" /> {tab.label}
-            {/* Badge: pedidos em «Aguarda pagamento» sem link — o que o admin
-                tem de resolver à mão. Visível em qualquer separador, para não
-                passar despercebido enquanto o stock está reservado. */}
-            {tab.id === "pedidos" && (ordersResult?.paymentLinkPending ?? 0) > 0 && (
-              <span
-                className="rounded-full bg-amber-500 px-1.5 py-0.5 text-[10px] font-extrabold text-white"
-                title={`${ordersResult?.paymentLinkPending} pedido(s) à espera de link de pagamento`}
-              >
-                {ordersResult?.paymentLinkPending}
-              </span>
-            )}
           </button>
         ))}
       </div>
@@ -1698,7 +1642,9 @@ export default function AdminPage() {
                             <Input
                               value={o.name}
                               onChange={(e) => updateOption(vi, oi, "name", e.target.value)}
-                              placeholder={v.type === "Cor" ? "Ex.: Preto" : "Ex.: M"}
+                              placeholder={
+                                v.type === "Cor" ? "Ex.: Preto" : v.type === "Metros" ? "Ex.: 2 m" : "Ex.: M"
+                              }
                               className="flex-1"
                             />
                             {v.type === "Cor" && (
@@ -2104,22 +2050,6 @@ export default function AdminPage() {
       {/* ─── Secção: Pedidos ─────────────────────────────────── */}
       {section === "pedidos" && (
         <>
-      {/* Aviso: pedidos sem link de pagamento (badge do separador "Pedidos"). */}
-      {(ordersResult?.paymentLinkPending ?? 0) > 0 && (
-        <div className="mt-5 flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-          <ClipboardList className="mt-0.5 size-4 shrink-0" aria-hidden />
-          <p>
-            <strong>
-              {ordersResult?.paymentLinkPending} pedido
-              {(ordersResult?.paymentLinkPending ?? 0) === 1 ? "" : "s"}
-            </strong>{" "}
-            {(ordersResult?.paymentLinkPending ?? 0) === 1 ? "está" : "estão"} à espera de link
-            de pagamento — o cliente já foi avisado e só paga quando o link for colado no cartão
-            do pedido (filtro «Aguarda pagamento»).
-          </p>
-        </div>
-      )}
-
       {/* Filtros por estado */}
       <div className="no-scrollbar mt-5 flex gap-1.5 overflow-x-auto pb-1">
         {ORDER_FILTERS.map((s) => (

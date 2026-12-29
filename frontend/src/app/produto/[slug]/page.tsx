@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { notFound } from "next/navigation";
+import { ChevronRight } from "lucide-react";
 import { repo } from "@/lib/repo";
 import { SectionHeader } from "@/components/ui/SectionHeader";
 import { Reveal } from "@/components/ui/Reveal";
@@ -10,7 +12,7 @@ import { ProductGrid } from "@/components/product/ProductGrid";
 import { isValidImageSrc, serializeJsonLd } from "@/lib/utils";
 import { site } from "@/config/site";
 import { envOr } from "@/lib/env";
-import { categoryHref } from "@/lib/categories";
+import { categoryHref, categoryPathHref } from "@/lib/categories";
 
 const SITE_URL = envOr(process.env.NEXT_PUBLIC_SITE_URL, site.url);
 
@@ -116,8 +118,15 @@ export default async function ProductPage({ params }: PageProps) {
     ],
   };
 
+  const categoryTrail = category?.path?.length
+    ? category.path
+    : category
+      ? [{ slug: category.slug, name: category.name }]
+      : [];
+  const categoryUrl = category ? categoryHref(category) : undefined;
+
   return (
-    <div className="container-nsm pb-5 pt-0 lg:pt-5">
+    <div className="container-nsm pb-5 pt-0 max-lg:pb-[calc(6rem+env(safe-area-inset-bottom))] lg:pt-5">
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: serializeJsonLd(breadcrumbJsonLd) }}
@@ -127,10 +136,42 @@ export default async function ProductPage({ params }: PageProps) {
         dangerouslySetInnerHTML={{ __html: serializeJsonLd(jsonLd) }}
       />
 
+      <nav
+        aria-label="Trilho de navegação"
+        className="mt-3 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-slate-500 sm:mt-5 sm:text-sm"
+      >
+        <Link
+          href="/"
+          className="rounded font-medium text-slate-600 transition hover:text-primary-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-600"
+        >
+          Início
+        </Link>
+        {categoryTrail.map((c, i) => (
+          <span key={c.slug} className="flex items-center gap-1.5">
+            <ChevronRight className="size-3.5 text-slate-400" aria-hidden />
+            <Link
+              href={categoryPathHref(categoryTrail.slice(0, i + 1))}
+              className={
+                i === categoryTrail.length - 1
+                  ? "font-semibold text-slate-700 transition hover:text-primary-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-600"
+                  : "rounded font-medium text-slate-600 transition hover:text-primary-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-600"
+              }
+            >
+              {c.name}
+            </Link>
+          </span>
+        ))}
+        <span className="flex items-center gap-1.5">
+          <ChevronRight className="size-3.5 text-slate-400" aria-hidden />
+          <span aria-current="page" className="line-clamp-1 max-w-[55vw] font-semibold text-slate-700">
+            {product.name}
+          </span>
+        </span>
+      </nav>
 
-      <div className="mt-5 max-sm:mt-0 grid gap-8 lg:grid-cols-[minmax(0,5fr)_minmax(0,4fr)] lg:gap-12">
+      <div className="mt-4 grid gap-8 sm:mt-5 lg:grid-cols-[minmax(0,5fr)_minmax(0,4fr)] lg:gap-12">
         <ProductGallery product={product} />
-        <BuyBox product={product} />
+        <BuyBox product={product} categoryName={category?.name} categoryUrl={categoryUrl} />
       </div>
 
       <ProductTabs product={product} />

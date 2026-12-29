@@ -71,7 +71,9 @@ export function ProductGrid({
 
       <div
         className={cn(
-          "grid grid-cols-2 gap-2.5 sm:gap-4 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5",
+          // No telemóvel o container tem px-3 (12px); -mx-1 (4px) deixa 8px
+          // de margem lateral em cada lado da grelha.
+          "grid grid-cols-2 gap-1.5 max-sm:-mx-1 sm:gap-4 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5",
           className,
         )}
       >

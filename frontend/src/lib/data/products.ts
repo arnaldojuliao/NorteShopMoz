@@ -1104,6 +1104,7 @@ export const products: Product[] = [
     shortDescription: "Sofá compacto de 2 lugares, tecido resistente e estrutura em madeira.",
     specs: [{ label: "Lugares", value: "2" }, { label: "Estrutura", value: "Madeira" }],
     tags: ["sofa", "movel", "sala"],
+    variants: [{ type: "Cor", options: [{ name: "Cinza" }, { name: "Bege" }, { name: "Preto" }] }],
   }),
   product({
     id: "p-106", slug: "cadeira-escritorio", name: "Cadeira de escritório",
@@ -1111,6 +1112,7 @@ export const products: Product[] = [
     shortDescription: "Cadeira ergonómica com apoio lombar e altura ajustável.",
     specs: [{ label: "Apoios", value: "Braços e lombar" }, { label: "Rodas", value: "Silenciosas" }],
     tags: ["cadeira", "escritorio", "movel"],
+    variants: [{ type: "Cor", options: [{ name: "Cinza" }, { name: "Bege" }, { name: "Preto" }] }],
   }),
 
   /* ── Cozinha ────────────────────────────────────────────────── */
@@ -1120,6 +1122,7 @@ export const products: Product[] = [
     shortDescription: "Panela de pressão de 5 litros, compatível com todo o tipo de fogões.",
     specs: [{ label: "Capacidade", value: "5 L" }, { label: "Material", value: "Aço inox" }],
     tags: ["panela", "pressao", "cozinha"],
+    variants: [{ type: "Cor", options: [{ name: "Cinza" }, { name: "Bege" }, { name: "Preto" }] }],
   }),
   product({
     id: "p-108", slug: "jogo-panelas-3-pecas", name: "Jogo de panelas (3 peças)",
@@ -1127,6 +1130,7 @@ export const products: Product[] = [
     shortDescription: "Jogo de 3 panelas antiaderentes com tampas de vidro.",
     specs: [{ label: "Peças", value: "3" }, { label: "Antiaderente", value: "Sim" }],
     tags: ["panelas", "cozinha", "antiaderente"],
+    variants: [{ type: "Cor", options: [{ name: "Cinza" }, { name: "Bege" }, { name: "Preto" }] }],
   }),
 
 

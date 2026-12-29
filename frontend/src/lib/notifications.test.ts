@@ -2,11 +2,13 @@
 import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
 import {
+  clearNotifications,
   markNotificationsRead,
   pushNotification,
   readNotifications,
   unreadNotificationsCount,
   useHasUnreadNotifications,
+  useNotifications,
 } from "./notifications";
 
 describe("notificações", () => {
@@ -54,5 +56,31 @@ describe("notificações", () => {
       markNotificationsRead("u1");
     });
     expect(result.current).toBe(false);
+  });
+
+  it("limpar remove todas as notificações do utilizador", () => {
+    pushNotification("u1", { id: "n1", title: "Pedido registado" });
+    pushNotification("u1", { id: "n2", title: "Pedido enviado" });
+    pushNotification("u2", { id: "n3", title: "Outro utilizador" });
+
+    clearNotifications("u1");
+
+    expect(readNotifications("u1")).toEqual([]);
+    expect(readNotifications("u2").map((n) => n.id)).toEqual(["n3"]);
+  });
+
+  it("o hook da lista devolve as notificações e reage a novas", () => {
+    const { result } = renderHook(() => useNotifications("u1"));
+    expect(result.current).toEqual([]);
+
+    act(() => {
+      pushNotification("u1", { id: "n1", title: "Pedido registado" });
+    });
+    expect(result.current.map((n) => n.id)).toEqual(["n1"]);
+
+    act(() => {
+      pushNotification("u1", { id: "n2", title: "Pedido enviado" });
+    });
+    expect(result.current.map((n) => n.id)).toEqual(["n2", "n1"]);
   });
 });

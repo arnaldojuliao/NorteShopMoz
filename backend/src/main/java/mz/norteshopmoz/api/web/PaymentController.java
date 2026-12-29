@@ -30,9 +30,11 @@ public class PaymentController {
     /**
      * Métodos aceites + se o gateway usa página de pagamento própria.
      *
-     * <p>{@code hostedCheckout=true} (PaySuite) significa que o cliente é
-     * redirecionado para o provedor pagar: o checkout não deve pedir
-     * telefone/cartão, que são recolhidos lá.</p>
+     * <p>{@code hostedCheckout=true} (Debito Pay) significa que o checkout não
+     * recolhe dados do método: no cartão o cliente é redirecionado para a página
+     * do provedor; em mobile money a cobrança usa o telefone de contacto do
+     * endereço. Por omissão, um gateway sem checkout hospedado valida/usa o
+     * telefone ou cartão indicados no checkout.</p>
      */
     @GetMapping("/methods")
     public ResponseEntity<?> methods() {

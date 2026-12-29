@@ -24,7 +24,7 @@ export function Price({
       <span
         className={cn(
           "font-display font-bold text-slate-900 tabular-nums",
-          size === "lg" && "text-2xl",
+          size === "lg" && "text-3xl sm:text-4xl",
           size === "md" && "text-lg",
           size === "sm" && "text-base",
         )}

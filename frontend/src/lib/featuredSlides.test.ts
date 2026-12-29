@@ -40,6 +40,22 @@ describe("selectFeaturedSlides", () => {
     ]);
   });
 
+  it("alterna entre destaque, tendência, oferta do dia e mais vendido", () => {
+    const list = [
+      product("normal"),
+      product("desconto", { oldPrice: 200, price: 100 }),
+      product("tendencia", { trending: true }),
+      product("bestseller", { bestseller: true }),
+      product("deal", { dealOfDay: true }),
+      product("featured", { featured: true }),
+    ];
+    expect(selectFeaturedSlides(list, 3).map((p) => p.id)).toEqual([
+      "featured",
+      "tendencia",
+      "deal",
+    ]);
+  });
+
   it("não repete produtos nem inclui produtos sem imagem", () => {
     const list = [
       product("a", { featured: true, bestseller: true }),

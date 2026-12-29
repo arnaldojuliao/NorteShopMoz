@@ -12,20 +12,20 @@ describe("paymentMethods", () => {
 });
 
 /**
- * Só um link EXTERNO (checkout do provedor, ou o que o admin colou no pedido)
- * é aberto automaticamente e mostrado como «Pagar agora». Um URL da própria
- * loja não é a página do provedor — o cliente paga no link que o admin envia.
+ * Só um link EXTERNO (checkout hospedado do provedor) é aberto automaticamente
+ * e mostrado como «Pagar agora». Um URL da própria loja não é a página do
+ * provedor.
  */
 describe("isProviderPaymentLink", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
   });
 
-  it("aceita o checkout da PaySuite (o link que o admin envia)", () => {
+  it("aceita o checkout hospedado da Debito Pay", () => {
     vi.stubGlobal("window", { location: { host: "loja.mz", origin: "https://loja.mz" } });
 
     expect(
-      isProviderPaymentLink("https://paysuite.tech/checkout/01m59hkmj6v7ejvmkzvwqce7z5"),
+      isProviderPaymentLink("https://debitopay.com/checkout/01m59hkmj6v7ejvmkzvwqce7z5"),
     ).toBe(true);
   });
 
@@ -48,7 +48,7 @@ describe("isProviderPaymentLink", () => {
   });
 
   it("sem `window` (SSR/testes) valida só o protocolo", () => {
-    expect(isProviderPaymentLink("https://paysuite.tech/checkout/abc")).toBe(true);
-    expect(isProviderPaymentLink("ftp://paysuite.tech/checkout/abc")).toBe(false);
+    expect(isProviderPaymentLink("https://debitopay.com/checkout/abc")).toBe(true);
+    expect(isProviderPaymentLink("ftp://debitopay.tech/checkout/abc")).toBe(false);
   });
 });

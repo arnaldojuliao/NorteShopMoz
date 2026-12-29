@@ -144,7 +144,7 @@ class OrderCheckoutFlowTest {
                 .andExpect(status().isCreated())
                 // Pago online: o pedido só fica confirmado quando o provedor o
                 // disser (webhook assinado). Sem página de pagamento própria, o
-                // link chega do gateway ou é o admin que o cola no painel — por
+                // link chega do gateway (cartão) ou o pagamento é confirmado no telemóvel — por
                 // isso aqui não há checkoutUrl nenhum.
                 .andExpect(jsonPath("$.data.status").value("Aguarda pagamento"))
                 .andExpect(jsonPath("$.data.paymentReference").value(startsWith("SIM-")))

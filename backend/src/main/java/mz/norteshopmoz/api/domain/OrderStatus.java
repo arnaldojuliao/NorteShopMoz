@@ -16,7 +16,7 @@ import java.util.Optional;
 public enum OrderStatus {
     /**
      * Pagamento online criado mas ainda não confirmado (checkout hospedado da
-     * PaySuite): o cliente foi redirecionado para pagar e o pedido só avança
+     * Debito Pay): o cliente foi redirecionado para pagar e o pedido só avança
      * quando chega a notificação assinada. Antes, o pedido nascia já em
      * "Pagamento confirmado" — marcava como pago algo que ainda podia falhar ou
      * nunca chegar a ser pago.

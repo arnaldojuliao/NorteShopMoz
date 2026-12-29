@@ -15,12 +15,12 @@ import org.springframework.transaction.annotation.Transactional;
  *
  * <p>Dois casos alimentam esta fila:</p>
  * <ol>
- *   <li><strong>WEBHOOK_FAILED</strong> — a PaySuite notifica {@code payment.failed}:
+ *   <li><strong>WEBHOOK_FAILED</strong> — a Debito Pay notifica {@code payment.failed}:
  *       o cliente não concluiu o pagamento. O pedido <em>não</em> é cancelado
  *       automaticamente (pode ser um falso negativo do provedor); fica um caso
  *       aberto para a operação decidir no painel.</li>
  *   <li><strong>REFUND_FAILED</strong> — um estorno falhou (gateway em baixo,
- *       pagamento já concluído que a PaySuite recusa devolver). Antes ficava
+ *       pagamento já concluído que a Debito Pay recusa devolver). Antes ficava
  *       só no log: o cliente pagou e ninguém sabia que faltava devolver.</li>
  * </ol>
  *

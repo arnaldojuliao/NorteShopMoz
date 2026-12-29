@@ -103,32 +103,38 @@ public record AppProperties(Jwt jwt, Cors cors, Mail mail, Social social, Cookie
     }
 
     /**
-     * Gateway de pagamento (PaySuite — M-Pesa / e-Mola / cartão).
+     * Gateway de pagamento (Debito Pay — M-Pesa / e-Mola / mKesh / cartão).
      *
      * <p>{@code mode=simulated} (omissão) usa o gateway simulado — só em
      * dev/testes, nunca em produção. {@code mode=live} registra o adaptador real
-     * ({@link mz.norteshopmoz.api.service.PaySuitePaymentGateway}) e exige
-     * {@code api-key}: sem ela a aplicação <strong>não arranca</strong>, porque um
-     * gateway "live" sem credenciais aceitaria pedidos que nunca chegariam a ser
-     * cobrados.</p>
+     * ({@link mz.norteshopmoz.api.service.DebitoPayPaymentGateway}) e exige
+     * {@code api-key}, {@code merchant-id} e {@code wallet-code}: sem eles a
+     * aplicação <strong>não arranca</strong>, porque um gateway "live" sem
+     * credenciais aceitaria pedidos que nunca chegariam a ser cobrados.</p>
      *
      * <ul>
      *   <li>{@code base-url} — raiz da API do provedor (omissão:
-     *       {@code https://paysuite.tech/api/v1}). Apontar para
-     *       {@code https://paysuite.test/...} (sandbox) em testes.</li>
-     *   <li>{@code webhook-secret} — chave partilhada que assina as notificações
-     *       assíncronas ({@code POST /api/payments/webhook}, cabeçalho
-     *       {@code X-Signature} = HMAC-SHA256 do corpo cru). Vazio → o endpoint
-     *       responde 503 e nenhum pedido é confirmado por essa via (nunca aceita
-     *       notificações não assinadas).</li>
-     *   <li>{@code webhook-url} / {@code return-url} — URLs públicos da loja
-     *       enviados em cada pedido de pagamento (para onde o provedor notifica e
-     *       para onde devolve o cliente depois de pagar). Opcionais: sem eles usa-se
-     *       a configuração de conta no painel do provedor.</li>
+     *       {@code https://api.debitopay.com/functions/v1}); em sandbox usa-se
+     *       a mesma URL com uma chave {@code sk_sandbox_…}.</li>
+     *   <li>{@code api-key} — chave do comerciante ({@code sk_live_…} ou
+     *       {@code sk_sandbox_…}), enviada em {@code Authorization: Bearer …}.</li>
+     *   <li>{@code merchant-id} / {@code wallet-code} — identificadores públicos
+     *       do merchant (UUID) e da carteira (código de 5 dígitos) obtidos em
+     *       Debito Pay &gt; Settings &gt; API.</li>
+     *   <li>{@code webhook-secret} — segredo partilhado que assina as notificações
+     *       assíncronas ({@code POST /api/payments/webhook}, cabeçalhos
+     *       {@code X-DebitoPay-Signature} e {@code X-DebitoPay-Timestamp}).
+     *       Vazio → o endpoint responde 503 e nenhum pedido é confirmado por essa
+     *       via (nunca aceita notificações não assinadas).</li>
+     *   <li>{@code webhook-url} / {@code return-url} — URLs públicos da loja (para
+     *       onde o provedor notifica e para onde devolve o cliente depois de pagar).
+     *       O webhook configura-se no painel da Debito Pay; {@code return-url} é
+     *       enviado em cada pagamento.</li>
      * </ul>
      */
-    public record Payments(String mode, String baseUrl, String apiKey, String webhookSecret,
-                           String webhookUrl, String returnUrl, long timeoutMs) {
+    public record Payments(String mode, String baseUrl, String apiKey, String merchantId,
+                           String walletCode, String webhookSecret, String webhookUrl,
+                           String returnUrl, long timeoutMs) {
 
         /** Timeout de cada chamada ao gateway (ligação e resposta). */
         public Duration timeout() {
@@ -177,12 +183,8 @@ public record AppProperties(Jwt jwt, Cors cors, Mail mail, Social social, Cookie
      * <p>Sem credenciais válidas o canal fica desligado (o backend loga em vez
      * de enviar; o email continua a ser o canal garantido). Falha aberta —
      * nunca bloqueia o pedido nem o email por causa do WhatsApp.</p>
-     *
-     * <p>{@code adminPhone} (só dígitos, com indicativo) recebe os avisos
-     * operacionais da loja — hoje o pedido que ficou sem link de pagamento.
-     * Vazio = o admin só é avisado por email.</p>
      */
-    public record Whatsapp(String provider, String apiUrl, String apiToken, String adminPhone,
+    public record Whatsapp(String provider, String apiUrl, String apiToken,
                            String phoneNumberId, String apiVersion, String templateName,
                            String templateLanguage) {}
 }

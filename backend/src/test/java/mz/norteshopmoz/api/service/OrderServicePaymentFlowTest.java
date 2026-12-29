@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Optional;
 import mz.norteshopmoz.api.config.ShippingConfig;
 import mz.norteshopmoz.api.domain.Order;
+import mz.norteshopmoz.api.domain.OrderAddress;
 import mz.norteshopmoz.api.domain.OrderStatus;
 import mz.norteshopmoz.api.domain.Product;
 import mz.norteshopmoz.api.exception.ApiException;
@@ -63,10 +64,11 @@ class OrderServicePaymentFlowTest {
     private final OrderThrottleService throttle = mock(OrderThrottleService.class);
     private final StockService stockService = mock(StockService.class);
     private final WhatsAppNotificationService whatsApp = mock(WhatsAppNotificationService.class);
+    private final WebPushService webPush = mock(WebPushService.class);
 
     private final OrderService service = new OrderService(
             orders, products, emails, shipping, idempotency, payments, coupons, throttle,
-            stockService, whatsApp, immediateTransactions());
+            stockService, whatsApp, webPush, immediateTransactions());
 
     private static final PaymentService.PaymentMethodInfo MPESA =
             new PaymentService.PaymentMethodInfo("mpesa", "M-Pesa", List.of("MPESA"), true, false);
@@ -170,18 +172,73 @@ class OrderServicePaymentFlowTest {
 
     @Test
     void checkoutHospedado_deixaOPedidoAPagarComOCheckoutUrl() {
-        // PaySuite: o pagamento é criado mas só é confirmado por webhook. O pedido
+        // Debito Pay: o pagamento é criado mas só é confirmado por webhook. O pedido
         // tem de nascer em "Aguarda pagamento" — marcá-lo como pago aqui dava
         // mercadoria entregue antes de o dinheiro entrar.
         when(payments.authorize(any(), any(), any(), any()))
                 .thenReturn(PaymentGateway.PaymentCharge.redirect(
-                        "01H8X9", "https://paysuite.tech/checkout/01H8X9"));
+                        "01H8X9", "https://debitopay.com/checkout/01H8X9"));
 
         Order order = service.createOrder(request(), null, null);
 
         assertThat(order.getStatus()).isEqualTo(OrderStatus.AGUARDA_PAGAMENTO);
-        assertThat(order.getCheckoutUrl()).isEqualTo("https://paysuite.tech/checkout/01H8X9");
+        assertThat(order.getCheckoutUrl()).isEqualTo("https://debitopay.com/checkout/01H8X9");
         assertThat(order.getPaymentReference()).isEqualTo("01H8X9");
+    }
+
+    @Test
+    void retryPayment_devolveLinkExistenteSemCobrarOutraVez() {
+        Order order = Order.builder()
+                .id("NSM-PAGO-1")
+                .userId("u-1")
+                .status(OrderStatus.AGUARDA_PAGAMENTO)
+                .total(new BigDecimal("1000"))
+                .paymentMethod("Cartão Visa / Mastercard")
+                .checkoutUrl("https://debitopay.com/checkout/card?x=1")
+                .build();
+        when(orders.findById("NSM-PAGO-1")).thenReturn(Optional.of(order));
+
+        Order result = service.retryPayment("NSM-PAGO-1", "u-1", null);
+
+        assertThat(result.getCheckoutUrl()).isEqualTo("https://debitopay.com/checkout/card?x=1");
+        verify(payments, never()).authorize(any(), any(), any(), any());
+    }
+
+    @Test
+    void retryPayment_mobileReenviaECriaNovaReferencia() {
+        Order order = Order.builder()
+                .id("NSM-PEND-1")
+                .userId("u-1")
+                .status(OrderStatus.AGUARDA_PAGAMENTO)
+                .total(new BigDecimal("500"))
+                .paymentMethod("M-Pesa")
+                .address(OrderAddress.builder().phone("841234567").build())
+                .build();
+        when(orders.findById("NSM-PEND-1")).thenReturn(Optional.of(order));
+        when(payments.authorize(eq(MPESA), eq("NSM-PEND-1"), any(), eq(new BigDecimal("500"))))
+                .thenReturn(PaymentGateway.PaymentCharge.redirect("NOVA-REF", null));
+        when(orders.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+
+        Order updated = service.retryPayment("NSM-PEND-1", "u-1", null);
+
+        assertThat(updated.getPaymentReference()).isEqualTo("NOVA-REF");
+        verify(payments).authorize(eq(MPESA), eq("NSM-PEND-1"), any(), eq(new BigDecimal("500")));
+    }
+
+    @Test
+    void retryPayment_recusaPedidoDeOutroUtilizador() {
+        Order order = Order.builder()
+                .id("NSM-OUTRO")
+                .userId("dono")
+                .status(OrderStatus.AGUARDA_PAGAMENTO)
+                .paymentMethod("M-Pesa")
+                .build();
+        when(orders.findById("NSM-OUTRO")).thenReturn(Optional.of(order));
+
+        assertThatThrownBy(() -> service.retryPayment("NSM-OUTRO", "intruso", null))
+                .isInstanceOf(ApiException.class)
+                .hasMessageContaining("Não tem acesso");
+        verify(payments, never()).authorize(any(), any(), any(), any());
     }
 
     @Test

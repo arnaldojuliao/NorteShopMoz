@@ -127,8 +127,7 @@ public class CsrfProtectionFilter extends OncePerRequestFilter {
         // /api/admin, etc. no frontend com Supabase.
         //
         // Um Bearer JWT local (legado) NÃO é isento: mantém o contrato
-        // histórico de exigir o double-submit nas escritas (ver
-        // OrderPaymentLinkEndpointTest).
+        // histórico de exigir o double-submit nas escritas.
         String bearer = bearerToken(request);
         if (bearer != null
                 && !isLegacyAccessToken(bearer)

@@ -7,9 +7,12 @@ import { Reveal } from "@/components/ui/Reveal";
 import { StoreBenefitsBanner } from "@/components/home/StoreBenefitsBanner";
 import { MobileFeaturedCarousel } from "@/components/home/MobileFeaturedCarousel";
 import { selectFlashDeals } from "@/lib/deals";
+import { selectFeaturedSlides } from "@/lib/featuredSlides";
 
 /** Quantos produtos as ofertas relâmpago mostram (7 = uma linha no desktop). */
 const FLASH_DEALS_SIZE = 7;
+/** Destaques do carrossel mobile (3 banners × 2 fotos verticais). */
+const FEATURED_SLIDES_SIZE = 6;
 
 // A home busca o catálogo à API em cada pedido: no deploy Cloudflare o cache
 // de páginas pré-geradas não é revalidado em runtime e uma home gerada no build
@@ -30,6 +33,7 @@ export default async function HomePage() {
   // As ofertas relâmpago saem do catálogo já carregado — sem pedidos extra e
   // sem produtos inventados.
   const flashDeals = selectFlashDeals(catalog, FLASH_DEALS_SIZE);
+  const featuredSlides = selectFeaturedSlides(catalog, FEATURED_SLIDES_SIZE);
 
   // A secção do catálogo leva o catálogo inteiro: a grelha revela-o em lotes de
   // 8 à medida que se desliza (IntersectionObserver em ProductGrid), até ao
@@ -48,7 +52,7 @@ export default async function HomePage() {
       <div className="hidden md:block">
         <StoreBenefitsBanner />
       </div>
-      <MobileFeaturedCarousel products={catalog} />
+      <MobileFeaturedCarousel products={featuredSlides} />
 
       {/* Vitrine de marketplace: ofertas e depois o catálogo. Secções compactas
           (`space-y`) para haver mais produtos visíveis sem perder legibilidade. */}

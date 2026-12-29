@@ -10,14 +10,14 @@ import java.math.BigDecimal;
  * mercado moçambicano:</p>
  *
  * <ul>
- *   <li><b>Cobrança síncrona</b> — a resposta confirma logo o pagamento. Nenhum
- *       gateway a usa hoje: dinheiro só entra quando o provedor o confirma por
- *       webhook assinado, nunca pela resposta de criação.</li>
+ *   <li><b>Cobrança síncrona</b> — a resposta confirma logo o pagamento (ex.:
+ *       M-Pesa na Debito Pay). Dinheiro só entra quando o provedor o confirma;
+ *       o webhook assinado continua a ser aceite de forma idempotente.</li>
  *   <li><b>Checkout hospedado</b> — a resposta cria um pedido de pagamento
  *       <em>pendente</em> e devolve um URL onde o cliente paga; a confirmação
- *       chega depois por webhook ({@link PaymentWebhookService}). É o caso da
- *       PaySuite ({@link PaySuitePaymentGateway}). O pedido nasce em
- *       {@code Aguarda pagamento} e só avança quando a notificação assinada
+ *       chega depois por webhook ({@link PaymentWebhookService}). É o caso do
+ *       cartão na Debito Pay ({@link DebitoPayPaymentGateway}). O pedido nasce
+ *       em {@code Aguarda pagamento} e só avança quando a notificação assinada
  *       chega — a loja nunca marca como pago algo que ainda não o está.</li>
  * </ul>
  *
@@ -70,6 +70,16 @@ public interface PaymentGateway {
      */
     default boolean hostedCheckout() {
         return false;
+    }
+
+    /**
+     * O método concreto usa checkout hospedado? Permite gateways mistos (ex.:
+     * Debito Pay — o cartão vai para o checkout hospedado, mas M-Pesa/e-Mola/
+     * mKesh precisam do telefone do cliente para enviar o pedido de pagamento).
+     * Por omissão todos os métodos seguem {@link #hostedCheckout()}.
+     */
+    default boolean hostedCheckout(String methodId) {
+        return hostedCheckout();
     }
 
     /**

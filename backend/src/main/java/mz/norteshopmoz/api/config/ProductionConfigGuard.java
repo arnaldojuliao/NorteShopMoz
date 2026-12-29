@@ -103,17 +103,19 @@ public class ProductionConfigGuard implements ApplicationRunner {
         // checkout respondem 503 e ficam desativados no browser).
         if (!"live".equalsIgnoreCase(paymentsMode)) {
             log.warn("[PROD] PAYMENTS_MODE={} — pagamentos online (M-Pesa/e-Mola/mKesh/cartão) estão "
-                    + "DESATIVADOS e respondem 503. Configure o gateway PaySuite (PAYMENTS_API_KEY) e "
-                    + "PAYMENTS_MODE=live para os aceitar. NOTA: como todos os métodos são online, com "
+                    + "DESATIVADOS e respondem 503. Configure o gateway Debito Pay (PAYMENTS_API_KEY, "
+                    + "PAYMENTS_MERCHANT_ID, PAYMENTS_WALLET_CODE) e PAYMENTS_MODE=live para os aceitar. "
+                    + "NOTA: como todos os métodos são online, com "
                     + "este valor nenhum método fica disponível e a loja NÃO consegue fechar encomendas.",
                     paymentsMode);
         } else if (gatewayProvider.getIfAvailable() == null) {
-            // Com mode=live o PaySuitePaymentGateway é sempre registado (e falha o
-            // arranque se faltar a api-key), pelo que chegar aqui indica um registo
+            // Com mode=live o DebitoPayPaymentGateway é sempre registado (e falha o
+            // arranque se faltar credenciais), pelo que chegar aqui indica um registo
             // substituído em runtime — nunca um estado normal.
             log.error("[PROD] PAYMENTS_MODE=live mas NÃO há nenhum PaymentGateway registado — a loja NÃO "
                     + "cobra online: todos os métodos ficam ocultos no checkout e respondem 503. "
-                    + "Verifique PAYMENTS_API_KEY (PaySuite) ou volte a PAYMENTS_MODE=simulated.");
+                    + "Verifique PAYMENTS_API_KEY/PAYMENTS_MERCHANT_ID/PAYMENTS_WALLET_CODE "
+                    + "(Debito Pay) ou volte a PAYMENTS_MODE=simulated.");
         }
         // Webhook sem segredo: as notificações de pagamento nunca são aceites, pelo
         // que um pagamento que o cliente autorize mas o gateway confirme só
@@ -123,17 +125,16 @@ public class ProductionConfigGuard implements ApplicationRunner {
                 || paymentsWebhookSecret.isBlank())) {
             log.warn("[PROD] PAYMENTS_WEBHOOK_SECRET vazio — as notificações do gateway "
                     + "(POST /api/payments/webhook) respondem 503 e nenhuma confirmação assíncrona "
-                    + "é processada. Como a PaySuite confirma os pagamentos SÓ por webhook, todos "
+                    + "é processada. Como a Debito Pay confirma os pagamentos por webhook, todos "
                     + "os pedidos ficariam em 'Aguarda pagamento'. Configure o segredo partilhado "
-                    + "(PaySuite > Webhooks).");
+                    + "(Debito Pay > Settings > Webhooks).");
         }
-        // Sem webhook-url/return-url usa-se a configuração de conta da PaySuite —
-        // funciona, mas é fácil ficar a apontar para outro ambiente (sandbox vs
-        // produção) sem se dar por isso.
+        // O webhook é configurado no painel da Debito Pay; sem URL configurado cá
+        // é fácil ficar a apontar para outro ambiente (sandbox vs produção).
         if ("live".equalsIgnoreCase(paymentsMode)
                 && (paymentsWebhookUrl == null || paymentsWebhookUrl.isBlank())) {
             log.warn("[PROD] PAYMENTS_WEBHOOK_URL vazio — as notificações seguem o URL configurado "
-                    + "na conta PaySuite. Confirme que aponta para {}/api/payments/webhook.", baseUrl);
+                    + "na conta Debito Pay. Confirme que aponta para {}/api/payments/webhook.", baseUrl);
         }
 
         // Coerência cookies ↔ esquema. Este caso é fail-fast (e não aviso) porque

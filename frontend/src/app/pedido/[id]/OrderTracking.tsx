@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { MapPin, PackageSearch, RefreshCw, Truck, XCircle } from "lucide-react";
-import { cancelOrder, fetchOrderTracking } from "@/lib/orders";
+import { cancelOrder, fetchOrderTracking, retryOrderPayment } from "@/lib/orders";
 import { ApiError } from "@/lib/api";
 import type { Order } from "@/lib/types";
 import { formatDate } from "@/lib/format";
@@ -23,7 +23,9 @@ export function OrderTracking({ id, email }: { id: string; email?: string }) {
   const [loading, setLoading] = useState(true);
   const [tick, setTick] = useState(0);
   const [cancelling, setCancelling] = useState(false);
-  // Contagem até abrir sozinho o link que o admin acabou de publicar (null = não).
+  const [retrying, setRetrying] = useState(false);
+  const [retryError, setRetryError] = useState("");
+  // Contagem até abrir sozinho o link do provedor quando fica disponível (null = não).
   const [autoOpenSeconds, setAutoOpenSeconds] = useState<number | null>(null);
   const autoOpenTimer = useRef<number | null>(null);
   const autoOpenTick = useRef<number | null>(null);
@@ -42,11 +44,11 @@ export function OrderTracking({ id, email }: { id: string; email?: string }) {
     };
   }, [id, email, tick]);
 
-  // Enquanto o pedido espera pagamento, atualiza sozinho: o admin pode colar o
-  // link a qualquer momento e o cliente deve vê-lo sem recarregar a página.
+  // Enquanto o pedido espera pagamento, atualiza sozinho para refletir a
+  // confirmação do gateway e o link do provedor sem recarregar a página.
   useEffect(() => {
     if (!order || order.status !== "Aguarda pagamento") return;
-    const id = window.setInterval(() => setTick((t) => t + 1), 20_000);
+    const id = window.setInterval(() => setTick((t) => t + 1), 5_000);
     return () => window.clearInterval(id);
   }, [order]);
 
@@ -59,9 +61,9 @@ export function OrderTracking({ id, email }: { id: string; email?: string }) {
   }, []);
 
   // Aviso (e abertura) quando o link aparece — mas não na primeira carga, em que
-  // ele já vinha no pedido. O admin cola o link da PaySuite no painel; o cliente
-  // que está a olhar para esta página não tem de voltar a clicar: espera 3 s e
-  // a página de pagamento abre sozinha. Só links do provedor abrem sozinhos.
+  // ele já vinha no pedido. Quando o gateway disponibiliza o link, o cliente
+  // espera 3 s e a página de pagamento abre sozinha. Só links do provedor abrem
+  // sozinhos.
   const linkSeen = useRef<boolean | null>(null);
   useEffect(() => {
     if (!order) return;
@@ -72,7 +74,7 @@ export function OrderTracking({ id, email }: { id: string; email?: string }) {
     }
     if (hasLink && !linkSeen.current) {
       linkSeen.current = true;
-      notify("O seu link de pagamento está pronto — já pode pagar");
+      notify("O link de pagamento está disponível — já pode pagar");
       const url = order.checkoutUrl;
       if (isProviderPaymentLink(url)) {
         // queueMicrotask: o projeto evita setState síncrono dentro de efeitos
@@ -131,6 +133,28 @@ export function OrderTracking({ id, email }: { id: string; email?: string }) {
     }
   };
 
+  const handleRetryPayment = async () => {
+    if (retrying) return;
+    setRetrying(true);
+    setRetryError("");
+    try {
+      const updated = await retryOrderPayment(order.id, order.address?.phone);
+      setOrder(updated);
+      setTick((t) => t + 1);
+      notify(
+        isProviderPaymentLink(updated.checkoutUrl)
+          ? "Link de pagamento atualizado"
+          : "Pedido de pagamento reenviado para o telemóvel",
+      );
+    } catch (err) {
+      setRetryError(
+        err instanceof ApiError ? err.message : "Não foi possível repetir o pagamento.",
+      );
+    } finally {
+      setRetrying(false);
+    }
+  };
+
   return (
     <div className="container-nsm max-w-3xl py-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -150,10 +174,9 @@ export function OrderTracking({ id, email }: { id: string; email?: string }) {
 
       <div className="mt-6 rounded-2xl border border-slate-100 bg-surface p-5">
         <StatusTimeline current={order.status} />
-        {/* Link de pagamento: o que o cliente abre é o do PROVEDOR (PaySuite) ou
-            o que o admin colou no pedido — nunca uma página interna da loja, e
-            nunca um link que o próprio cliente gere. Sem link, o cliente espera
-            o da loja (que é avisado por email/WhatsApp quando o cola). */}
+        {/* Link de pagamento: o que o cliente abre é sempre o do PROVEDOR
+            (Debito Pay). Sem link (carteiras móveis), o pedido de pagamento segue
+            diretamente para o telemóvel do cliente. */}
         {order.status === "Aguarda pagamento" && (
           <div className="mt-4 flex flex-wrap items-center gap-3 border-t border-slate-100 pt-4">
             {order.checkoutUrl ? (
@@ -164,8 +187,25 @@ export function OrderTracking({ id, email }: { id: string; email?: string }) {
               </Button>
             ) : (
               <span className="text-xs font-semibold text-amber-700">
-                A aguardar o link de pagamento da loja — vai receber por email (e WhatsApp,
-                se tiver o canal ligado) assim que estiver pronto.
+                A aguardar confirmação do pagamento — se escolheu carteira móvel, confirme
+                o pedido no seu telemóvel.
+              </span>
+            )}
+            {user && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                loading={retrying}
+                onClick={() => void handleRetryPayment()}
+              >
+                <RefreshCw className="size-3.5" aria-hidden />
+                {order.checkoutUrl ? "Atualizar link" : "Reenviar pagamento"}
+              </Button>
+            )}
+            {retryError && (
+              <span role="alert" className="w-full text-xs font-semibold text-red-600">
+                {retryError}
               </span>
             )}
             {autoOpenSeconds != null && (

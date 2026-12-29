@@ -103,14 +103,17 @@ function ListingView({
 }) {
   return (
     <div className="container-nsm py-5">
-      {/* Título e contagem saíram do ecrã (a pedido): o h1 continua estrutural
-          (SEO/leitores de ecrã), invisível. */}
-      <h1 className="sr-only">{state.title}</h1>
-      <p className="sr-only">
-        {products.length} {products.length === 1 ? "produto disponível" : "produtos disponíveis"}
-      </p>
+      {/* Contexto visível da listagem: termo/filtro e número de resultados. */}
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+        <h1 className="font-display text-lg font-extrabold tracking-tight text-slate-900 sm:text-xl">
+          {state.title}
+        </h1>
+        <p className="text-xs font-medium text-slate-500">
+          {products.length} {products.length === 1 ? "produto" : "produtos"}
+        </p>
+      </div>
 
-      <div className="mt-6">
+      <div className="mt-4">
         {products.length > 0 ? (
           <ProductListing products={products} />
         ) : (

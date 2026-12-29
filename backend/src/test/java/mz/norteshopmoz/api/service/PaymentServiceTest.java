@@ -21,7 +21,7 @@ import static org.mockito.Mockito.when;
  * Testes unitários do {@link PaymentService} — resolução de métodos, validação
  * dos dados de pagamento e o comportamento do checkout hospedado.
  *
- * <p>O caso que interessa a partir da integração com a PaySuite: quando o gateway
+ * <p>O caso que interessa a partir da integração com a Debito Pay: quando o gateway
  * usa página de pagamento própria, o telefone/cartão são recolhidos lá e a loja
  * <strong>não</strong> os pode exigir — mas a validação continua a existir para
  * gateways que cobram diretamente.</p>
@@ -115,21 +115,22 @@ class PaymentServiceTest {
 
     @Test
     void authorize_checkoutHospedado_naoExigeTelefoneNemCartao() {
-        // PaySuite: quem recolhe o número é a página de pagamento do provedor. Se a
+        // Debito Pay: quem recolhe o número é a página de pagamento do provedor. Se a
         // loja continuasse a exigi-lo, o cliente preenchia um campo inútil e o
         // checkout aparentava cobrar ali.
         PaymentGateway gateway = mock(PaymentGateway.class);
         when(gateway.hostedCheckout()).thenReturn(true);
+        when(gateway.hostedCheckout(anyString())).thenReturn(true);
         when(gateway.charge(eq("NSM-7"), eq("mpesa"), isNull(), isNull(), eq(BigDecimal.TEN),
                 eq("MZN"), anyString()))
-                .thenReturn(PaymentGateway.PaymentCharge.redirect("01H8X9", "https://paysuite.tech/checkout/01H8X9"));
+                .thenReturn(PaymentGateway.PaymentCharge.redirect("01H8X9", "https://debitopay.com/checkout/01H8X9"));
         PaymentService withGateway = new PaymentService(provider(gateway), incidentService, 8, 10);
         PaymentService.PaymentMethodInfo mpesa = withGateway.resolve("mpesa").orElseThrow();
 
         PaymentGateway.PaymentCharge charge = withGateway.authorize(mpesa, "NSM-7", null, BigDecimal.TEN);
 
         assertThat(charge.redirectRequired()).isTrue();
-        assertThat(charge.checkoutUrl()).isEqualTo("https://paysuite.tech/checkout/01H8X9");
+        assertThat(charge.checkoutUrl()).isEqualTo("https://debitopay.com/checkout/01H8X9");
         assertThat(charge.reference()).isEqualTo("01H8X9");
     }
 

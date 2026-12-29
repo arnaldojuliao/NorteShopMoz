@@ -1,8 +1,12 @@
 "use client";
 
-import { useInView } from "@/lib/hooks";
 import { cn } from "@/lib/utils";
 
+/**
+ * Animação de entrada por CSS (sem depender de hidratação/IntersectionObserver):
+ * o conteúdo nunca fica escondido à espera de JavaScript. A animação corre
+ * logo no primeiro paint e é desativada com `prefers-reduced-motion`.
+ */
 export function Reveal({
   children,
   className,
@@ -12,13 +16,9 @@ export function Reveal({
   className?: string;
   delay?: number;
 }) {
-  const { ref, visible } = useInView<HTMLDivElement>();
   return (
     <div
-      ref={ref}
-      // `.reveal-wait` (e não `opacity-0`) para que o conteúdo apareça quando
-      // não há JavaScript — ver globals.css.
-      className={cn(visible ? "animate-fade-up" : "reveal-wait", className)}
+      className={cn("animate-fade-up", className)}
       style={{ animationDelay: `${delay}ms` }}
     >
       {children}

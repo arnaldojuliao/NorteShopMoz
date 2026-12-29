@@ -106,7 +106,7 @@ public class PaymentService {
     }
 
     /**
-     * O gateway ativo usa uma página de pagamento própria (PaySuite)?
+     * O gateway ativo usa uma página de pagamento própria (Debito Pay)?
      *
      * <p>O frontend consulta isto para não pedir telefone/cartão: quem os recolhe
      * é a página do provedor. Sem isto, o cliente preenchia dados que nunca eram
@@ -121,10 +121,11 @@ public class PaymentService {
      * Valida os dados de pagamento e cria a cobrança no gateway. Lança 400 se
      * faltarem dados obrigatórios.
      *
-     * <p>Nos gateways com <strong>checkout hospedado</strong> (PaySuite) o
-     * telefone/cartão são recolhidos na página do provedor, pelo que não são
-     * exigidos aqui — a validação e os campos aplicam-se apenas a gateways que
-     * cobram diretamente.</p>
+     * <p>Nos gateways com <strong>checkout hospedado</strong> (Debito Pay para
+     * cartão) o telefone/cartão são recolhidos na página do provedor, pelo que
+     * não são exigidos aqui. Mobile money na Debito Pay precisa do telefone do
+     * cliente para enviar o pedido de pagamento — esse método devolve
+     * {@code hostedCheckout(methodId) = false} e a validação aplica-se.</p>
      */
     public PaymentGateway.PaymentCharge authorize(PaymentMethodInfo method, String reference,
                                                   OrderRequest.PaymentInfoRequest info, BigDecimal total) {
@@ -140,7 +141,7 @@ public class PaymentService {
         String phone = info == null ? null : normalizePhone(info.phone());
         String cardLast4 = info == null ? null : normalizeCardLast4(info.cardLast4());
 
-        if (!gateway.hostedCheckout()) {
+        if (!gateway.hostedCheckout(method.id())) {
             if (method.needsPhone()) {
                 if (phone == null) {
                     throw ApiException.badRequest("Indique o número de telemóvel para pagar com " + method.label());
@@ -198,7 +199,7 @@ public class PaymentService {
      * interessa.</p>
      *
      * <p>Nota sobre o checkout hospedado: um pagamento ainda pendente (o cliente
-     * nunca chegou a pagar) não pode ser devolvido — a PaySuite recusa-o — mas
+     * nunca chegou a pagar) não pode ser devolvido — a Debito Pay recusa-o — mas
      * isso é inofensivo, porque nunca houve dinheiro a devolver. O estorno só
      * falha mesmo se o pagamento já tinha sido concluído, e aí fica o registo de
      * erro para a operação tratar no painel do provedor.</p>

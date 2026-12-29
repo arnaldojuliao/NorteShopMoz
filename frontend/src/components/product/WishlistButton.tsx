@@ -39,7 +39,7 @@ export function WishlistButton({
       aria-label={active ? "Remover dos favoritos" : "Adicionar aos favoritos"}
       aria-pressed={active}
       className={cn(
-        "flex items-center justify-center rounded-full bg-surface text-slate-400 shadow-card transition-all duration-200 hover:text-pink active:scale-90",
+        "relative flex items-center justify-center rounded-full bg-surface text-slate-400 shadow-card transition-all duration-200 after:absolute after:-inset-1 after:rounded-full after:content-[''] hover:text-pink active:scale-90",
         // Com rótulo o botão deixa de ser um círculo: `size-10` fixo cortava o
         // texto («Guardar») e empurrava-o para fora do botão.
         label

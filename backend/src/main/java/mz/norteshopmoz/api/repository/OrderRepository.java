@@ -55,17 +55,6 @@ public interface OrderRepository extends JpaRepository<Order, String> {
     @Query("select o.status, count(o) from Order o group by o.status")
     List<Object[]> countGroupedByStatus();
 
-    /**
-     * Pedidos num estado sem link de pagamento — o badge do painel admin.
-     *
-     * <p>Estes são os que o admin tem de resolver à mão: o gateway não devolveu
-     * link no checkout e o cliente só paga quando o link for colado. Contados no
-     * SQL para o número ser verdadeiro e não depender da página carregada.</p>
-     */
-    @Query("select count(o) from Order o where o.status = :status"
-            + " and (o.checkoutUrl is null or trim(o.checkoutUrl) = '')")
-    long countMissingPaymentLink(@Param("status") OrderStatus status);
-
     /** Pedidos num estado criados antes do corte — expiração de pagamentos abandonados. */
     List<Order> findByStatusAndDateBefore(OrderStatus status, Instant cutoff);
 

@@ -43,7 +43,7 @@ export function ProductTrustRotation({
 
   return (
     // Altura fixa de uma linha para o cartão não saltar nas trocas.
-    <div role="note" className="relative h-4 overflow-hidden text-[11px] leading-tight text-slate-500">
+    <div role="note" className="relative h-3.5 overflow-hidden text-[11px] leading-tight text-slate-500 sm:h-4 sm:text-xs">
       <span className="sr-only">
         Entrega em segurança. Garantia de reembolso. Devolução em 7 dias.
         Pagamento seguro. Privacidade protegida.
@@ -61,7 +61,7 @@ export function ProductTrustRotation({
             }}
             className="absolute inset-0 flex items-center gap-1"
           >
-            <Icon className="size-3 shrink-0 text-primary-600" aria-hidden />
+            <Icon className="size-2.5 shrink-0 text-primary-600 sm:size-3" aria-hidden />
             <span className="min-w-0 truncate font-medium text-slate-600">{message.label}</span>
           </motion.div>
         </AnimatePresence>

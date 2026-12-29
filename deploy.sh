@@ -426,7 +426,7 @@ fi
 # normal mas não consegue fechar encomendas.
 if [[ "${PAYMENTS_MODE:-simulated}" != "live" ]]; then
     warn "PAYMENTS_MODE=${PAYMENTS_MODE:-simulated}: pagamentos online (M-Pesa/e-Mola/mKesh/cartão) DESATIVADOS (503)."
-    warn "Sem métodos de pagamento, a loja NÃO consegue fechar encomendas. Configure a PaySuite e use PAYMENTS_MODE=live."
+    warn "Sem métodos de pagamento, a loja NÃO consegue fechar encomendas. Configure a Debito Pay (PAYMENTS_API_KEY, PAYMENTS_MERCHANT_ID, PAYMENTS_WALLET_CODE) e use PAYMENTS_MODE=live."
 fi
 
 log "A subir Frontend + Nginx..."
