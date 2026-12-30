@@ -197,6 +197,8 @@ export interface Order {
   couponCode?: string;
   /** Código de rastreamento do envio (definido pela operação) — opcional. */
   trackingCode?: string;
+  /** Momento em que o pedido foi entregue (ISO) — base da janela de devolução. */
+  deliveredAt?: string;
 }
 
 export interface UserProfile {

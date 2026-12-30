@@ -1,9 +1,11 @@
 "use client";
 
 import { usePathname, useRouter } from "next/navigation";
-import { ChevronLeft } from "lucide-react";
+import Link from "next/link";
+import { ChevronLeft, Lock } from "lucide-react";
 import { Header } from "@/components/layout/Header";
 import { MobileStoreHeader } from "@/components/layout/MobileStoreHeader";
+import { Logo } from "@/components/ui/Logo";
 
 /**
  * Rotas sem o cabeçalho completo.
@@ -24,6 +26,8 @@ const SINGLE_HEADER_ROUTES = [
   "/privacidade",
   "/termos",
   "/recuperar-password",
+  "/verificar-email",
+  "/entrar",
   "/suporte",
   // Carrinho: foco total na tarefa (a navegação fica no bottom nav mobile e
   // no rodapé do desktop). /pedidos tem o próprio header mobile.
@@ -42,7 +46,7 @@ function CheckoutHeader() {
   return (
     <>
       {/* Telemóvel: seta de recuo + título */}
-      <header className="sticky top-0 z-50 bg-gradient-to-r from-header to-header-strong text-white shadow-md shadow-header/20">
+      <header className="sticky top-0 z-50 bg-gradient-to-r from-header to-header-strong text-white shadow-md shadow-header/20 md:hidden">
         <div className="container-nsm flex h-14 items-center gap-1.5">
           <button
             type="button"
@@ -56,6 +60,25 @@ function CheckoutHeader() {
         </div>
       </header>
 
+      {/* Desktop: cabeçalho minimalista, focado na compra */}
+      <header className="sticky top-0 z-50 hidden border-b border-slate-200 bg-surface/95 shadow-sm backdrop-blur md:block">
+        <div className="container-nsm flex h-16 items-center justify-between gap-4">
+          <Link href="/" aria-label="NorteShopMoz — página inicial" className="shrink-0">
+            <Logo />
+          </Link>
+          <p className="flex items-center gap-1.5 text-xs font-semibold text-emerald-700">
+            <Lock className="size-4" aria-hidden />
+            Pagamento seguro · Debito Pay
+          </p>
+          <button
+            type="button"
+            onClick={() => router.back()}
+            className="rounded-xl border border-slate-200 px-3.5 py-2 text-sm font-semibold text-slate-600 transition hover:border-primary-400 hover:text-primary-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-600"
+          >
+            Voltar
+          </button>
+        </div>
+      </header>
     </>
   );
 }

@@ -85,11 +85,11 @@ class FlywayMigrationTest {
             // A lista é deliberadamente explícita: crescer o schema obriga a
             // passar por aqui e a confirmar que a migração nova foi mesmo
             // aplicada (e que nenhuma foi saltada por um baseline).
-            // Versões atuais: V1 a V17 (V15 Supabase Auth, V16 taxonomia base,
-            // V17 hierarquia de 3 níveis + coleções dinâmicas; V18 limpa emojis).
+            // Versões atuais: V1 a V18, V20 (push subscriptions), V21
+            // (orders.delivered_at) e V22 (lembretes de pagamento).
             assertThat(applied)
                     .as("num schema vazio o Flyway aplica todas as migrações, sem baseline")
-                    .containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18");
+                    .containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "20", "21", "22");
             assertThat(allSucceeded).isTrue();
             assertThat(applied).doesNotContain("0");
 
@@ -148,6 +148,12 @@ class FlywayMigrationTest {
             assertThat(columnExists(conn, "categories", "active")).isTrue();
             assertThat(indexExists(conn, "ix_categories_parent_order")).isTrue();
             assertThat(foreignKeyOn(conn, "categories", "parent_slug")).isTrue();
+
+            // A V21 guarda a data real de entrega (janela de devolução).
+            assertThat(columnExists(conn, "orders", "delivered_at")).isTrue();
+            // A V22 controla os lembretes de pagamento (máx. 2).
+            assertThat(columnExists(conn, "orders", "payment_reminder_count")).isTrue();
+            assertThat(columnExists(conn, "orders", "last_payment_reminder_at")).isTrue();
         }
 
         // O contexto arrancou com ddl-auto=validate (senão o teste nem corria) e

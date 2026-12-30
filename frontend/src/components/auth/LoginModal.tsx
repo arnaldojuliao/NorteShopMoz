@@ -1,15 +1,23 @@
 "use client";
 
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent,
+  type RefObject,
+} from "react";
 import Link from "next/link";
 import { createPortal } from "react-dom";
 import {
   AlertCircle,
+  Check,
   CheckCircle2,
-  Eye,
-  EyeOff,
   Heart,
-  Lock,
+  Loader2,
   LogIn,
   Mail,
   PackageCheck,
@@ -21,18 +29,39 @@ import {
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { LogoMark } from "@/components/ui/Logo";
-import { Modal } from "@/components/ui/Modal";
 import { OtpInput } from "@/components/ui/OtpInput";
+import { PasswordField } from "@/components/ui/PasswordField";
+import { PasswordStrength } from "@/components/ui/PasswordStrength";
 import { AUTH_NOTICE_KEY, useAuth } from "@/context/AuthContext";
-import { useEmailVerificationCode } from "@/lib/useEmailVerificationCode";
+import { CODE_LENGTH, useEmailVerificationCode } from "@/lib/useEmailVerificationCode";
 import { useLoginModal } from "@/context/LoginModalContext";
 import { useToast } from "@/context/ToastContext";
 import { ApiError } from "@/lib/api";
+import { useDialog } from "@/lib/useDialog";
 import { cn } from "@/lib/utils";
 import { isSupabaseAuthEnabled } from "@/lib/supabase/env";
+import { validateStrongPassword } from "@/lib/supabase/auth";
 import { FacebookIcon, GoogleIcon } from "@/components/ui/SocialIcons";
 
 type Mode = "login" | "register";
+
+type FieldErrors = Partial<Record<"fullName" | "email" | "password" | "confirmPassword", string>>;
+
+interface FormState {
+  fullName: string;
+  email: string;
+  password: string;
+  confirmPassword: string;
+  rememberMe: boolean;
+}
+
+const EMPTY_FORM: FormState = {
+  fullName: "",
+  email: "",
+  password: "",
+  confirmPassword: "",
+  rememberMe: false,
+};
 
 /** Modo Supabase Auth (quando URL + anon key estão definidas no build). */
 const SUPABASE_ENABLED = isSupabaseAuthEnabled();
@@ -102,14 +131,11 @@ async function getFacebookSdk() {
   return fb;
 }
 
-/** Marca NorteShopMoz (monograma + nome) — usada no painel de marca e no topo mobile. */
+/** Marca NorteShopMoz (monograma + nome) — usada no painel de marca (desktop). */
 function BrandMark({ size = "md" }: { size?: "sm" | "md" }) {
   return (
     <span className="flex items-center gap-2.5">
-      <span>
-        <LogoMark className={cn("text-white", size === "sm" ? "size-10" : "size-11")}/>
-       
-      </span>
+      <LogoMark className={cn(size === "sm" ? "size-10" : "size-11")} />
       <span className="flex flex-col leading-none">
         <span className="font-display text-lg font-extrabold tracking-tight text-white">
           Norte<span className="text-sky-400">Shop</span>Moz
@@ -142,15 +168,41 @@ const BENEFITS = [
 ];
 
 export function LoginModal() {
-  const { open, closeLogin } = useLoginModal();
+  const { open } = useLoginModal();
+  // Montar o diálogo apenas quando aberto reinicia naturalmente todo o estado
+  // (modo, campos, erros, passo «Conta criada») em cada abertura.
+  if (!open) return null;
+  return <LoginModalDialog />;
+}
+
+function LoginModalDialog() {
+  const { closeLogin } = useLoginModal();
   const { login, register, socialLogin, signInWithOAuth } = useAuth();
   const { notify } = useToast();
+
   const [mode, setMode] = useState<Mode>("login");
   // Confirmação de registo: guarda o nome para mostrar na mensagem.
   const [registered, setRegistered] = useState<{ name: string; email: string } | null>(null);
-  const [showPw, setShowPw] = useState(false);
+  const [codeConfirmed, setCodeConfirmed] = useState(false);
+  const [form, setForm] = useState<FormState>(EMPTY_FORM);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
+
+  const panelRef = useRef<HTMLDivElement>(null);
+  const emailRef = useRef<HTMLInputElement>(null);
+  const fullNameRef = useRef<HTMLInputElement>(null);
+  const passwordRef = useRef<HTMLInputElement>(null);
+  const confirmRef = useRef<HTMLInputElement>(null);
+  const errorRef = useRef<HTMLParagraphElement>(null);
+  const codeSuccessRef = useRef<HTMLDivElement>(null);
+  const titleId = useId();
+
+  const handleClose = useCallback(() => {
+    closeLogin();
+  }, [closeLogin]);
+
+  useDialog(true, panelRef, { onClose: handleClose, initialFocusRef: emailRef });
 
   // Confirmação do email pelo código de 6 dígitos no próprio ecrã de registo: o
   // `register` já deixa a sessão ativa (legado) ou o código é validado no
@@ -163,11 +215,12 @@ export function LoginModal() {
     verifying,
     submit: submitCode,
     resend: resendCode,
+    resending,
+    resendCooldown,
     expiresLabel,
     codeExpired,
     startValidity,
-  } = useEmailVerificationCode({ email: registered?.email });
-  const [codeConfirmed, setCodeConfirmed] = useState(false);
+  } = useEmailVerificationCode({ email: registered?.email, notifyOnSuccess: false });
 
   useEffect(() => {
     if (registered) startValidity();
@@ -176,7 +229,6 @@ export function LoginModal() {
   // Aviso deixado por um bloqueio detetado no arranque da sessão (ex.: conta
   // banida pelo admin enquanto o utilizador tinha sessão Supabase ativa).
   useEffect(() => {
-    if (!open) return;
     let notice: string | null = null;
     try {
       notice = window.sessionStorage.getItem(AUTH_NOTICE_KEY);
@@ -194,11 +246,30 @@ export function LoginModal() {
     return () => {
       alive = false;
     };
-  }, [open]);
+  }, []);
+
+  // Mensagens de erro nunca ficam escondidas pelo scroll do painel.
+  useEffect(() => {
+    if (!error) return;
+    const node = errorRef.current;
+    if (!node) return;
+    if (typeof requestAnimationFrame !== "function") {
+      node.scrollIntoView({ block: "nearest" });
+      return;
+    }
+    const raf = requestAnimationFrame(() => {
+      node.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [error]);
+
+  useEffect(() => {
+    if (codeConfirmed) codeSuccessRef.current?.focus({ preventScroll: true });
+  }, [codeConfirmed]);
 
   /** Confirma o código e passa a mostrar a conta como verificada. */
-  const confirmWithCode = async () => {
-    if (await submitCode()) setCodeConfirmed(true);
+  const confirmWithCode = async (value?: string) => {
+    if (await submitCode(undefined, value)) setCodeConfirmed(true);
   };
 
   const handleCodeSubmit = (event: FormEvent) => {
@@ -315,60 +386,103 @@ export function LoginModal() {
     }
   };
 
-  // Fecha com Escape e bloqueia o scroll da página enquanto o modal está aberto.
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") closeLogin();
+  const setField = (key: keyof FormState, value: string | boolean) => {
+    setForm((prev) => ({ ...prev, [key]: value }));
+    if (error) setError(null);
+    if (key !== "rememberMe") {
+      setFieldErrors((prev) => {
+        if (!(key in prev)) return prev;
+        const next = { ...prev };
+        delete next[key as keyof FieldErrors];
+        return next;
+      });
+    }
+  };
+
+  const switchMode = (next: Mode) => {
+    if (next === mode) return;
+    setMode(next);
+    setError(null);
+    setFieldErrors({});
+    if (next === "login") {
+      setForm((prev) => ({ ...prev, password: "", confirmPassword: "" }));
+    }
+  };
+
+  const onTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
+    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+    event.preventDefault();
+    const next: Mode =
+      event.key === "Home" ? "login" : event.key === "End" ? "register" : mode === "login" ? "register" : "login";
+    switchMode(next);
+    requestAnimationFrame(() => document.getElementById(`auth-tab-${next}`)?.focus());
+  };
+
+  const focusField = (key: keyof FieldErrors) => {
+    const refs: Record<keyof FieldErrors, RefObject<HTMLInputElement | null>> = {
+      fullName: fullNameRef,
+      email: emailRef,
+      password: passwordRef,
+      confirmPassword: confirmRef,
     };
-    document.addEventListener("keydown", onKey);
-    document.body.style.overflow = "hidden";
-    return () => {
-      document.removeEventListener("keydown", onKey);
-      document.body.style.overflow = "";
-    };
-  }, [open, closeLogin]);
+    refs[key].current?.focus();
+  };
 
   const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    const data = new FormData(e.currentTarget);
-    const email = String(data.get("email") ?? "").trim();
-    const password = String(data.get("password") ?? "");
-    const fullName = String(data.get("fullName") ?? "");
-    const rememberMe = data.get("rememberMe") === "on";
-    const name = fullName.split(" ")[0] || email.split("@")[0] || "Cliente";
+    if (loading) return;
+    const email = form.email.trim();
+    const fullName = form.fullName.trim();
+    const password = form.password;
+    const confirmPassword = form.confirmPassword;
 
-    // Confirmação de palavra-passe (só no registo).
-    const confirmPassword = String(data.get("confirmPassword") ?? "");
-    if (mode === "register" && password !== confirmPassword) {
-      setError("As palavras-passe não coincidem");
+    const nextErrors: FieldErrors = {};
+    if (mode === "register") {
+      if (!fullName) nextErrors.fullName = "Indique o seu nome completo.";
+      if (!email) nextErrors.email = "Indique o seu email.";
+      if (!password) nextErrors.password = "Escolha uma palavra-passe.";
+      else if (validateStrongPassword(password)) {
+        nextErrors.password = "A palavra-passe não cumpre os requisitos indicados.";
+      }
+      if (!confirmPassword) nextErrors.confirmPassword = "Confirme a palavra-passe.";
+      else if (password !== confirmPassword) {
+        nextErrors.confirmPassword = "As palavras-passe não coincidem.";
+      }
+    } else {
+      if (!email) nextErrors.email = "Indique o seu email.";
+      if (!password) nextErrors.password = "Indique a palavra-passe.";
+    }
+    const firstInvalid = (["fullName", "email", "password", "confirmPassword"] as const).find(
+      (key) => nextErrors[key],
+    );
+    if (firstInvalid) {
+      setError(null);
+      setFieldErrors(nextErrors);
+      focusField(firstInvalid);
       return;
     }
 
-    setLoading(true);
+    setFieldErrors({});
     setError(null);
+    setLoading(true);
     try {
+      const name = fullName.split(" ")[0] || email.split("@")[0] || "Cliente";
       const authUser =
         mode === "register"
           ? await register({ fullName, email, password, phone: "" })
-          : await login(email, password, rememberMe);
+          : await login(email, password, form.rememberMe);
       if (mode === "register") {
         if (authUser.emailVerified) {
           // Supabase com confirmação automática: a conta já está ativa.
           notify("Conta criada com sucesso!");
-          closeLogin();
+          handleClose();
         } else {
-          // Confirmação visível de que a conta foi criada antes de entrar.
-          notify(
-            SUPABASE_ENABLED
-              ? "Conta criada com sucesso! Confirme o email para ativar a conta."
-              : "Conta criada com sucesso! Confirme o email com o link ou o código.",
-          );
+          // Passo de confirmação no próprio modal (sem toast duplicado).
           setCodeConfirmed(false);
           setRegistered({ name: authUser.fullName || name, email: authUser.email || email });
         }
       } else {
-        closeLogin();
+        handleClose();
       }
     } catch (err) {
       if (err instanceof ApiError || err instanceof Error) {
@@ -386,101 +500,232 @@ export function LoginModal() {
     }
   };
 
-  if (!open) return null;
+  const showGoogle = SUPABASE_ENABLED || Boolean(GOOGLE_CLIENT_ID);
+  const showFacebook = SUPABASE_ENABLED || Boolean(FACEBOOK_APP_ID);
+  const title = registered
+    ? "Conta criada com sucesso!"
+    : mode === "login"
+      ? "Entrar na sua conta"
+      : "Criar conta";
 
-  return (
-    <>
-      {createPortal(
-        <div
-          className="fixed inset-0 z-[80] flex items-center justify-center p-4 sm:p-6"
-          role="dialog"
-          aria-modal="true"
-          aria-label={mode === "login" ? "Entrar" : "Criar conta"}
+  return createPortal(
+    <div className="fixed inset-0 z-[80] flex items-end justify-center sm:items-center sm:p-6">
+      {/* Fundo escuro difuso */}
+      <div
+        className="animate-fade-in absolute inset-0 bg-navy-950/70 backdrop-blur-sm"
+        onClick={handleClose}
+        aria-hidden
+      />
+
+      {/* Painel — bottom sheet no telemóvel, diálogo centrado a partir de sm,
+          split-screen (marca + formulário) só em ecrãs largos (lg). */}
+      <div
+        ref={panelRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+        className="animate-fade-up relative flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-2xl bg-surface shadow-2xl focus:outline-none sm:max-w-md sm:rounded-2xl lg:max-w-4xl"
+      >
+        <span
+          aria-hidden
+          className="mx-auto mt-2 h-1.5 w-10 shrink-0 rounded-full bg-slate-200 sm:hidden"
+        />
+        {/* Fechar — fixo ao painel (não rola com o conteúdo) */}
+        <button
+          type="button"
+          onClick={handleClose}
+          aria-label="Fechar"
+          className="absolute right-3 top-3 z-20 flex size-11 items-center justify-center rounded-full bg-surface/90 text-slate-500 shadow-sm backdrop-blur transition hover:bg-slate-100 hover:text-slate-700 sm:shadow-none"
         >
-          {/* Fundo escuro difuso */}
-          <div
-            className="animate-fade-in absolute inset-0 bg-navy-950/70 backdrop-blur-sm"
-            onClick={closeLogin}
-          />
+          <X className="size-5" aria-hidden />
+        </button>
 
-          {/* Painel — centrado em todas as dimensões */}
-          <div className="animate-fade-up relative w-full max-w-4xl overflow-hidden rounded-2xl bg-surface shadow-2xl">
-            <div className="grid sm:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
-              {/* ── Painel de marca (desktop) ─────────────────────────── */}
-              <aside className="theme-inverse relative hidden overflow-hidden bg-gradient-to-br from-navy-950 via-navy-900 to-primary-800 p-10 text-white sm:flex sm:flex-col">
-                <div
-                  aria-hidden
-                  className="pointer-events-none absolute -right-20 -top-24 size-72 rounded-full bg-sky-400/20 blur-3xl"
-                />
-                <div
-                  aria-hidden
-                  className="pointer-events-none absolute -bottom-28 -left-16 size-80 rounded-full bg-primary-400/15 blur-3xl"
-                />
-                <div
-                  aria-hidden
-                  className="pointer-events-none absolute -bottom-12 right-8 size-44 rounded-full border border-white/10"
-                />
+        <div className="grid min-h-0 flex-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
+          {/* ── Painel de marca (apenas desktop largo) ─────────────── */}
+          <aside className="theme-inverse relative hidden overflow-hidden bg-gradient-to-br from-navy-950 via-navy-900 to-primary-800 p-10 text-white lg:flex lg:flex-col">
+            <div
+              aria-hidden
+              className="pointer-events-none absolute -right-20 -top-24 size-72 rounded-full bg-sky-400/20 blur-3xl"
+            />
+            <div
+              aria-hidden
+              className="pointer-events-none absolute -bottom-28 -left-16 size-80 rounded-full bg-primary-400/15 blur-3xl"
+            />
+            <div
+              aria-hidden
+              className="pointer-events-none absolute -bottom-12 right-8 size-44 rounded-full border border-white/10"
+            />
 
-                <BrandMark />
+            <BrandMark />
 
-                <div className="relative mt-14">
-                  <p className="text-xs font-bold uppercase tracking-[0.22em] text-sky-300">
-                    Bem-vindo à NorteShopMoz
-                  </p>
-                  <h2 className="mt-3 font-display text-3xl font-extrabold leading-tight text-white">
-                    A sua loja,
-                    <br />
-                    sempre consigo.
+            <div className="relative my-auto py-8">
+              <p className="text-xs font-bold uppercase tracking-[0.22em] text-sky-300">
+                Bem-vindo à NorteShopMoz
+              </p>
+              <p className="mt-3 font-display text-3xl font-extrabold leading-tight text-white">
+                A sua loja,
+                <br />
+                sempre consigo.
+              </p>
+              <p className="mt-3 max-w-xs text-sm leading-relaxed text-white/70">
+                Entre para acompanhar pedidos, guardar favoritos e comprar mais rápido.
+              </p>
+
+              <ul className="mt-8 space-y-4">
+                {BENEFITS.map((b) => (
+                  <li key={b.title} className="flex items-start gap-3.5">
+                    <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-white/10 ring-1 ring-white/15">
+                      <b.icon className="size-4 text-sky-300" aria-hidden />
+                    </span>
+                    <span>
+                      <span className="block text-sm font-semibold text-white">{b.title}</span>
+                      <span className="mt-0.5 block text-xs leading-relaxed text-white/60">
+                        {b.desc}
+                      </span>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+
+            <p className="relative text-xs text-white/60">
+              Entrega para todo Moçambique · M-Pesa · e-Mola · Cartão
+            </p>
+          </aside>
+
+          {/* ── Conteúdo (formulário ou confirmação) ───────────────── */}
+          <div className="min-h-0 overflow-y-auto px-4 pb-6 pt-6 sm:p-8 lg:p-10">
+            <div className="mx-auto w-full max-w-sm">
+              {registered ? (
+                /* ── Conta criada + confirmação do email ─────────────── */
+                <div className="flex flex-col items-center text-center">
+                  <span className="flex size-14 items-center justify-center rounded-full bg-emerald-100">
+                    <CheckCircle2 className="size-8 text-emerald-700" aria-hidden />
+                  </span>
+                  <h2
+                    id={titleId}
+                    className="mt-3 font-display text-2xl font-extrabold tracking-tight text-slate-900"
+                  >
+                    {title}
                   </h2>
-                  <p className="mt-3 max-w-xs text-sm leading-relaxed text-white/70">
-                    Entre para acompanhar pedidos, guardar favoritos e comprar mais rápido.
+                  <p className="mt-1.5 text-sm leading-relaxed text-slate-600">
+                    Enviámos um código de 6 dígitos para{" "}
+                    <span className="font-semibold text-slate-900">{registered.email}</span>.{" "}
+                    {SUPABASE_ENABLED
+                      ? "Insira-o abaixo ou abra o link do email para ativar a conta."
+                      : "Insira-o abaixo em 15 minutos para confirmar a sua conta — também pode confirmar pelo link do email."}
                   </p>
+
+                  {codeConfirmed ? (
+                    <div
+                      ref={codeSuccessRef}
+                      tabIndex={-1}
+                      role="status"
+                      className="mt-6 w-full rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-left focus:outline-none"
+                    >
+                      <p className="flex items-start gap-2.5 text-sm font-semibold text-emerald-700">
+                        <CheckCircle2 className="mt-0.5 size-4 shrink-0" aria-hidden />
+                        Email confirmado! A sua conta está verificada.
+                      </p>
+                      <p className="mt-1 pl-6 text-xs leading-relaxed text-emerald-700">
+                        Já pode comprar, guardar favoritos e acompanhar os seus pedidos.
+                      </p>
+                    </div>
+                  ) : (
+                    <form onSubmit={handleCodeSubmit} className="mt-6 w-full">
+                      <OtpInput
+                        autoFocus
+                        label="Código de verificação"
+                        value={code}
+                        onChange={setCode}
+                        onComplete={(value) => void confirmWithCode(value)}
+                        disabled={verifying || codeExpired}
+                        required
+                        error={
+                          codeError ??
+                          (codeExpired ? "O código expirou — peça um novo código." : null) ??
+                          undefined
+                        }
+                        hint={
+                          codeExpired
+                            ? undefined
+                            : `Expira em ${expiresLabel} · verifique também o spam.`
+                        }
+                      />
+                      <Button
+                        type="submit"
+                        fullWidth
+                        size="lg"
+                        loading={verifying}
+                        disabled={codeExpired || code.length !== CODE_LENGTH}
+                        className="mt-4"
+                      >
+                        Confirmar email
+                      </Button>
+                      <button
+                        type="button"
+                        onClick={() => void resendCode()}
+                        disabled={resending || resendCooldown > 0}
+                        className="mx-auto mt-1 inline-flex min-h-11 items-center justify-center gap-1.5 px-2 text-sm font-semibold text-primary-700 transition hover:text-primary-800 hover:underline disabled:cursor-not-allowed disabled:text-slate-500 disabled:no-underline"
+                      >
+                        {resending && <Loader2 className="size-4 animate-spin" aria-hidden />}
+                        {resendCooldown > 0
+                          ? `Não recebeu? Reenviar em ${resendCooldown}s`
+                          : SUPABASE_ENABLED
+                            ? "Não recebeu? Reenviar email de confirmação"
+                            : "Não recebeu? Enviar novo código"}
+                      </button>
+                    </form>
+                  )}
+
+                  {codeConfirmed ? (
+                    <div className="mt-5 w-full">
+                      <Button size="lg" fullWidth onClick={handleClose}>
+                        Continuar para a loja
+                      </Button>
+                    </div>
+                  ) : (
+                    <div className="mt-4 flex w-full flex-col items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={handleClose}
+                        className="inline-flex min-h-11 items-center justify-center rounded-xl px-3 text-sm font-semibold text-slate-600 underline underline-offset-2 transition hover:text-slate-900"
+                      >
+                        Confirmar mais tarde
+                      </button>
+                      <p className="max-w-xs text-xs leading-relaxed text-slate-500">
+                        {SUPABASE_ENABLED
+                          ? "Precisa de confirmar o email antes de iniciar sessão — use o link ou o código."
+                          : "Pode confirmar quando quiser em Configurações → Segurança da conta."}
+                      </p>
+                    </div>
+                  )}
                 </div>
-
-                <ul className="relative mt-10 space-y-5">
-                  {BENEFITS.map((b) => (
-                    <li key={b.title} className="flex items-start gap-3.5">
-                      <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-white/10 ring-1 ring-white/15">
-                        <b.icon className="size-4 text-sky-300" aria-hidden />
-                      </span>
-                      <span>
-                        <span className="block text-sm font-semibold text-white">{b.title}</span>
-                        <span className="mt-0.5 block text-xs leading-relaxed text-white/60">
-                          {b.desc}
-                        </span>
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-
-                <p className="relative mt-auto pt-12 text-xs text-white/50">
-                  Entrega para todo Moçambique · M-Pesa · e-Mola · Cartão
-                </p>
-              </aside>
-
-              {/* ── Formulário ────────────────────────────────────────── */}
-              <div className="relative max-h-[92dvh] overflow-y-auto p-6 sm:p-10">
-                {/* Fechar (todas as dimensões) */}
-                <button
-                  type="button"
-                  onClick={closeLogin}
-                  aria-label="Fechar"
-                  className="absolute right-4 top-4 flex size-9 items-center justify-center rounded-full text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
-                >
-                  <X className="size-4.5" />
-                </button>
-
-                <div className="mx-auto w-full max-w-sm">
-                  {/* Logo da loja no topo, centrado */}
-                  <div className="flex flex-col items-center text-center">
-                    <LogoMark className="size-20" />
+              ) : (
+                <>
+                  {/* Cabeçalho do formulário */}
+                  <div className="flex flex-col items-center text-center lg:items-start lg:text-left">
+                    <LogoMark className="size-12 sm:size-14 lg:hidden" />
+                    <h2
+                      id={titleId}
+                      className="mt-3 font-display text-2xl font-extrabold tracking-tight text-slate-900 lg:mt-0"
+                    >
+                      {title}
+                    </h2>
+                    <p className="mt-1.5 text-sm leading-relaxed text-slate-600">
+                      {mode === "login"
+                        ? "Bem-vindo de volta! Entre para acompanhar pedidos e guardar favoritos."
+                        : "Registe-se para comprar mais rápido e acompanhar os seus pedidos."}
+                    </p>
                   </div>
-                  <p className="mt-2 text-center text-sm text-slate-500">
-                    {mode === "login"
-                      ? "Entre para acompanhar pedidos e guardar favoritos."
-                      : "Registe-se para comprar mais rápido e acompanhar os seus pedidos."}
-                  </p>
-                  <div className="relative mt-6 grid grid-cols-2 rounded-xl bg-slate-100 p-1">
+
+                  {/* Separadores Entrar / Criar conta */}
+                  <div
+                    role="tablist"
+                    aria-label="Entrar ou criar conta"
+                    className="relative mt-6 grid grid-cols-2 rounded-xl bg-slate-100 p-1"
+                  >
                     <span
                       aria-hidden
                       className={cn(
@@ -491,14 +736,19 @@ export function LoginModal() {
                     {(["login", "register"] as Mode[]).map((m) => (
                       <button
                         key={m}
+                        id={`auth-tab-${m}`}
                         type="button"
-                        onClick={() => {
-                          setMode(m);
-                          setError(null);
-                        }}
+                        role="tab"
+                        aria-selected={mode === m}
+                        aria-controls="auth-form-panel"
+                        tabIndex={mode === m ? 0 : -1}
+                        onClick={() => switchMode(m)}
+                        onKeyDown={onTabKeyDown}
                         className={cn(
-                          "relative z-10 rounded-lg py-2.5 text-sm font-semibold transition",
-                          mode === m ? "text-primary-700" : "text-slate-500 hover:text-slate-700",
+                          "relative z-10 inline-flex h-11 items-center justify-center rounded-lg text-sm font-semibold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-600",
+                          mode === m
+                            ? "text-primary-700"
+                            : "text-slate-600 hover:text-slate-800",
                         )}
                       >
                         {m === "login" ? "Entrar" : "Criar conta"}
@@ -506,272 +756,194 @@ export function LoginModal() {
                     ))}
                   </div>
 
-                  <form onSubmit={submit} className="mt-6 space-y-4">
-                    {mode === "register" && (
+                  <div
+                    id="auth-form-panel"
+                    role="tabpanel"
+                    aria-labelledby={`auth-tab-${mode}`}
+                  >
+                    <form onSubmit={submit} className="mt-6 flex flex-col gap-4">
+                      {mode === "register" && (
+                        <Input
+                          ref={fullNameRef}
+                          name="fullName"
+                          label="Nome completo"
+                          required
+                          value={form.fullName}
+                          onChange={(e) => setField("fullName", e.target.value)}
+                          placeholder="Ex.: Anabela dos Santos"
+                          autoComplete="name"
+                          leadingIcon={<User className="size-4" />}
+                          error={fieldErrors.fullName}
+                        />
+                      )}
                       <Input
-                        name="fullName"
-                        label="Nome completo"
+                        ref={emailRef}
+                        name="email"
+                        type="email"
+                        label="Email"
                         required
-                        placeholder="Ex.: Anabela dos Santos"
-                        autoComplete="name"
-                        leadingIcon={<User className="size-4" />}
+                        value={form.email}
+                        onChange={(e) => setField("email", e.target.value)}
+                        placeholder="nome@email.com"
+                        autoComplete="email"
+                        leadingIcon={<Mail className="size-4" />}
+                        error={fieldErrors.email}
                       />
-                    )}
-                    <Input
-                      name="email"
-                      type="email"
-                      label="Email"
-                      required
-                      placeholder="nome@email.com"
-                      autoComplete="email"
-                      leadingIcon={<Mail className="size-4" />}
-                    />
-                    <div className="relative">
-                      <Input
+                      <PasswordField
+                        ref={passwordRef}
                         name="password"
-                        type={showPw ? "text" : "password"}
                         label="Palavra-passe"
                         required
-                        minLength={SUPABASE_ENABLED ? 8 : 6}
+                        value={form.password}
+                        onChange={(e) => setField("password", e.target.value)}
                         placeholder="••••••••"
                         autoComplete={mode === "login" ? "current-password" : "new-password"}
-                        leadingIcon={<Lock className="size-4" />}
-                        className="pr-11"
+                        toggleName="palavra-passe"
+                        error={fieldErrors.password}
+                        hint={
+                          mode === "register" && !form.password
+                            ? "Mínimo 8 caracteres, com maiúscula, minúscula, número e símbolo."
+                            : undefined
+                        }
                       />
-                      <button
-                        type="button"
-                        onClick={() => setShowPw((s) => !s)}
-                        aria-label={showPw ? "Ocultar palavra-passe" : "Mostrar palavra-passe"}
-                        className="absolute bottom-0 right-0 flex h-11 w-11 items-center justify-center text-slate-400 transition hover:text-slate-600"
-                      >
-                        {showPw ? <EyeOff className="size-4.5" /> : <Eye className="size-4.5" />}
-                      </button>
-                    </div>
+                      {mode === "register" && form.password.length > 0 && (
+                        <PasswordStrength password={form.password} className="-mt-1" />
+                      )}
 
-                    {mode === "register" && (
-                      <div className="relative">
-                        <Input
+                      {mode === "register" && (
+                        <PasswordField
+                          ref={confirmRef}
                           name="confirmPassword"
-                          type={showPw ? "text" : "password"}
                           label="Confirmar palavra-passe"
                           required
+                          value={form.confirmPassword}
+                          onChange={(e) => setField("confirmPassword", e.target.value)}
                           placeholder="••••••••"
                           autoComplete="new-password"
-                          leadingIcon={<Lock className="size-4" />}
-                          className="pr-11"
+                          toggleName="confirmação da palavra-passe"
+                          error={fieldErrors.confirmPassword}
                         />
-                        <button
-                          type="button"
-                          onClick={() => setShowPw((s) => !s)}
-                          aria-label={showPw ? "Ocultar palavra-passe" : "Mostrar palavra-passe"}
-                          className="absolute bottom-0 right-0 flex h-11 w-11 items-center justify-center text-slate-400 transition hover:text-slate-600"
+                      )}
+
+                      {mode === "login" && (
+                        <div className="-my-2 flex justify-end">
+                          <Link
+                            href="/recuperar-password"
+                            onClick={handleClose}
+                            className="inline-flex min-h-11 items-center px-1 text-sm font-semibold text-primary-700 transition hover:text-primary-800 hover:underline"
+                          >
+                            Esqueceu a palavra-passe?
+                          </Link>
+                        </div>
+                      )}
+
+                      {/* Remember me checkbox (apenas login legado; no Supabase a
+                          persistência da sessão é gerida pelos cookies do SSR). */}
+                      {mode === "login" && !SUPABASE_ENABLED && (
+                        <label className="flex min-h-11 cursor-pointer select-none items-center gap-2.5 text-sm text-slate-600">
+                          <input
+                            type="checkbox"
+                            name="rememberMe"
+                            checked={form.rememberMe}
+                            onChange={(e) => setField("rememberMe", e.target.checked)}
+                            className="peer sr-only"
+                          />
+                          <span
+                            aria-hidden
+                            className="flex size-5 shrink-0 items-center justify-center rounded-md border border-slate-300 bg-surface text-transparent transition peer-checked:border-primary-600 peer-checked:bg-primary-600 peer-checked:text-white peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-primary-600"
+                          >
+                            <Check className="size-3.5" strokeWidth={3} />
+                          </span>
+                          Lembrar-me (30 dias)
+                        </label>
+                      )}
+
+                      {error && (
+                        <p
+                          ref={errorRef}
+                          role="alert"
+                          className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm font-medium text-red-700"
                         >
-                          {showPw ? <EyeOff className="size-4.5" /> : <Eye className="size-4.5" />}
-                        </button>
+                          <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden />
+                          <span>{error}</span>
+                        </p>
+                      )}
+
+                      <Button type="submit" fullWidth size="lg" loading={loading}>
+                        {mode === "login" ? (
+                          <>
+                            <LogIn className="size-4" aria-hidden /> Entrar
+                          </>
+                        ) : (
+                          <>
+                            <UserPlus className="size-4" aria-hidden /> Criar conta
+                          </>
+                        )}
+                      </Button>
+                    </form>
+
+                    {/* Login social — Google e Facebook */}
+                    {(showGoogle || showFacebook) && (
+                      <div className="mt-6">
+                        <div className="flex items-center gap-3 text-xs font-semibold uppercase tracking-wide text-slate-500">
+                          <span className="h-px flex-1 bg-slate-200" aria-hidden />
+                          ou
+                          <span className="h-px flex-1 bg-slate-200" aria-hidden />
+                        </div>
+                        <div className="mt-4 flex flex-col gap-2.5">
+                          {showGoogle && (
+                            <button
+                              type="button"
+                              onClick={() => void handleGoogleLogin()}
+                              disabled={loading}
+                              className="inline-flex h-11 w-full items-center justify-center gap-2.5 rounded-xl border border-slate-300 bg-surface px-4 text-sm font-semibold text-slate-700 transition hover:border-primary-400 hover:bg-slate-50 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60"
+                            >
+                              <GoogleIcon className="size-5" />
+                              Continuar com Google
+                            </button>
+                          )}
+                          {showFacebook && (
+                            <button
+                              type="button"
+                              onClick={() => void handleFacebookLogin()}
+                              disabled={loading}
+                              className="inline-flex h-11 w-full items-center justify-center gap-2.5 rounded-xl border border-slate-300 bg-surface px-4 text-sm font-semibold text-slate-700 transition hover:border-primary-400 hover:bg-slate-50 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60"
+                            >
+                              <FacebookIcon className="size-5 text-[#1877F2]" />
+                              Continuar com Facebook
+                            </button>
+                          )}
+                        </div>
                       </div>
                     )}
 
-                    {mode === "login" && (
-                      <div className="flex justify-end">
-                        <Link
-                          href="/recuperar-password"
-                          onClick={closeLogin}
-                          // `inline-block py-1.5`: o alvo tinha 16px de altura
-                          // (mínimo WCAG 2.2 AA para alvos: 24px).
-                          className="inline-block py-1.5 text-xs font-semibold text-primary-700 transition hover:text-primary-800 hover:underline"
-                        >
-                          Esqueceu a palavra-passe?
-                        </Link>
-                      </div>
-                    )}
-
-                    {/* Remember me checkbox (apenas login legado; no Supabase a
-                        persistência da sessão é gerida pelos cookies do SSR). */}
-                    {mode === "login" && !SUPABASE_ENABLED && (
-                      <label className="flex min-h-6 cursor-pointer items-center gap-2 py-0.5 text-sm text-slate-600">
-                        <input
-                          type="checkbox"
-                          name="rememberMe"
-                          className="size-4 shrink-0 rounded border-slate-300 text-primary-700 focus:ring-primary-500"
-                        />
-                        Lembrar-me (30 dias)
-                      </label>
-                    )}
-
-                    <Button type="submit" fullWidth size="lg" loading={loading}>
-                      {mode === "login" ? (
-                        <>
-                          <LogIn className="size-4" /> Entrar
-                        </>
-                      ) : (
-                        <>
-                          <UserPlus className="size-4" /> Criar conta
-                        </>
-                      )}
-                    </Button>
-                  </form>
-
-                  {/* Login social — Google e Facebook (apenas ícones) */}
-                  {(SUPABASE_ENABLED || GOOGLE_CLIENT_ID || FACEBOOK_APP_ID) && (
-                    <div className="mt-6 flex items-center justify-center gap-4">
-                      {(SUPABASE_ENABLED || GOOGLE_CLIENT_ID) && (
-                        <button
-                          type="button"
-                          onClick={() => void handleGoogleLogin()}
-                          disabled={loading}
-                          className="flex items-center justify-center size-12 rounded-xl border border-slate-300 bg-surface transition hover:bg-slate-50 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer"
-                          aria-label="Continuar com o Google"
-                        >
-                          <GoogleIcon className="size-6" />
-                        </button>
-                      )}
-                      {(SUPABASE_ENABLED || FACEBOOK_APP_ID) && (
-                        <button
-                          type="button"
-                          onClick={() => void handleFacebookLogin()}
-                          disabled={loading}
-                          className="flex items-center cursor-pointer justify-center size-12 rounded-xl border border-slate-300 bg-surface transition hover:bg-slate-50 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-60"
-                          aria-label="Continuar com o Facebook"
-                        >
-                          <FacebookIcon className="size-6 text-[#1877F2]" />
-                        </button>
-                      )}
-                    </div>
-                  )}
-
-                  {error && (
-                    <p
-                      role="alert"
-                      className="mt-4 flex items-start gap-2 rounded-xl bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-600"
-                    >
-                      <AlertCircle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
-                      {error}
+                    <p className="mt-6 text-center text-xs leading-relaxed text-slate-500">
+                      Ao {mode === "login" ? "entrar" : "criar uma conta"}, aceita os{" "}
+                      <Link
+                        href="/termos"
+                        onClick={handleClose}
+                        className="inline-block py-1 font-semibold text-slate-700 underline underline-offset-2 transition hover:text-primary-700"
+                      >
+                        Termos e Condições
+                      </Link>{" "}
+                      e a{" "}
+                      <Link
+                        href="/privacidade"
+                        onClick={handleClose}
+                        className="inline-block py-1 font-semibold text-slate-700 underline underline-offset-2 transition hover:text-primary-700"
+                      >
+                        Política de Privacidade
+                      </Link>
+                      .
                     </p>
-                  )}
-
-                  <p className="mt-6 text-center text-xs leading-relaxed text-slate-400">
-                    Ao {mode === "login" ? "entrar" : "registar-se"}, aceita os{" "}
-                    <Link
-                      href="/termos"
-                      onClick={closeLogin}
-                      className="font-semibold text-slate-500 transition hover:text-primary-700 hover:underline"
-                    >
-                      Termos
-                    </Link>{" "}
-                    e a{" "}
-                    <Link
-                      href="/privacidade"
-                      onClick={closeLogin}
-                      className="font-semibold text-slate-500 transition hover:text-primary-700 hover:underline"
-                    >
-                      Política de Privacidade
-                    </Link>
-                    .
-                  </p>
-                </div>
-              </div>
+                  </div>
+                </>
+              )}
             </div>
           </div>
-        </div>,
-        document.body,
-      )}
-
-      {/* Confirmação de conta criada */}
-      <Modal
-        open={registered !== null}
-        onClose={() => {
-          if (!registered) return;
-          setRegistered(null);
-          closeLogin();
-        }}
-        title="Conta criada"
-        size="sm"
-        backdropClassName="bg-navy-950/70 backdrop-blur-sm"
-      >
-        <div className="flex flex-col items-center pb-2 pt-2 text-center">
-          <span className="flex size-16 items-center justify-center rounded-full bg-emerald-100">
-            <CheckCircle2 className="size-9 text-emerald-700" aria-hidden />
-          </span>
-          <h3 className="mt-4 font-display text-xl font-extrabold text-slate-900">
-            Conta criada com sucesso!
-          </h3>
-          <p className="mt-1.5 max-w-xs text-sm leading-relaxed text-slate-500">
-            {SUPABASE_ENABLED ? (
-              <>
-                Enviámos um email de confirmação para{" "}
-                <span className="font-semibold text-slate-700">{registered?.email}</span>. Abra o
-                link ou insira abaixo o código de 6 dígitos (se incluído no email) para confirmar a
-                sua conta.
-              </>
-            ) : (
-              <>
-                Enviámos um código de 6 dígitos para{" "}
-                <span className="font-semibold text-slate-700">{registered?.email}</span>. Insira-o em
-                baixo em 15 minutos para confirmar a sua conta — também pode confirmar pelo link do
-                email.
-              </>
-            )}
-          </p>
-
-          {codeConfirmed ? (
-            <p className="mt-5 flex w-full items-start gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-left text-xs font-medium leading-relaxed text-emerald-700">
-              <CheckCircle2 className="mt-0.5 size-4 shrink-0" aria-hidden />
-              Email confirmado! A sua conta está verificada — pode comprar, guardar favoritos e
-              acompanhar pedidos.
-            </p>
-          ) : (
-            <form
-              onSubmit={handleCodeSubmit}
-              className="mt-5 w-full rounded-xl border border-slate-200 bg-slate-50 p-4 text-left"
-            >
-              <OtpInput
-                label="Código de verificação"
-                value={code}
-                onChange={setCode}
-                onComplete={() => void confirmWithCode()}
-                disabled={verifying || codeExpired}
-                required
-                error={
-                  codeError ??
-                  (codeExpired ? "O código expirou — peça um novo código." : null) ??
-                  undefined
-                }
-                hint={
-                  codeExpired ? undefined : `Expira em ${expiresLabel} · verifique também o spam.`
-                }
-              />
-              <Button
-                type="submit"
-                fullWidth
-                loading={verifying}
-                disabled={codeExpired || code.length !== 6}
-                className="mt-3"
-              >
-                Confirmar email
-              </Button>
-              <button
-                type="button"
-                onClick={() => void resendCode()}
-                className="mx-auto mt-3 block text-xs font-semibold text-primary-700 transition hover:text-primary-800 hover:underline"
-              >
-                {SUPABASE_ENABLED
-                  ? "Não recebeu? Reenviar email de confirmação"
-                  : "Não recebeu? Enviar novo email (link e código)"}
-              </button>
-            </form>
-          )}
-          <Button
-            className="mt-6 w-full"
-            onClick={() => {
-              if (!registered) return;
-              setRegistered(null);
-              closeLogin();
-            }}
-          >
-            Continuar para a loja
-          </Button>
         </div>
-      </Modal>
-    </>
+      </div>
+    </div>,
+    document.body,
   );
 }

@@ -59,6 +59,41 @@ public interface OrderRepository extends JpaRepository<Order, String> {
     List<Order> findByStatusAndDateBefore(OrderStatus status, Instant cutoff);
 
     /**
+     * Pedidos em «Aguarda pagamento» com lembrete de pagamento devido:
+     *  - 1.º lembrete (count=0) quando o pedido tem pelo menos 5 dias;
+     *  - 2.º lembrete (count=1) quando o 1.º foi enviado há pelo menos 5 dias
+     *    (normalmente ao 10.º dia do pedido).
+     * Nunca devolve pedidos com count>=2 (o sistema para após dois lembretes).
+     */
+    @Query("select o from Order o where o.status = :status and o.paymentReminderCount < 2 and ("
+            + "(o.paymentReminderCount = 0 and o.date <= :firstCutoff) or "
+            + "(o.paymentReminderCount = 1 and o.lastPaymentReminderAt <= :nextReminderCutoff)) "
+            + "order by o.date asc")
+    List<Order> findDuePaymentReminders(@Param("status") OrderStatus status,
+            @Param("firstCutoff") Instant firstCutoff,
+            @Param("nextReminderCutoff") Instant nextReminderCutoff);
+
+    /**
+     * Regista atomicamente o envio de um lembrete de pagamento.
+     *
+     * <p>O UPDATE condicional garante que o mesmo lembrete não sai duas vezes
+     * (duas réplicas/execuções concorrentes, ou um pagamento confirmado entretanto)
+     * e que nunca passa de dois lembretes por pedido.</p>
+     *
+     * @param expected contagem lida antes do envio (0 → 1.º lembrete; 1 → 2.º)
+     * @return 1 se o contador foi incrementado, 0 se o pedido já pagou/mudou ou
+     *         outro processo já enviou este lembrete
+     */
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("update Order o set o.paymentReminderCount = o.paymentReminderCount + 1, "
+            + "o.lastPaymentReminderAt = :now "
+            + "where o.id = :id and o.status = :awaiting and o.paymentReminderCount = :expected")
+    int markPaymentReminderSent(@Param("id") String id,
+            @Param("awaiting") OrderStatus awaiting,
+            @Param("expected") int expected,
+            @Param("now") Instant now);
+
+    /**
      * Transição ATÓMICA para CANCELADO.
      *
      * <p>Devolve {@code 1} se ESTA chamada cancelou o pedido e {@code 0} se já

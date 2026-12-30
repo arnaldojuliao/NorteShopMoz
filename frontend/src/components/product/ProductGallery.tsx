@@ -118,10 +118,13 @@ export function ProductGallery({ product }: { product: Product }) {
 
         {images.length > 1 && (
           <>
+            {/* No telemóvel as setas saem: o swipe, os pontos e o contador
+                chegam e o ecrã fica mais limpo. O teclado continua a navegar
+                pela região (setas/Home/End). */}
             <button
               type="button"
               onClick={prev}
-              className="absolute left-3 top-1/2 flex size-11 -translate-y-1/2 items-center justify-center rounded-full bg-surface/90 text-slate-700 shadow-card transition hover:text-primary-700 active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-600"
+              className="absolute left-3 top-1/2 hidden size-11 -translate-y-1/2 items-center justify-center rounded-full bg-surface/90 text-slate-700 shadow-card transition hover:text-primary-700 active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-600 sm:flex"
               aria-label="Imagem anterior"
             >
               <ChevronLeft className="size-5" />
@@ -129,7 +132,7 @@ export function ProductGallery({ product }: { product: Product }) {
             <button
               type="button"
               onClick={next}
-              className="absolute right-3 top-1/2 flex size-11 -translate-y-1/2 items-center justify-center rounded-full bg-surface/90 text-slate-700 shadow-card transition hover:text-primary-700 active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-600"
+              className="absolute right-3 top-1/2 hidden size-11 -translate-y-1/2 items-center justify-center rounded-full bg-surface/90 text-slate-700 shadow-card transition hover:text-primary-700 active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-600 sm:flex"
               aria-label="Próxima imagem"
             >
               <ChevronRight className="size-5" />

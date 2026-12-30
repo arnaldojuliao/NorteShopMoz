@@ -13,7 +13,7 @@ import net.javacrumbs.shedlock.spring.annotation.SchedulerLock;
 /**
  * Expiração de pagamentos abandonados — cancela os pedidos em "Aguarda
  * pagamento" que passaram o prazo ({@code app.orders.payment-expiry-minutes},
- * 24 h por omissão; {@code 0} desliga).
+ * 11 dias por omissão; {@code 0} desliga).
  *
  * <p><strong>Porque existe:</strong> com o checkout hospedado o stock é
  * reservado na CRIAÇÃO do pedido e o pagamento só acontece fora da loja (página
@@ -39,7 +39,7 @@ public class AbandonedOrderCleanup {
 
     public AbandonedOrderCleanup(
             OrderLifecycleService orderLifecycleService,
-            @Value("${app.orders.payment-expiry-minutes:1440}") int expiryMinutes) {
+            @Value("${app.orders.payment-expiry-minutes:15840}") int expiryMinutes) {
         this.orderLifecycleService = orderLifecycleService;
         this.expiryMinutes = Math.max(0, expiryMinutes);
     }

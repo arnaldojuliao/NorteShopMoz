@@ -294,6 +294,22 @@
   }
 }
 
+/* No modo mobile/tablet a barra de scroll vertical do documento fica oculta
+   (o scroll continua a funcionar normalmente por toque/roda). */
+@media (max-width: 1023px) {
+  html,
+  body {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+  html::-webkit-scrollbar,
+  body::-webkit-scrollbar {
+    display: none;
+    width: 0;
+    height: 0;
+  }
+}
+
 @layer utilities {
   .no-scrollbar::-webkit-scrollbar {
     display: none;
@@ -536,5 +552,11 @@ html.dark .shadow-card-hover {
   box-shadow:
     0 2px 6px rgb(0 0 0 / 0.45),
     0 18px 44px -14px rgb(0 0 0 / 0.65);
+}
+
+/* Páginas com moldura própria de autenticação (AuthShell) não têm o BottomNav
+   da loja: anula o espaço inferior reservado para a barra fixa no body. */
+body:has([data-auth-shell]) {
+  padding-bottom: 0 !important;
 }
 

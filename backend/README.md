@@ -155,6 +155,8 @@ cd backend && mvn -B -DskipTests package
 | `PAYMENTS_BASE_URL`     | `https://api.debitopay.com/functions/v1`       | Raiz da API da Debito Pay (sandbox usa a mesma URL com chave `sk_sandbox_…`) |
 | `PAYMENTS_WEBHOOK_SECRET` | —                                            | Assina as notificações (`X-DebitoPay-Signature` + `X-DebitoPay-Timestamp`) |
 | `PAYMENTS_WEBHOOK_URL` / `PAYMENTS_RETURN_URL` | —                       | URLs públicos enviados em cada pagamento |
+| `PAYMENT_EXPIRY_MINUTES` | `15840` (11 dias)                             | Pedidos em "Aguarda pagamento" mais antigos são cancelados e o stock reposto (`0` desliga) |
+| `PAYMENT_REMINDER_FIRST_DAYS` / `PAYMENT_REMINDER_SECOND_DAYS` | `5` / `10` | Lembretes por email de pagamento pendente (1.º ao 5.º dia, 2.º 5 dias depois — máximo 2 por pedido; depois o sistema para) |
 | `WHATSAPP_PROVIDER`     | `generic`                                       | Canal WhatsApp: `generic` (POST `{to, message}`) ou `cloud` (WhatsApp Cloud API oficial da Meta) |
 | `WHATSAPP_API_URL` / `WHATSAPP_API_TOKEN` | —                             | Em `generic`: endpoint e Bearer opcional. Em `cloud`: `WHATSAPP_API_TOKEN` é o token da Meta; `WHATSAPP_API_URL` é opcional (substitui `https://graph.facebook.com`) |
 | `WHATSAPP_PHONE_NUMBER_ID` / `WHATSAPP_API_VERSION` | — / `v21.0`           | Modo `cloud`: ID do número (Meta → WhatsApp → API Setup) e versão do Graph API |
@@ -378,6 +380,14 @@ Os pedidos pagos online nascem em **"Aguarda pagamento"** e só passam a
 "Pagamento confirmado" quando o webhook assinado o confirma. A timeline é
 `Aguarda pagamento → Pedido recebido → Pagamento confirmado → Em preparação →
 Enviado → Em trânsito → Entregue` (mais `Cancelado`, terminal).
+
+Enquanto o pedido está em **"Aguarda pagamento"**, o cliente recebe no máximo
+**dois lembretes por email** com o botão "Concluir pagamento": o 1.º ao **5.º
+dia** após o pedido e o 2.º (último) **5 dias depois** (ao 10.º dia). Depois do
+segundo lembrete o sistema para de notificar. O prazo de expiração automática
+por omissão é **11 dias** (`PAYMENT_EXPIRY_MINUTES=15840`: 10 dias para pagar +
+1 dia de margem para o último lembrete sair antes do cancelamento e reposição
+de stock).
 
 **`PATCH /api/orders/{id}/status`** → transição de estado (**admin apenas**) → `{ "data": { "id", "status", … } }`
 

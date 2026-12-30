@@ -361,9 +361,16 @@ app:
     # stock é reservado na criação do pedido e o pagamento acontece FORA da loja:
     # um cliente que desista deixa o stock bloqueado. Pedidos em "Aguarda
     # pagamento" mais antigos que este prazo são cancelados automaticamente
-    # (com reposição de stock e email) — 24 h por omissão. 0 = desligado
-    # (não recomendado: o stock fica reservado para sempre).
-    payment-expiry-minutes: ${PAYMENT_EXPIRY_MINUTES:1440}
+    # (com reposição de stock e email) — 11 dias por omissão (10 dias de janela
+    # de pagamento + 1 dia de margem para o último lembrete do 10.º dia sair
+    # antes do cancelamento). 0 = desligado (não recomendado: o stock fica
+    # reservado para sempre).
+    payment-expiry-minutes: ${PAYMENT_EXPIRY_MINUTES:15840}
+    # Lembretes por email para pedidos em "Aguarda pagamento": o 1.º ao 5.º dia
+    # e o 2.º (último) ao 10.º dia. Depois disso o sistema para de notificar.
+    # Valores inválidos (ex.: segundo <= primeiro) desligam o job.
+    payment-reminder-first-days: ${PAYMENT_REMINDER_FIRST_DAYS:5}
+    payment-reminder-second-days: ${PAYMENT_REMINDER_SECOND_DAYS:10}
   # Diretório onde ficam as imagens enviadas pelos administradores (fallback local;
   # com Cloudinary configurada, as imagens vão para a nuvem e este diretório é ignorado).
   upload-dir: ${UPLOAD_DIR:./uploads}

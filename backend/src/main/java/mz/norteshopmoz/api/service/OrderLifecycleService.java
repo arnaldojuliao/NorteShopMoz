@@ -200,6 +200,9 @@ public class OrderLifecycleService {
             return applyCancellation(order, false);
         }
         order.setStatus(next);
+        if (next == OrderStatus.ENTREGUE && order.getDeliveredAt() == null) {
+            order.setDeliveredAt(Instant.now());
+        }
         if (trackingCode != null) {
             String trimmed = trackingCode.trim();
             if (trimmed.equals("-")) {
@@ -230,7 +233,7 @@ public class OrderLifecycleService {
      * stock — o carrinho do checkout é pago fora da loja (Debito Pay/página do
      * provedor) e um cliente que desista deixa o stock reservado para sempre se
      * ninguém cancelar. Corre agendado ({@code AbandonedOrderCleanup},
-     * {@code app.orders.payment-expiry-minutes}, 24 h por omissão; 0 = desligado).
+     * {@code app.orders.payment-expiry-minutes}, 11 dias por omissão; 0 = desligado).
      *
      * <p>O {@code applyCancellation} faz tudo o que um cancelamento manual faz:
      * transição atómica ({@code markCancelled} — imune a corridas com um cliente
@@ -256,5 +259,65 @@ public class OrderLifecycleService {
             }
         }
         return expired;
+    }
+
+    // ── Lembretes de pagamento ───────────────────────────────────────────────────
+
+    /**
+     * Envia os lembretes de pagamento em atraso para pedidos em «Aguarda
+     * pagamento» — no máximo dois por pedido:
+     * <ul>
+     *   <li>1.º lembrete: pedido criado antes de {@code firstCutoff} (5.º dia);</li>
+     *   <li>2.º e último lembrete: 1.º lembrete enviado antes de
+     *       {@code nextReminderCutoff} (5 dias depois, normalmente ao 10.º dia).</li>
+     * </ul>
+     *
+     * <p>O contador é incrementado com um UPDATE condicional antes de enviar o
+     * email: se o pedido já tiver saído de «Aguarda pagamento» (pagamento
+     * confirmado) ou outro processo já tiver enviado este lembrete, o UPDATE
+     * devolve 0 e nada é enviado. Depois de dois lembretes o pedido deixa de ser
+     * selecionado pelo repositório — o sistema para de notificar.</p>
+     *
+     * @return número de lembretes efectivamente enviados
+     */
+    @Transactional
+    public int sendDuePaymentReminders(Instant firstCutoff, Instant nextReminderCutoff) {
+        List<Order> due = orderRepository.findDuePaymentReminders(
+                OrderStatus.AGUARDA_PAGAMENTO, firstCutoff, nextReminderCutoff);
+        Instant now = Instant.now();
+        int sent = 0;
+        for (Order order : due) {
+            try {
+                int reminderNumber = order.getPaymentReminderCount() + 1;
+                int updated = orderRepository.markPaymentReminderSent(
+                        order.getId(), OrderStatus.AGUARDA_PAGAMENTO,
+                        order.getPaymentReminderCount(), now);
+                if (updated == 0) {
+                    continue; // já pago/alterado ou lembrete já registado por outra execução
+                }
+                order.setPaymentReminderCount(reminderNumber);
+                order.setLastPaymentReminderAt(now);
+                final Order snapshot = order;
+                final int number = reminderNumber;
+                Runnable send = () -> emailService.sendPaymentReminder(snapshot, number);
+                if (TransactionSynchronizationManager.isSynchronizationActive()) {
+                    TransactionSynchronizationManager.registerSynchronization(
+                            new TransactionSynchronization() {
+                                @Override
+                                public void afterCommit() {
+                                    send.run();
+                                }
+                            });
+                } else {
+                    send.run();
+                }
+                sent++;
+            } catch (RuntimeException e) {
+                // Falha isolada não bloqueia o lote; a próxima execução tenta de novo.
+                log.warn("Lembrete de pagamento: falha no pedido {} — {}",
+                        order.getId(), e.getMessage());
+            }
+        }
+        return sent;
     }
 }

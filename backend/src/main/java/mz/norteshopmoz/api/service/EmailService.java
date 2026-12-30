@@ -305,6 +305,72 @@ public class EmailService {
                 awaitingPayment ? order.getCheckoutUrl() : trackingUrl(order));
     }
 
+    /**
+     * Lembrete de pagamento para pedidos em «Aguarda pagamento» — 1.º envio ao
+     * 5.º dia, 2.º e último ao 10.º dia. O botão principal leva à página de
+     * pagamento do provedor quando existe; caso contrário, à página de
+     * acompanhamento (onde o cliente pode voltar a tentar pagar).
+     */
+    @Async
+    public void sendPaymentReminder(Order order, int reminderNumber) {
+        if (order.getAddress() == null || isBlank(order.getAddress().getEmail())) {
+            log.info("Lembrete de pagamento não enviado para o pedido {} — endereço em falta", order.getId());
+            return;
+        }
+        OrderAddress a = order.getAddress();
+        String firstName = escapeHtml(a.getFullName().split(" ")[0]);
+        boolean lastReminder = reminderNumber >= 2;
+        boolean hasCheckoutUrl = order.getCheckoutUrl() != null && !order.getCheckoutUrl().isBlank();
+        String payUrl = hasCheckoutUrl ? order.getCheckoutUrl() : trackingUrl(order);
+        String secondaryLine = hasCheckoutUrl
+                ? "<p style=\"margin:12px 0 0;font-size:13px\"><a href=\""
+                    + escapeHtml(trackingUrl(order))
+                    + "\" style=\"color:#1d4ed8\">Acompanhar o pedido</a></p>"
+                : "";
+        String lastNotice = lastReminder
+                ? "<p style=\"margin:0 0 16px;padding:12px;border:1px solid #fbbf24;background:#fffbeb;border-radius:8px;font-size:13px;color:#92400e\">"
+                    + "Este é o último lembrete que enviaremos sobre este pedido. "
+                    + "Depois desta mensagem não voltaremos a notificar sobre o pagamento pendente.</p>"
+                : "";
+        String heading = lastReminder
+                ? "Último lembrete"
+                : "O seu pedido aguarda pagamento";
+        String html = """
+                %s
+                <h2 style="margin:0 0 8px;font-size:18px">%s, %s</h2>
+                <p style="margin:0 0 16px;font-size:14px;line-height:1.6">
+                  O pagamento do seu pedido <strong>%s</strong> ainda não foi concluído.
+                  O pedido foi registado em %s e continua reservado, mas precisa de ser pago
+                  para seguirmos com a preparação e entrega.
+                </p>
+                %s
+                <p style="margin:0 0 16px;font-size:13px;color:#334155">
+                  <strong>Total:</strong> %s<br>
+                  <strong>Pagamento:</strong> %s
+                </p>
+                <a href="%s" style="%s">Concluir pagamento</a>
+                %s
+                %s
+                """.formatted(
+                header(),
+                heading,
+                firstName,
+                order.getId(),
+                DATE_FMT.format(order.getDate()),
+                lastNotice,
+                formatMeticais(order.getTotal()),
+                escapeHtml(order.getPaymentMethod()),
+                escapeHtml(payUrl),
+                buttonStyle(),
+                secondaryLine,
+                footer());
+
+        String subject = lastReminder
+                ? "Último lembrete: pedido " + order.getId() + " aguarda pagamento — NorteShopMoz"
+                : "Pedido " + order.getId() + " aguarda pagamento — NorteShopMoz";
+        sendHtml(a.getEmail(), subject, html, payUrl);
+    }
+
     /** Atualização de estado do pedido (admin avança a entrega). */
     @Async
     public void sendOrderStatusUpdate(Order order) {

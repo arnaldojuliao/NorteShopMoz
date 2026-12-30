@@ -90,7 +90,7 @@ const DOWN_WINDOW_MS = 30_000;
  * dava a impressão de rede em baixo quando a API podia estar sã.
  */
 function isDownWindowExempt(path: string): boolean {
-  return path.startsWith("/api/auth/");
+  return path.startsWith("/api/auth/") || path === "/api/orders";
 }
 
 /** Mensagem única para falha de rede/timeout (sem resposta HTTP do backend). */
@@ -312,7 +312,11 @@ async function fetchApi(
 ): Promise<Response> {
   const attempt = async (base: string): Promise<Response> => {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+    // Histórico de pedidos pode trazer vários pedidos com itens — dá mais
+    // margem do que os 4 s das chamadas de catálogo para não falhar em redes
+    // móveis lentas e mostrar um erro falso de «não foi possível carregar».
+    const timeoutMs = path === "/api/orders" ? Math.max(REQUEST_TIMEOUT_MS, 12_000) : REQUEST_TIMEOUT_MS;
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
       return await fetch(`${base}${path}`, { ...init, signal: controller.signal });
     } finally {

@@ -36,13 +36,20 @@ export const CODE_LENGTH = 6;
  * `email` pode ser passado para o registo pendente (ainda sem `user` no
  * AuthContext); caso contrário usa o email do utilizador autenticado.
  */
-export function useEmailVerificationCode(options?: { email?: string }) {
+export function useEmailVerificationCode(options?: {
+  email?: string;
+  /** Notificar por toast no sucesso (desligar quando o ecrã já mostra o estado). */
+  notifyOnSuccess?: boolean;
+}) {
   const { user, refresh, resendVerification } = useAuth();
   const { notify } = useToast();
+  const notifyOnSuccess = options?.notifyOnSuccess ?? true;
   const email = (options?.email ?? user?.email ?? "").trim();
   const [code, setCodeState] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [verifying, setVerifying] = useState(false);
+  const [resending, setResending] = useState(false);
+  const [resendCooldown, setResendCooldown] = useState(0);
   const [secondsLeft, setSecondsLeft] = useState(CODE_VALIDITY_SECONDS);
 
   const codeExpired = secondsLeft <= 0;
@@ -56,11 +63,26 @@ export function useEmailVerificationCode(options?: { email?: string }) {
   /** Reinicia a validade — quando o ecrã do código aparece ou após reenvio. */
   const startValidity = useCallback(() => setSecondsLeft(CODE_VALIDITY_SECONDS), []);
 
+  /** Limpa todo o estado do código (fechar modal, nova tentativa de registo). */
+  const reset = useCallback(() => {
+    setCodeState("");
+    setError(null);
+    setResending(false);
+    setResendCooldown(0);
+    setSecondsLeft(CODE_VALIDITY_SECONDS);
+  }, []);
+
   useEffect(() => {
     if (secondsLeft <= 0) return;
     const timer = setTimeout(() => setSecondsLeft((s) => s - 1), 1000);
     return () => clearTimeout(timer);
   }, [secondsLeft]);
+
+  useEffect(() => {
+    if (resendCooldown <= 0) return;
+    const timer = setTimeout(() => setResendCooldown((c) => c - 1), 1000);
+    return () => clearTimeout(timer);
+  }, [resendCooldown]);
 
   /** Escrever limpa o erro — a mensagem deixa de corresponder ao valor atual. */
   const setCode = useCallback((value: string) => {
@@ -68,15 +90,20 @@ export function useEmailVerificationCode(options?: { email?: string }) {
     setError(null);
   }, []);
 
-  /** Submete o código (aceita o evento do formulário). `true` se ficou confirmado. */
+  /**
+   * Submete o código (aceita o evento do formulário). `value` permite passar o
+   * código acabado de completar no OTP (auto-submissão), antes de o estado do
+   * componente pai refletir o último dígito. `true` se ficou confirmado.
+   */
   const submit = useCallback(
-    async (event?: FormEvent) => {
+    async (event?: FormEvent, value?: string) => {
       event?.preventDefault();
+      const submittedCode = value ?? code;
       if (codeExpired) {
         setError("O código expirou — peça um novo código de verificação.");
         return false;
       }
-      if (code.length !== CODE_LENGTH) {
+      if (submittedCode.length !== CODE_LENGTH) {
         setError(`Insira os ${CODE_LENGTH} dígitos do código.`);
         return false;
       }
@@ -95,7 +122,7 @@ export function useEmailVerificationCode(options?: { email?: string }) {
           }
           const { error } = await supabase.auth.verifyOtp({
             email,
-            token: code,
+            token: submittedCode,
             type: "signup",
           });
           if (error) {
@@ -105,13 +132,13 @@ export function useEmailVerificationCode(options?: { email?: string }) {
             return false;
           }
         } else {
-          await apiPost("/api/auth/verify-email-code", { code });
+          await apiPost("/api/auth/verify-email-code", { code: submittedCode });
         }
         // O perfil tem de vir fresco: com a cache de 60s o ecrã continuava a
         // mostrar o aviso «Email não verificado» depois de confirmar.
         await refresh();
         setCodeState("");
-        notify("Email confirmado! A sua conta está verificada.");
+        if (notifyOnSuccess) notify("Email confirmado! A sua conta está verificada.");
         return true;
       } catch (err) {
         setError(
@@ -124,11 +151,13 @@ export function useEmailVerificationCode(options?: { email?: string }) {
         setVerifying(false);
       }
     },
-    [code, codeExpired, refresh, notify, email],
+    [code, codeExpired, refresh, notify, notifyOnSuccess, email],
   );
 
   /** Pede um código novo (o antigo é invalidado após 5 erros ou 15 minutos). */
   const resend = useCallback(async () => {
+    if (resending || resendCooldown > 0) return false;
+    setResending(true);
     try {
       if (SUPABASE_ENABLED && !email) {
         setError("Não foi possível identificar o email da conta.");
@@ -138,6 +167,7 @@ export function useEmailVerificationCode(options?: { email?: string }) {
       setError(null);
       setCodeState("");
       setSecondsLeft(CODE_VALIDITY_SECONDS);
+      setResendCooldown(60);
       notify(
         SUPABASE_ENABLED
           ? "Enviámos um novo email de confirmação para o seu email."
@@ -151,8 +181,10 @@ export function useEmailVerificationCode(options?: { email?: string }) {
           : "Não foi possível reenviar o código. Tente novamente.";
       notify(message, "error");
       return false;
+    } finally {
+      setResending(false);
     }
-  }, [resendVerification, notify, email]);
+  }, [resendVerification, notify, email, resending, resendCooldown]);
 
   return {
     code,
@@ -161,9 +193,12 @@ export function useEmailVerificationCode(options?: { email?: string }) {
     verifying,
     submit,
     resend,
+    resending,
+    resendCooldown,
     secondsLeft,
     expiresLabel,
     codeExpired,
     startValidity,
+    reset,
   };
 }

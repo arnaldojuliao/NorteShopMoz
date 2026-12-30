@@ -29,11 +29,23 @@ const socials = [
   { label: "WhatsApp", href: whatsappHref(), icon: WhatsAppIcon },
 ].filter((s) => s.href);
 
+/** Rotas de autenticação: moldura própria (AuthShell), sem chrome da loja. */
+const AUTH_ROUTES = ["/recuperar-password", "/verificar-email", "/entrar"];
+function isAuthRoute(pathname: string) {
+  return AUTH_ROUTES.some((route) => pathname === route || pathname.startsWith(route + "/"));
+}
+
 export function Footer() {
   const pathname = usePathname();
   // Na página de produto o rodapé sai (a pedido): o foco é o produto e a saída
   // é a seta do cabeçalho.
-  if (pathname.startsWith("/produto/")) return null;
+  if (
+    pathname.startsWith("/produto/") ||
+    pathname.startsWith("/checkout") ||
+    isAuthRoute(pathname)
+  ) {
+    return null;
+  }
 
   // `theme-inverse`: o footer é navy nos dois temas, por isso o conteúdo mantém
   // a paleta clara — senão os seus cinzas ficariam mais escuros que o fundo.

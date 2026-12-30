@@ -119,4 +119,12 @@ describe("regras de cancelamento e devolução", () => {
     const broken = { ...makeOrder("sem-data", "Entregue"), date: "não é uma data" };
     expect(canRequestReturn(broken)).toBe(false);
   });
+
+  it("usa a data de entrega real quando existe (não a data de criação)", () => {
+    const order = {
+      ...makeOrder("entregue-agora", "Entregue", RETURN_WINDOW_DAYS + 10),
+      deliveredAt: new Date(Date.now() - DAY).toISOString(),
+    };
+    expect(canRequestReturn(order)).toBe(true);
+  });
 });

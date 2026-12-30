@@ -41,9 +41,10 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       {children}
       <div
         aria-live="polite"
-        /* No telemóvel a navegação inferior ocupa os últimos 4,5rem: sem este
-           recuo o aviso ficava por cima dos rótulos do menu. */
-        className="pointer-events-none fixed inset-x-0 bottom-20 z-[90] flex flex-col items-center gap-2 px-4 lg:bottom-4"
+        /* No telemóvel a navegação inferior ocupa os últimos 4,5rem (e na
+           página de produto a barra de compra ~4,4rem): sem este recuo o aviso
+           ficava por cima dos botões. Inclui a safe-area do iPhone. */
+        className="pointer-events-none fixed inset-x-0 bottom-[calc(5rem+env(safe-area-inset-bottom))] z-[90] flex flex-col items-center gap-2 px-4 lg:bottom-4"
       >
         {toasts.map((t) => (
           <div

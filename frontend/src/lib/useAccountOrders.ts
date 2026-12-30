@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError } from "@/lib/api";
 import { useToast } from "@/context/ToastContext";
 import { useAuth } from "@/context/AuthContext";
@@ -37,10 +37,16 @@ export function useAccountOrders() {
   const ordersKey = user ? getOrdersKey(user.id) : ORDERS_KEY;
   const [localOrders] = useLocalStorageState<Order[]>(ordersKey, []);
   const [orders, setOrders] = useState<Order[]>([]);
+  const ordersRef = useRef<Order[]>([]);
+  useEffect(() => {
+    ordersRef.current = orders;
+  }, [orders]);
   const [live, setLive] = useState<Record<string, Order>>({});
   const [phase, setPhase] = useState<OrdersPhase>("loading");
   const [reloadKey, setReloadKey] = useState(0);
   const [cancellingId, setCancellingId] = useState<string | null>(null);
+  /** true = a mostrar pedidos guardados localmente porque o servidor falhou. */
+  const [syncWarning, setSyncWarning] = useState(false);
 
   // Lista de pedidos (servidor + locais).
   useEffect(() => {
@@ -55,6 +61,7 @@ export function useAccountOrders() {
       if (!user?.id) {
         setOrders(localOrders);
         setPhase("ready");
+        setSyncWarning(false);
         return;
       }
 
@@ -65,6 +72,7 @@ export function useAccountOrders() {
         for (const o of localOrders) if (!byId.has(o.id)) byId.set(o.id, o);
         setOrders([...byId.values()]);
         setPhase("ready");
+        setSyncWarning(false);
       } catch (err) {
         if (!alive) return;
         const status = err instanceof ApiError ? err.status : 0;
@@ -72,10 +80,17 @@ export function useAccountOrders() {
           // Sessão terminada: cai para os pedidos locais, não é uma avaria.
           setOrders(localOrders);
           setPhase("ready");
-        } else {
-          // Mantém o que já havia em ecrã (melhor do que esvaziar a lista).
+          setSyncWarning(localOrders.length > 0);
+        } else if (localOrders.length > 0 || ordersRef.current.length > 0) {
+          // Já existem pedidos em cache/local: não esconder a lista com um
+          // ecrã de erro total — mostrar os dados guardados + aviso discreto.
           setOrders((prev) => (prev.length > 0 ? prev : localOrders));
+          setPhase("ready");
+          setSyncWarning(true);
+        } else {
+          setOrders([]);
           setPhase("error");
+          setSyncWarning(false);
         }
       }
     };
@@ -86,13 +101,26 @@ export function useAccountOrders() {
     };
   }, [localOrders, user?.id, initializing, sessionExpired, reloadKey]);
 
-  // Estado real de cada pedido (lookup público por id).
+  // Estado real de cada pedido (lookup público por id), com concorrência
+  // limitada: com muitos pedidos, disparar 200 GETs ao mesmo tempo podia
+  // congestionar a ligação e parecer que a página falhou.
   useEffect(() => {
     // Sem pedidos não há nada para consultar (e não se limpa `live` com um
     // `setState` síncrono dentro do efeito: entradas órfãs nunca são lidas).
     if (orders.length === 0) return;
     let alive = true;
-    Promise.all(orders.map((o) => fetchOrderStatus(o.id))).then((results) => {
+    const queue = [...orders];
+    const results: (Order | null)[] = [];
+    const worker = async () => {
+      while (queue.length > 0) {
+        const next = queue.shift();
+        if (!next) break;
+        results.push(await fetchOrderStatus(next.id));
+      }
+    };
+    Promise.all(
+      Array.from({ length: Math.min(6, orders.length) }, () => worker()),
+    ).then(() => {
       if (!alive) return;
       const merged: Record<string, Order> = {};
       const previousById = new Map(orders.map((o) => [o.id, o.status]));
@@ -127,11 +155,18 @@ export function useAccountOrders() {
     setReloadKey((k) => k + 1);
   }, []);
 
+  /** Aplica uma versão atualizada de um pedido (ex.: retry de pagamento). */
+  const applyOrder = useCallback((updated: Order) => {
+    setLive((prev) => ({ ...prev, [updated.id]: updated }));
+    setOrders((prev) =>
+      prev.map((x) => (x.id === updated.id ? { ...x, status: updated.status } : x)),
+    );
+  }, []);
+
   /** Cancela um pedido — o servidor valida a propriedade e repõe o stock. */
   const cancel = useCallback(
     async (o: Order) => {
       if (cancellingId) return;
-      if (!window.confirm(`Cancelar o pedido ${o.id}? O stock será reposto.`)) return;
       setCancellingId(o.id);
       try {
         const updated = await cancelOrder(o.id);
@@ -159,8 +194,10 @@ export function useAccountOrders() {
     reload,
     statusOf,
     orderOf,
+    applyOrder,
     cancel,
     cancellingId,
+    syncWarning,
     isAuthenticated: Boolean(user),
   };
 }

@@ -400,15 +400,16 @@ export default function SettingsPage() {
     verifying,
     submit: verifyCodeSubmit,
     resend: resendVerificationCode,
+    resending: verifyResending,
+    resendCooldown: verifyResendCooldown,
     expiresLabel: verifyExpiresLabel,
     codeExpired: verifyCodeExpired,
-    startValidity: startVerifyValidity,
-  } = useEmailVerificationCode();
+    reset: resetVerifyCode,
+  } = useEmailVerificationCode({ notifyOnSuccess: false });
 
   /** Abre o modal e arranca a validade de 15 min do código (espelho do backend). */
   const openVerifyModal = () => {
-    setVerifyCode("");
-    startVerifyValidity();
+    resetVerifyCode();
     setVerifyOpen(true);
   };
 
@@ -416,8 +417,11 @@ export default function SettingsPage() {
    * Confirma o email com o código de 6 dígitos que foi enviado no email e fecha o
    * modal — usado pelo envio do formulário e pela auto-submissão aos 6 dígitos.
    */
-  const confirmWithCode = async () => {
-    if (await verifyCodeSubmit()) setVerifyOpen(false);
+  const confirmWithCode = async (value?: string) => {
+    if (await verifyCodeSubmit(undefined, value)) {
+      setVerifyOpen(false);
+      notify("Email confirmado! A sua conta está verificada.");
+    }
   };
 
   const submitVerificationCode = (event: FormEvent) => {
@@ -1505,7 +1509,7 @@ export default function SettingsPage() {
         open={verifyOpen}
         onClose={() => {
           setVerifyOpen(false);
-          setVerifyCode("");
+          resetVerifyCode();
         }}
         title="Confirmar email"
         size="sm"
@@ -1532,7 +1536,7 @@ export default function SettingsPage() {
             label="Código de verificação"
             value={verifyCode}
             onChange={setVerifyCode}
-            onComplete={() => void confirmWithCode()}
+            onComplete={(value) => void confirmWithCode(value)}
             autoFocus
             required
             disabled={verifying || verifyCodeExpired}
@@ -1561,15 +1565,19 @@ export default function SettingsPage() {
           <button
             type="button"
             onClick={() => void resendVerificationCode()}
-            className="mx-auto block text-xs font-semibold text-primary-700 transition hover:text-primary-800 hover:underline"
+            disabled={verifyResending || verifyResendCooldown > 0}
+            className="mx-auto inline-flex min-h-11 items-center justify-center gap-1.5 px-2 text-xs font-semibold text-primary-700 transition hover:text-primary-800 hover:underline disabled:cursor-not-allowed disabled:text-slate-500 disabled:no-underline"
           >
-            {SUPABASE_ENABLED
-              ? verifyCodeExpired
-                ? "Pedir um novo email de confirmação"
-                : "Não recebeu? Reenviar email de confirmação"
-              : verifyCodeExpired
-                ? "Pedir um novo código de verificação"
-                : "Não recebeu? Enviar novo código"}
+            {verifyResending && <Loader2 className="size-3.5 animate-spin" aria-hidden />}
+            {verifyResendCooldown > 0
+              ? `Não recebeu? Reenviar em ${verifyResendCooldown}s`
+              : SUPABASE_ENABLED
+                ? verifyCodeExpired
+                  ? "Pedir um novo email de confirmação"
+                  : "Não recebeu? Reenviar email de confirmação"
+                : verifyCodeExpired
+                  ? "Pedir um novo código de verificação"
+                  : "Não recebeu? Enviar novo código"}
           </button>
         </form>
       </Modal>

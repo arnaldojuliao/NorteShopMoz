@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useSyncExternalStore, useState } from "react";
+import { usePathname } from "next/navigation";
 import { CloudOff, X } from "lucide-react";
 import { apiGet, isApiDown, onApiHealthChange } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -53,7 +54,11 @@ export function ApiDegradedBanner() {
   // lint) e sem risco de mismatch de hidratação (o snapshot do servidor é
   // sempre `false`, como o primeiro render do cliente).
   const down = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
+  const pathname = usePathname();
   const [dismissed, setDismissed] = useState(false);
+  // Checkout/produto têm CTA fixo no fundo (o BottomNav não aparece nessas
+  // rotas); o aviso sobe para não tapar o botão de pagar.
+  const hasStickyCta = pathname.startsWith("/checkout") || pathname.startsWith("/produto/");
 
   useEffect(() => {
     // Uma sonda por sessão (por aba): não repete em cada navegação, mas apanha a
@@ -90,7 +95,10 @@ export function ApiDegradedBanner() {
     <div
       role="status"
       className={cn(
-        "fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom)+0.75rem)] left-4 right-4 z-[70] flex items-start gap-2.5 rounded-xl border px-3.5 py-3 shadow-card sm:right-auto sm:max-w-sm lg:bottom-4",
+        "fixed left-4 right-4 z-[70] flex items-start gap-2.5 rounded-xl border px-3.5 py-3 shadow-card sm:right-auto sm:max-w-sm lg:bottom-4",
+        hasStickyCta
+          ? "bottom-[calc(env(safe-area-inset-bottom)+4.75rem)]"
+          : "bottom-[calc(4.5rem+env(safe-area-inset-bottom)+0.75rem)]",
         "border-amber-200 bg-amber-50 text-amber-900",
         "dark:border-amber-200/20 dark:bg-amber-100 dark:text-amber-700",
       )}

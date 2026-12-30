@@ -157,8 +157,14 @@ services:
       PAYMENTS_TIMEOUT_MS: ${PAYMENTS_TIMEOUT_MS:-15000}
       # Prazo de expiração dos pagamentos abandonados (minutos): pedidos em
       # "Aguarda pagamento" mais antigos são cancelados e o stock reposto.
-      # 0 = desligado (não recomendado — o stock fica reservado para sempre).
-      PAYMENT_EXPIRY_MINUTES: ${PAYMENT_EXPIRY_MINUTES:-1440}
+      # 11 dias por omissão (10 dias para pagar + 1 dia de margem depois do
+      # último lembrete). 0 = desligado (não recomendado — o stock fica reservado
+      # para sempre).
+      PAYMENT_EXPIRY_MINUTES: ${PAYMENT_EXPIRY_MINUTES:-15840}
+      # Lembretes por email para pagamento pendente: 1.º ao 5.º dia e 2.º
+      # (último) ao 10.º dia. Depois disso o sistema para de notificar.
+      PAYMENT_REMINDER_FIRST_DAYS: ${PAYMENT_REMINDER_FIRST_DAYS:-5}
+      PAYMENT_REMINDER_SECOND_DAYS: ${PAYMENT_REMINDER_SECOND_DAYS:-10}
 
       # Canal WhatsApp (preferências notifWhatsapp*) e export de auditoria para
       # SIEM — sem estas linhas as variáveis do .env.prod nunca chegavam ao

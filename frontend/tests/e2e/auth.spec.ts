@@ -59,7 +59,7 @@ test.describe('Authentication Flow', () => {
     const dialog = await openLoginModal(page);
 
     // Muda para o modo de registo (mesmo modal, outro separador).
-    await dialog.getByRole('button', { name: 'Criar conta', exact: true }).click();
+    await dialog.getByRole('tab', { name: 'Criar conta', exact: true }).click();
 
     const email = `e2e-registo-${Date.now().toString(36)}@teste.com`;
     await dialog.locator('input[name="fullName"]').fill('Utilizador Registo E2E');
@@ -68,9 +68,9 @@ test.describe('Authentication Flow', () => {
     await dialog.locator('input[name="confirmPassword"]').fill('Teste@123');
     await dialog.locator('button[type="submit"]').click();
 
-    // Registo bem-sucedido: abre-se um SEGUNDO modal («Conta criada») com o
-    // passo de confirmação do email por código — a sessão fica ativa e a conta
-    // é criada no servidor.
+    // Registo bem-sucedido: o próprio modal passa ao passo «Conta criada» com o
+    // código de confirmação do email — a sessão fica ativa e a conta é criada
+    // no servidor.
     const created = page.getByRole('dialog', { name: 'Conta criada' });
     await expect(created).toBeVisible({ timeout: 30000 });
     await expect(created.getByLabel('Código de verificação')).toBeVisible();

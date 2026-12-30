@@ -11,6 +11,7 @@ import {
   CreditCard,
   Heart,
   MapPin,
+  Package,
   PackageCheck,
   RotateCcw,
   ShieldCheck,
@@ -44,12 +45,10 @@ type Item = {
 };
 
 export const ACCOUNT_ITEMS: Item[] = [
-  // «Dados de entrega» substitui «Meus pedidos» (a pedido): os pedidos continuam
-  // acessíveis pelos separadores abaixo e a navegação prioritária passa a ser o
-  // livro de endereços — o cliente nunca repete os dados de entrega.
-  { label: "Dados de entrega", icon: Truck, href: "/configuracoes#enderecos" },
+  // «Meus pedidos» (Todos) + separadores de estado.
+  { label: "Meus pedidos", icon: Package, href: "/pedidos", tab: "todos" },
   { label: "A processar", icon: Clock, href: "/pedidos?estado=a-processar", tab: "a-processar" },
-  { label: "Enviados", icon: PackageCheck, href: "/pedidos?estado=enviados", tab: "enviados" },
+  { label: "Enviados", icon: Truck, href: "/pedidos?estado=enviados", tab: "enviados" },
   { label: "Entregues", icon: PackageCheck, href: "/pedidos?estado=entregues", tab: "entregues" },
   { label: "Cancelados", icon: Ban, href: "/pedidos?estado=cancelados", tab: "cancelados" },
   { label: "Devoluções e reembolsos", icon: RotateCcw, href: "/pedidos?estado=devolucoes", tab: "devolucoes" },

@@ -53,7 +53,7 @@ function toCells(value: string, length: number): string[] {
 }
 
 const boxBase =
-  "aspect-square w-full min-w-0 flex-1 max-w-14 rounded-xl border bg-surface text-center font-display text-lg font-bold tabular-nums text-slate-900 transition focus:outline-none focus:ring-4 disabled:cursor-not-allowed disabled:bg-slate-50 disabled:opacity-60 sm:text-xl";
+  "aspect-square w-full min-w-0 max-w-14 rounded-xl border bg-surface text-center font-display text-lg font-bold tabular-nums text-slate-900 transition focus:outline-none focus:ring-4 disabled:cursor-not-allowed disabled:bg-slate-50 disabled:opacity-60 sm:text-xl";
 
 export function OtpInput({
   value,
@@ -224,7 +224,8 @@ export function OtpInput({
         role="group"
         aria-labelledby={label ? labelId : undefined}
         aria-label={label ? undefined : "Código de verificação"}
-        className="flex gap-2"
+        className="grid justify-items-center gap-1 sm:gap-2"
+        style={{ gridTemplateColumns: `repeat(${length}, minmax(0, 1fr))` }}
       >
         {cells.map((cell, index) => (
           <input
@@ -243,6 +244,7 @@ export function OtpInput({
             aria-label={`Dígito ${index + 1} de ${length}`}
             aria-describedby={describedBy}
             aria-invalid={error ? true : undefined}
+            aria-required={required || undefined}
             disabled={disabled}
             className={cn(
               boxBase,
@@ -255,7 +257,7 @@ export function OtpInput({
       </div>
 
       {error ? (
-        <p id={errorId} className="text-xs font-medium text-red-600">
+        <p id={errorId} role="alert" className="text-xs font-medium text-red-600">
           {error}
         </p>
       ) : hint ? (

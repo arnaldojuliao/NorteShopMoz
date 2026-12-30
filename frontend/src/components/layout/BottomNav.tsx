@@ -6,7 +6,14 @@ import { Home, ShoppingCart, LayoutGrid, Headphones } from "lucide-react";
 import { Avatar } from "@/components/ui/Avatar";
 import { useAuth, useAvatarSrc } from "@/context/AuthContext";
 import { useCart } from "@/context/CartContext";
+import { useLoginModal } from "@/context/LoginModalContext";
 import { cn } from "@/lib/utils";
+
+/** Rotas de autenticação: têm moldura própria e não mostram a barra da loja. */
+const AUTH_ROUTES = ["/recuperar-password", "/verificar-email", "/entrar"];
+function isAuthRoute(pathname: string) {
+  return AUTH_ROUTES.some((route) => pathname === route || pathname.startsWith(route + "/"));
+}
 
 export function BottomNav() {
   const pathname = usePathname();
@@ -15,11 +22,18 @@ export function BottomNav() {
   // inteiro para o produto e a saída é a seta do cabeçalho.
   const { user } = useAuth();
   const { count } = useCart();
+  const { openLogin } = useLoginModal();
   const avatarSrc = useAvatarSrc();
 
   const categoryActive = pathname === "/categorias" || pathname.startsWith("/categoria/") || pathname.startsWith("/category/");
 
-  if (pathname.startsWith("/produto/") || pathname.startsWith("/checkout")) return null;
+  if (
+    pathname.startsWith("/produto/") ||
+    pathname.startsWith("/checkout") ||
+    isAuthRoute(pathname)
+  ) {
+    return null;
+  }
 
   return (
     <nav
@@ -122,18 +136,15 @@ export function BottomNav() {
               )}
             </>
           ) : (
-            <Link
-              href="/configuracoes"
-              aria-label="Conta"
-              aria-current={pathname.startsWith("/configuracoes") ? "page" : undefined}
-              className={cn(
-                "flex flex-col items-center gap-1 py-2 text-xs font-semibold transition",
-                pathname.startsWith("/configuracoes") ? "text-primary-700" : "text-slate-500 hover:text-slate-800",
-              )}
+            <button
+              type="button"
+              onClick={openLogin}
+              aria-label="Conta — entrar ou criar conta"
+              className="flex w-full flex-col items-center gap-1 py-2 text-xs font-semibold text-slate-500 transition hover:text-slate-800"
             >
               <Avatar src={avatarSrc} name={undefined} className="size-5 ring-2 ring-offset-1 ring-transparent" textClassName="text-xs" />
               Conta
-            </Link>
+            </button>
           )}
         </li>
       </ul>

@@ -132,7 +132,7 @@ export const RETURN_WINDOW_DAYS = 7;
 
 export function canRequestReturn(order: Order): boolean {
   if (order.status !== "Entregue") return false;
-  const delivered = new Date(order.date).getTime();
+  const delivered = new Date(order.deliveredAt ?? order.date).getTime();
   if (Number.isNaN(delivered)) return false;
   const days = (Date.now() - delivered) / 86_400_000;
   return days >= 0 && days <= RETURN_WINDOW_DAYS;

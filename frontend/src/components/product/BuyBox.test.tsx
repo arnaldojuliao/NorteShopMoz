@@ -99,9 +99,17 @@ describe("BuyBox variantes", () => {
     expect(screen.getByRole("button", { name: "M" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "2 m" })).toBeInTheDocument();
 
-    const addButton = screen.getAllByRole("button", {
+    const addButton = screen.getByRole("button", {
       name: "Adicionar Produto de teste ao carrinho",
-    })[0];
+    });
+    // Um único conjunto de CTAs no DOM (mobile e desktop partilham o mesmo
+    // botão; não há cópias escondidas por breakpoint).
+    expect(
+      screen.getAllByRole("button", { name: "Adicionar Produto de teste ao carrinho" }),
+    ).toHaveLength(1);
+    expect(
+      screen.getAllByRole("button", { name: /Comprar agora/ }),
+    ).toHaveLength(1);
 
     // Sem escolher tamanho/metros, não adiciona e explica o que falta.
     fireEvent.click(addButton);
@@ -120,5 +128,23 @@ describe("BuyBox variantes", () => {
     fireEvent.click(addButton);
 
     expect(mocks.addItem).toHaveBeenCalledWith(product, 1, "Dourado · M · 2 m");
+  });
+
+  it("mostra o desconto e a poupança uma única vez", () => {
+    render(
+      <BuyBox
+        product={{
+          ...product,
+          price: 999,
+          oldPrice: 1200,
+          badges: ["OFERTA"],
+        }}
+      />,
+    );
+
+    // O selo de desconto vive junto ao preço; não é repetido na fila de badges.
+    expect(screen.getAllByText("-17%")).toHaveLength(1);
+    expect(screen.getByText("OFERTA")).toBeInTheDocument();
+    expect(screen.getByText("Poupa 201 MT")).toBeInTheDocument();
   });
 });

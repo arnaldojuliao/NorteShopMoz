@@ -27,11 +27,14 @@ export function Logo({
   compact,
   className,
   light,
+  tagline = true,
 }: {
   /** Versão compacta para ecrãs pequenos — apenas o monograma. */
   compact?: boolean;
   className?: string;
   light?: boolean;
+  /** Mostra o slogan por baixo do nome (desligar em cabeçalhos estreitos). */
+  tagline?: boolean;
 }) {
   return (
     <Link
@@ -54,14 +57,16 @@ export function Logo({
             <span className={light ? "text-primary-300" : "text-primary-600"}>Shop</span>
             Moz
           </span>
-          <span
-            className={cn(
-              "mt-0.5 text-xs font-medium uppercase tracking-[0.18em]",
-              light ? "text-white/60" : "text-slate-400",
-            )}
-          >
-            Compras fáceis · Moçambique
-          </span>
+          {tagline && (
+            <span
+              className={cn(
+                "mt-0.5 text-xs font-medium uppercase tracking-[0.18em]",
+                light ? "text-white/60" : "text-slate-400",
+              )}
+            >
+              Compras fáceis · Moçambique
+            </span>
+          )}
         </span>
       )}
     </Link>

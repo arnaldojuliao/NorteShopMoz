@@ -41,9 +41,11 @@ export function WishlistButton({
       className={cn(
         "relative flex items-center justify-center rounded-full bg-surface text-slate-400 shadow-card transition-all duration-200 after:absolute after:-inset-1 after:rounded-full after:content-[''] hover:text-pink active:scale-90",
         // Com rótulo o botão deixa de ser um círculo: `size-10` fixo cortava o
-        // texto («Guardar») e empurrava-o para fora do botão.
+        // texto («Guardar») e empurrava-o para fora do botão. No telemóvel fica
+        // só o coração (círculo de 40px) para o preço respirar; o rótulo volta
+        // a partir de `sm`.
         label
-          ? "h-10 gap-1.5 px-3.5"
+          ? "h-10 gap-1.5 px-3.5 max-sm:w-10 max-sm:gap-0 max-sm:px-0"
           : size === "md"
             ? "size-10"
             : "size-9",
@@ -56,7 +58,9 @@ export function WishlistButton({
         fill={active ? "currentColor" : "none"}
       />
       {label && (
-        <span className="whitespace-nowrap text-sm font-medium">{label}</span>
+        <span className="hidden whitespace-nowrap text-sm font-medium sm:inline">
+          {label}
+        </span>
       )}
     </button>
   );

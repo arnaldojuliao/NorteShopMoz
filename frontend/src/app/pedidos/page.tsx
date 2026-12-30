@@ -14,7 +14,7 @@ import {
 } from "lucide-react";
 import { AccountGuard } from "@/components/account/AccountGuard";
 import { AccountSidebar } from "@/components/account/AccountSidebar";
-import { OrderCard } from "@/components/account/OrderCard";
+import { OrderCard, OrderCardSkeleton } from "@/components/account/OrderCard";
 import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { useCart } from "@/context/CartContext";
@@ -54,9 +54,10 @@ function OrdersView() {
   const { addItem } = useCart();
   const { notify } = useToast();
 
-  const { orders, phase, reload, orderOf, cancel, cancellingId } = useAccountOrders();
+  const { orders, phase, reload, orderOf, applyOrder, cancel, cancellingId, syncWarning } = useAccountOrders();
 
   const activeTab = parseTab(searchParams.get("estado"));
+  const [sortOrder, setSortOrder] = useState<"recent" | "oldest">("recent");
 
   // Pesquisa: só filtra quando aplicada (Enter/botão), para não reordenar a
   // lista a cada tecla.
@@ -133,6 +134,47 @@ function OrdersView() {
     [searched, activeTab, orderOf],
   );
 
+  const visibleSorted = useMemo(() => {
+    const list = [...visible];
+    list.sort((a, b) => {
+      const da = Date.parse(orderOf(a).date);
+      const db = Date.parse(orderOf(b).date);
+      const av = Number.isNaN(da) ? 0 : da;
+      const bv = Number.isNaN(db) ? 0 : db;
+      return sortOrder === "oldest" ? av - bv : bv - av;
+    });
+    return list;
+  }, [visible, sortOrder, orderOf]);
+
+  const groupedOrders = useMemo(() => {
+    const groups = new Map<string, Order[]>();
+    for (const o of visibleSorted) {
+      const date = new Date(orderOf(o).date);
+      let label = "Data desconhecida";
+      if (!Number.isNaN(date.getTime())) {
+        const raw = new Intl.DateTimeFormat("pt-MZ", { month: "long", year: "numeric" }).format(date);
+        label = raw.charAt(0).toUpperCase() + raw.slice(1);
+      }
+      const list = groups.get(label) ?? [];
+      list.push(o);
+      groups.set(label, list);
+    }
+    return [...groups.entries()];
+  }, [visibleSorted, orderOf]);
+
+  const onTabKeyDown = (e: React.KeyboardEvent, index: number) => {
+    let next = index;
+    if (e.key === "ArrowRight") next = (index + 1) % ORDER_TABS.length;
+    else if (e.key === "ArrowLeft") next = (index - 1 + ORDER_TABS.length) % ORDER_TABS.length;
+    else if (e.key === "Home") next = 0;
+    else if (e.key === "End") next = ORDER_TABS.length - 1;
+    else return;
+    e.preventDefault();
+    const target = ORDER_TABS[next];
+    selectTab(target.id);
+    tabRefs.current[target.id]?.focus();
+  };
+
   // Catálogo para o "Comprar novamente" (mapeia o item para o produto atual).
   const [catalog, setCatalog] = useState<Product[]>([]);
   useEffect(() => {
@@ -154,7 +196,7 @@ function OrdersView() {
    * Volta a pôr no carrinho os artigos de um pedido que ainda existam e tenham
    * stock. Nunca inventa disponibilidade: se nada puder ser adicionado, avisa.
    */
-  const handleReorder = (order: Order) => {
+  const handleReorder = (order: Order): boolean => {
     const full = orderOf(order);
     let added = 0;
     let unavailable = 0;
@@ -170,10 +212,11 @@ function OrdersView() {
     if (added === 0) {
       notify("Estes artigos não estão disponíveis neste momento.", "error");
     } else if (unavailable > 0) {
-      notify(`${added} artigo(s) adicionados. ${unavailable} indisponível(is).`, "error");
+      notify(`${added} artigo(s) adicionados. ${unavailable} indisponível(is).`, "info");
     } else {
       notify("Artigos adicionados ao carrinho.");
     }
+    return added > 0;
   };
 
   const hasOrders = orders.length > 0;
@@ -202,8 +245,10 @@ function OrdersView() {
           {/* Título + pesquisa */}
           <div className="flex flex-col gap-4 md:mt-0 md:flex-row md:items-end md:justify-between">
             <div className="min-w-0">
-              <h1 className="font-display text-2xl font-extrabold text-slate-900 sm:text-3xl">Meus pedidos</h1>
-              <p className="mt-1 text-sm text-slate-500">
+              <h1 className="sr-only font-display text-2xl font-extrabold text-slate-900 md:not-sr-only md:text-3xl">
+                Meus pedidos
+              </h1>
+              <p className="hidden text-sm text-slate-500 md:mt-1 md:block">
                 Acompanha as tuas compras e consulta o histórico de encomendas.
               </p>
             </div>
@@ -225,7 +270,7 @@ function OrdersView() {
                   type="text"
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
-                  placeholder="Pesquisar por número do pedido ou produto..."
+                  placeholder="Pesquisar pedido ou produto…"
                   aria-label="Pesquisar por número do pedido ou produto"
                   className="h-11 w-full rounded-xl border border-slate-300 bg-surface pl-10 pr-9 text-sm text-slate-900 placeholder:text-slate-400 transition focus:border-primary-500 focus:ring-4 focus:ring-primary-500/15 focus:outline-none"
                 />
@@ -254,50 +299,84 @@ function OrdersView() {
             </form>
           </div>
 
-          {/* Separadores de estado */}
-          <div
-            role="tablist"
-            aria-label="Filtrar pedidos por estado"
-            className="no-scrollbar -mx-3 mt-4 flex gap-1 overflow-x-auto px-3 sm:mx-0 sm:px-0"
-          >
-            {ORDER_TABS.map((tab) => {
-              const isActive = tab.id === activeTab;
-              const count = counts[tab.id];
-              return (
-                <button
-                  key={tab.id}
-                  ref={(el) => {
-                    tabRefs.current[tab.id] = el;
-                  }}
-                  type="button"
-                  role="tab"
-                  aria-selected={isActive}
-                  onClick={() => selectTab(tab.id)}
-                  className={cn(
-                    "flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 py-2 text-sm font-semibold transition",
-                    isActive
-                      ? "bg-primary-50 text-primary-700"
-                      : "text-slate-500 hover:bg-slate-100 hover:text-slate-800",
-                  )}
-                >
-                  {tab.label}
-                  {count > 0 && (
-                    <span
+          {/* Separadores de estado + ordenação */}
+          <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-center">
+            <div className="relative min-w-0 flex-1">
+              <div
+                role="tablist"
+                aria-label="Filtrar pedidos por estado"
+                className="no-scrollbar flex gap-1 overflow-x-auto pr-6 sm:pr-0"
+              >
+                {ORDER_TABS.map((tab, index) => {
+                  const isActive = tab.id === activeTab;
+                  const count = counts[tab.id];
+                  return (
+                    <button
+                      key={tab.id}
+                      ref={(el) => {
+                        tabRefs.current[tab.id] = el;
+                      }}
+                      type="button"
+                      role="tab"
+                      id={`orders-tab-${tab.id}`}
+                      aria-selected={isActive}
+                      aria-controls="orders-list"
+                      tabIndex={isActive ? 0 : -1}
+                      onClick={() => selectTab(tab.id)}
+                      onKeyDown={(e) => onTabKeyDown(e, index)}
                       className={cn(
-                        "rounded-full px-1.5 py-0.5 text-xs font-bold tabular-nums",
-                        isActive ? "bg-brand text-white" : "bg-slate-100 text-slate-500",
+                        "flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 py-2 text-sm font-semibold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-600",
+                        isActive
+                          ? "bg-primary-50 text-primary-700"
+                          : "text-slate-500 hover:bg-slate-100 hover:text-slate-800",
                       )}
                     >
-                      {count}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
+                      {tab.label}
+                      {count > 0 && (
+                        <span
+                          className={cn(
+                            "rounded-full px-1.5 py-0.5 text-xs font-bold tabular-nums",
+                            isActive ? "bg-brand text-white" : "bg-slate-100 text-slate-500",
+                          )}
+                        >
+                          {count}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+              <div
+                aria-hidden
+                className="pointer-events-none absolute inset-y-0 right-0 w-8 bg-gradient-to-l from-page to-transparent sm:hidden"
+              />
+            </div>
+            <div className="flex items-center justify-between gap-2 sm:justify-end">
+              <span className="text-[11px] font-medium text-slate-500 sm:hidden">
+                {visibleSorted.length} {visibleSorted.length === 1 ? "pedido" : "pedidos"}
+              </span>
+              <select
+                aria-label="Ordenar pedidos"
+                value={sortOrder}
+                onChange={(e) => setSortOrder(e.target.value as "recent" | "oldest")}
+                className="h-9 shrink-0 rounded-xl border border-slate-200 bg-surface px-2.5 text-xs font-semibold text-slate-700 focus:border-primary-500 focus:outline-none focus:ring-4 focus:ring-primary-500/15"
+              >
+                <option value="recent">Mais recentes</option>
+                <option value="oldest">Mais antigos</option>
+              </select>
+            </div>
           </div>
 
           {/* Área de pedidos */}
-          <div className="mt-5">
+          <div id="orders-list" role="tabpanel" aria-labelledby={`orders-tab-${activeTab}`} className="mt-5">
+            {phase === "loading" && (
+              <div className="space-y-4" aria-busy="true" aria-label="A carregar pedidos">
+                {[0, 1, 2].map((i) => (
+                  <OrderCardSkeleton key={i} />
+                ))}
+              </div>
+            )}
+
             {phase === "error" && (
               <div className="rounded-2xl border border-red-100 bg-red-50/60 p-6 text-center">
                 <div className="mx-auto mb-3 flex size-12 items-center justify-center rounded-2xl bg-surface text-red-600 shadow-card">
@@ -311,6 +390,22 @@ function OrdersView() {
                 </p>
                 <Button onClick={reload} className="mt-4">
                   <RefreshCw className="size-4" aria-hidden />
+                  Tentar novamente
+                </Button>
+              </div>
+            )}
+
+            {phase === "ready" && syncWarning && (
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
+                <p className="flex items-start gap-2">
+                  <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden />
+                  <span>
+                    Não foi possível atualizar os pedidos agora. A mostrar os pedidos
+                    guardados neste dispositivo.
+                  </span>
+                </p>
+                <Button type="button" variant="outline" size="sm" onClick={reload}>
+                  <RefreshCw className="size-3.5" aria-hidden />
                   Tentar novamente
                 </Button>
               </div>
@@ -362,17 +457,27 @@ function OrdersView() {
             {/* Um erro de rede não apaga o que já estava em ecrã: o aviso fica
                 acima e a lista (em cache) continua acessível. */}
             {phase !== "loading" && visible.length > 0 && (
-              <div className="space-y-4">
-                {visible.map((o) => (
-                  <OrderCard
-                    key={o.id}
-                    order={orderOf(o)}
-                    cancelling={cancellingId === o.id}
-                    onCancel={() => void cancel(o)}
-                    onReorder={() => handleReorder(o)}
-                    returnStatus={returnStatuses[o.id] ?? null}
-                    onReturnUpdated={handleReturnUpdated}
-                  />
+              <div className="space-y-6">
+                {groupedOrders.map(([month, list]) => (
+                  <section key={month} aria-label={month}>
+                    <h2 className="mb-2 px-1 text-xs font-bold uppercase tracking-wider text-slate-400">
+                      {month}
+                    </h2>
+                    <div className="space-y-4">
+                      {list.map((o) => (
+                        <OrderCard
+                          key={o.id}
+                          order={orderOf(o)}
+                          cancelling={cancellingId === o.id}
+                          onCancel={() => void cancel(o)}
+                          onReorder={() => handleReorder(o)}
+                          onOrderUpdated={applyOrder}
+                          returnStatus={returnStatuses[o.id] ?? null}
+                          onReturnUpdated={handleReturnUpdated}
+                        />
+                      ))}
+                    </div>
+                  </section>
                 ))}
               </div>
             )}

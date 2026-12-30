@@ -101,6 +101,22 @@ public class Order {
     private String trackingCode;
 
     /**
+     * Momento em que o pedido passou a "Entregue" — base da janela de devolução
+     * (7 dias após a receção, não após a criação do pedido).
+     */
+    @Column(name = "delivered_at")
+    private Instant deliveredAt;
+
+    /** Quantos lembretes de pagamento já foram enviados (máximo 2: dias 5 e 10). */
+    @Column(nullable = false)
+    @Builder.Default
+    private int paymentReminderCount = 0;
+
+    /** Momento do último lembrete de pagamento enviado. */
+    @Column(name = "last_payment_reminder_at")
+    private Instant lastPaymentReminderAt;
+
+    /**
      * URL da página de pagamento do provedor (Debito Pay), devolvida pelo
      * gateway no checkout (cartão). Mobile money não devolve URL: o pedido é
      * enviado diretamente para o telemóvel do cliente.
