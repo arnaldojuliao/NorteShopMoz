@@ -12,7 +12,7 @@ Plataforma de **e-commerce / dropshipping** moderna, totalmente responsiva e oti
 - 🛒 **Carrinho de compras** para visitantes (armazenado em Redis) e clientes registados
 - 👤 **Autenticação** com **Supabase Auth** (registo, login, verificação de email, recuperação de palavra-passe e login social Google/Facebook) ou JWT local em modo legado, com validação no backend por JWKS
 - 📦 **Checkout autenticado** (conta de cliente) com chaves de idempotência
-- 💳 **Pagamentos** em modo `simulated` (sem cobrança real) ou `live` (Debito Pay: M-Pesa, e-Mola, mKesh e cartão, com checkout hospedado e confirmação por webhook)
+- 💳 **Pagamentos** online (M-Pesa, e-Mola, mKesh e cartão): em `simulated` (dev/demo, nunca registado em `prod`) cria uma referência `SIM-…` e deixa o pedido em **Aguarda pagamento**, sem link de pagamento; em `live` usa a **Debito Pay** (só o cartão tem checkout hospedado; mobile money usa o telefone) e confirma por **webhook assinado**
 - 🔁 **Devoluções** com fluxo próprio: pedido do cliente dentro da janela, aprovação da operação e reembolso automático (pagamento online) — falhas de webhook e estornos vão para a fila de reconciliação
 - 🧑‍💼 **Painel admin** completo: pedidos com pastas semanais e tracking, estatísticas por período com export CSV, CRUD de produtos, categorias, cupões, inventário com histórico de stock, avaliações, utilizadores (promover/bloquear) e incidências de pagamento
 - 📧 **Email transacional** via Resend (verificação de conta, notificações) e canal WhatsApp opcional (provedor genérico ou WhatsApp Cloud API oficial da Meta, respeita as preferências do cliente)
@@ -47,7 +47,7 @@ NorteShopMoz/
 ├── docker-compose.prod.yml   # Produção (api + frontend + nginx)
 ├── docker-compose.local-prod.yml
 ├── deploy.sh                 # Deploy em produção
-└── .github/workflows/ci.yml  # Pipeline de CI/CD
+└── .github/workflows/       # CI/CD: ci.yml, backend-ci.yml, frontend-ci.yml
 ```
 
 ## 🚀 Começar (desenvolvimento)
@@ -55,7 +55,7 @@ NorteShopMoz/
 ### Pré-requisitos
 
 - JDK 21+ e Maven (`mvn -v`)
-- Node.js 20+ e npm
+- Node.js `>=22.22.2 <25` (ver `frontend/package.json` `engines`) e npm
 - Docker e Docker Compose
 - Projeto Supabase (PostgreSQL) e base Upstash (Redis) — ver abaixo
 
@@ -119,18 +119,27 @@ As mais importantes:
 |---|---|
 | `DB_URL`, `DB_USER`, `DB_PASSWORD` | Ligação ao PostgreSQL. Em produção: URI do **Supabase** (Session Pooler :5432, `?sslmode=require`); o backend aceita `postgresql://` e converte para JDBC. `DB_USER`/`DB_PASSWORD` só são precisos se a URI não os incluir |
 | `REDIS_HOST`, `REDIS_PORT`, `REDIS_USERNAME`, `REDIS_PASSWORD`, `REDIS_SSL` | Redis. Em produção: **Upstash** (`REDIS_SSL=true`, username `default`). `CACHE_REDIS_*` é opcional; vazio usa a mesma ligação principal |
+| `CACHE_REDIS_HOST`, `CACHE_REDIS_PORT`, `CACHE_REDIS_USERNAME`, `CACHE_REDIS_PASSWORD`, `CACHE_REDIS_DATABASE`, `CACHE_REDIS_SSL` | Cache do catálogo numa 2ª base Redis (opcional; vazio usa a ligação principal; `CACHE_REDIS_DATABASE=0`, TLS por omissão) |
+| `PORT` | Porta HTTP da API (omissão `8080`) |
 | `JWT_SECRET` | Segredo dos tokens (**mín. 32 caracteres**) |
+| `JWT_EXPIRATION`, `JWT_REFRESH_EXPIRATION` | Validade do access token e do refresh token em segundos (omissão `3600` / `2592000` = 1h / 30 dias); tokens só em cookies HttpOnly |
+| `ADMIN_EMAIL`, `ADMIN_PASSWORD` | Conta ADMIN semeada pelo `DataSeeder`. Em dev: `admin@norteshopmoz.com` / `Admin@2026`; em `prod` o arranque recusa a password de desenvolvimento e exige `ADMIN_PASSWORD` com **≥12 caracteres** |
+| `TRUSTED_PROXIES`, `CLIENT_IP_HEADER`, `PROXY_TOKEN` | Confiança no proxy inverso: IPs/CIDR fidedignos, cabeçalho de IP do cliente (`X-Real-IP`/equivalente) e segredo `X-Proxy-Token` (ex.: proxy same-origin do Worker); sem eles o rate limit/lockout usa o peer direto |
+| `RATE_LIMIT_AUTH_MAX`, `RATE_LIMIT_API_MAX`, `RATE_LIMIT_ANON_MAX`, `RATE_LIMIT_SAFE_MAX`, `RATE_LIMIT_DEFAULT_MAX` | Tetos por minuto dos baldes de rate limit (auth 30, API 100, anónimo 600, safe 2000, omissão 60). O balde anónimo é generoso para CGNAT |
+| `LOGIN_MAX_ATTEMPTS_PAIR`, `LOGIN_MAX_ATTEMPTS_EMAIL`, `LOGIN_MAX_ATTEMPTS_IP`, `LOGIN_WINDOW_MINUTES`, `LOGIN_LOCKOUT_MINUTES` | Política de lockout de login (5/15/200 tentativas, janela 15 min, bloqueio 5 min) |
+| `MAIL_THROTTLE_ENABLED`, `MAIL_MAX_PER_ADDRESS`, `MAIL_ADDRESS_WINDOW_MINUTES`, `MAIL_MAX_GLOBAL_PER_HOUR` | Travão dos emails públicos (registo/recuperação/reenvio): 3/hora por endereço, 500/hora global; `MAIL_THROTTLE_ENABLED=false` desliga |
 | `CORS_ALLOWED_ORIGINS` | Origens permitidas (ex.: `https://norteshop.com`). Em dev inclua **as duas** formas do host local (`http://localhost:3000` **e** `http://127.0.0.1:3000`) — ver [Resolução de problemas](#-resolução-de-problemas) |
 | `RESEND_API_KEY`, `RESEND_FROM` | Email transacional. Em produção o `RESEND_FROM` **tem de usar um domínio verificado** no Resend — `…@resend.dev` é o domínio de teste e só entrega ao dono da conta (os clientes não recebem confirmações). O arranque em `prod` avisa se detetar `resend.dev` |
-| `CLOUDINARY_*` | Armazenamento de imagens de produto |
-| `GOOGLE_CLIENT_ID`, `FACEBOOK_APP_ID/SECRET` | Login social (opcional). O `GOOGLE_CLIENT_SECRET` **não** é usado (a validação é por ID token/`tokeninfo`) |
+| `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` | Armazenamento de imagens de produto (fallback local em dev; ver `UPLOAD_DIR`) |
+| `GOOGLE_CLIENT_ID`, `FACEBOOK_APP_ID`, `FACEBOOK_APP_SECRET` | Login social (opcional). O `GOOGLE_CLIENT_SECRET` **não** é usado (a validação é por ID token/`tokeninfo`) |
 | `NEXT_PUBLIC_GOOGLE_CLIENT_ID`, `NEXT_PUBLIC_FACEBOOK_APP_ID` | Login social no browser (**build time**, modo legado). Têm de ser **iguais** a `GOOGLE_CLIENT_ID`/`FACEBOOK_APP_ID`: o backend valida o `aud` do token do Google contra o seu Client ID, por isso um ID diferente (ou um cliente apagado no Google Cloud) faz o login falhar. No modo Supabase Auth o login social é configurado no dashboard do Supabase |
 | `SUPABASE_URL`, `SUPABASE_JWKS_URL`, `SUPABASE_ISSUER`, `SUPABASE_JWT_AUDIENCE` | Backend: validação dos access tokens do Supabase Auth via JWKS. `SUPABASE_URL` vazio desliga a validação Supabase (modo legado). Por omissão JWKS = `<SUPABASE_URL>/auth/v1/.well-known/jwks.json`, issuer = `<SUPABASE_URL>/auth/v1`, audience = `authenticated` |
 | `SUPABASE_SERVICE_ROLE_KEY` | Reservada para operações administrativas futuras no backend. **Nunca** usar no frontend nem em variáveis `NEXT_PUBLIC_*` |
 | `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Frontend (**build time**): ativam o Supabase Auth no browser quando **ambas** estão preenchidas. Vazias = fluxo legado de cookies/JWT local. A anon key é pública; a service role key não |
 | `NEXT_PUBLIC_SITE_URL` / `NEXT_PUBLIC_APP_URL` | Origem pública da loja usada nos `redirectTo` do Supabase (`/auth/callback?next=…`). Sem valor, o browser usa a própria origem |
-| `PAYMENTS_MODE` | `simulated` (omissão) ou `live` — `live` usa a Debito Pay e exige `PAYMENTS_API_KEY`, `PAYMENTS_MERCHANT_ID` e `PAYMENTS_WALLET_CODE`; sem eles a API **não arranca** e, com `simulated`, o arranque em `prod` avisa que a loja **não** cobra online (o checkout esconde M-Pesa/e-Mola/cartão) |
-| `PAYMENTS_API_KEY` / `PAYMENTS_MERCHANT_ID` / `PAYMENTS_WALLET_CODE` | Chave do comerciante (Debito Pay → Settings → API Keys), UUID do merchant e código público de 5 dígitos da carteira (Settings → API) |
+| `PAYMENTS_MODE` | `simulated` (omissão, apenas fora de `prod`) ou `live` — `live` usa a Debito Pay e exige `PAYMENTS_API_KEY`, `PAYMENTS_MERCHANT_ID` e `PAYMENTS_WALLET_CODE`; sem eles a API **não arranca**. Em `prod` o gateway simulado não é registado: com `simulated` o arranque avisa e o checkout mostra os métodos indisponíveis (503) |
+| `PAYMENTS_API_KEY`, `PAYMENTS_MERCHANT_ID`, `PAYMENTS_WALLET_CODE` | Chave do comerciante (Debito Pay → Settings → API Keys), UUID do merchant e código público de 5 dígitos da carteira (Settings → API) |
+| `PAYMENTS_BASE_URL`, `PAYMENTS_TIMEOUT_MS`, `PAYMENTS_MAX_CONCURRENT`, `PAYMENTS_CHARGE_SLOT_TIMEOUT` | Configuração do gateway: raiz da API Debito Pay (omissão `https://api.debitopay.com/functions/v1`), timeout HTTP (15000 ms), cobranças simultâneas (8) e espera por vaga (10 s) |
 | `PAYMENTS_WEBHOOK_SECRET` | Segredo que assina as notificações da Debito Pay (`X-DebitoPay-Signature` + `X-DebitoPay-Timestamp`, HMAC-SHA256 de `timestamp.corpo`). Sem o segredo, o webhook responde 503 e os pedidos ficam presos em "Aguarda pagamento" |
 | `PAYMENTS_WEBHOOK_URL` / `PAYMENTS_RETURN_URL` | URLs públicos da loja (o webhook configura-se no painel da Debito Pay e `return-url` é enviado em cada pagamento para onde o cliente regressa) |
 | `PAYMENT_EXPIRY_MINUTES` | Prazo para pagar pedidos em "Aguarda pagamento" antes de serem cancelados e o stock reposto (omissão: `15840` = 11 dias; `0` desliga). Os lembretes por email saem ao 5.º e 10.º dia (`PAYMENT_REMINDER_FIRST_DAYS`/`PAYMENT_REMINDER_SECOND_DAYS`), no máximo 2 por pedido |
@@ -139,20 +148,24 @@ As mais importantes:
 | `WHATSAPP_PHONE_NUMBER_ID` / `WHATSAPP_API_VERSION` | Modo `cloud`: ID do número (Meta for Developers → WhatsApp → API Setup) e versão do Graph API (omissão `v21.0`). Ambos obrigatórios, exceto a versão |
 | `WHATSAPP_TEMPLATE_NAME` / `WHATSAPP_TEMPLATE_LANGUAGE` | Modo `cloud`: template aprovado para mensagens iniciadas pela empresa (fora da janela de 24h); o corpo deve ter `{{1}}`, que recebe o texto da notificação. Idioma omissão `pt_PT`. Vazio = texto livre |
 | `NEXT_PUBLIC_SUPPORT_EMAIL` / `NEXT_PUBLIC_PRIVACY_EMAIL` | Emails institucionais exibidos no site (caixas humanas Zoho Mail; ver [`ZOHO_MAIL_SETUP.md`](ZOHO_MAIL_SETUP.md)). O Resend continua a ser o canal transacional automático |
+| `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | Web Push (notificações do sistema). Gerar o par com `node scripts/generate-vapid-keys.mjs`; a chave pública é exposta em `GET /api/push/public-key`, a privada nunca sai do backend |
 | `AUDIT_WEBHOOK_URL` | Export opcional dos eventos de auditoria para um SIEM/endpoint próprio (POST JSON assíncrono; falha aberta). Vazio = só log local |
-| `NEXT_PUBLIC_API_BASE_URL` | URL da API consumida pelo browser. Na Cloudflare Workers usar `/` (same-origin; o Worker faz proxy para a API) — ver [Frontend na Cloudflare Workers](#frontend-na-cloudflare-workers-opennext) |
+| `UPLOAD_DIR`, `SPRINGDOC_ENABLED`, `SCHEDULER_POOL_SIZE` | Pasta de uploads local (omissão `./uploads`; em prod usar volume/Cloudinary), liga/desliga Swagger/OpenAPI (em `prod` desligado por omissão) e threads dos agendadores ShedLock (3) |
+| `NEXT_PUBLIC_API_BASE_URL` | URL da API consumida pelo browser (dev `http://localhost:8080`; em produção same-origin/nginx ou `/` na Cloudflare Workers) — ver [Frontend na Cloudflare Workers](#frontend-na-cloudflare-workers-opennext) |
 | `API_PROXY_TARGET` / `API_PROXY_SECRET` | Cloudflare Workers: destino do proxy same-origin (`/api`, `/uploads`) e segredo opcional igual a `PROXY_TOKEN` no backend |
-| `APP_COOKIE_SECURE` | Cookies `Secure` (obrigatório `true` com HTTPS; `false` só enquanto a loja servir HTTP) |
+| `APP_BASE_URL`, `APP_COOKIE_SECURE`, `APP_COOKIE_DOMAIN` | Origem pública da loja, flag `Secure` dos cookies (obrigatório `true` com HTTPS) e domínio opcional dos cookies (vazio = host-only) |
 | `APP_DOMAIN` | Domínio público do TLS. Se não for definido é derivado de `APP_BASE_URL` |
 | `CERTBOT_CERTS`, `CERTBOT_WWW` | Pastas dos certificados e do webroot do certbot (por omissão `./certbot/conf` e `./certbot/www`) |
 | `NGINX_CONF` | Conf do nginx a montar. Por omissão a HTTP (`./nginx/conf.d/norteshopmoz.conf`); com HTTPS o `deploy.sh` gera-a de `nginx/nginx.conf.template` |
 | `SESSION_IDLE_TIMEOUT_MINUTES` | Inatividade máxima de uma sessão, imposta pelo servidor (Redis) |
 | `DB_POOL_SIZE` | Ligações do pool JDBC (omissão **20**; o Hikari usava 10 contra 200 threads do Tomcat — uma base de dados lenta deixava a loja inteira à espera) |
 | `DB_POOL_MIN_IDLE`, `DB_POOL_CONNECTION_TIMEOUT_MS` | Ligações mínimas (5) e espera máxima por uma ligação (10 s) |
-| `REDIS_TIMEOUT` | Timeout de cada comando ao Redis (omissão **1s**); é o custo por chamada enquanto o Redis estiver pendurado |
-| `ORDERS_MAX_PER_CONTACT`, `ORDERS_CONTACT_WINDOW_MINUTES` | Teto de pedidos por contacto (email/telefone) e janela — protege o stock e o email sem punir CGNAT |
+| `REDIS_TIMEOUT`, `REDIS_PROBE_INTERVAL_MS` | Timeout de cada comando ao Redis (omissão **1s**; é o custo por chamada enquanto o Redis estiver pendurado) e intervalo da sonda de conectividade (`REDIS_PROBE_INTERVAL_MS`) |
+| `ORDERS_THROTTLE_ENABLED`, `ORDERS_MAX_PER_CONTACT`, `ORDERS_CONTACT_WINDOW_MINUTES` | Travão do checkout: liga/desliga, teto de pedidos por contacto (email/telefone) e janela — protege o stock e o email sem punir CGNAT |
 | `ORDERS_MAX_GLOBAL_PER_HOUR` | Travão global de anomalia (pedidos criados por hora) |
 | `ORDERS_RETENTION_DAYS` | Expurgo de pedidos terminais mais antigos que N dias (omissão **730**; **0 = desligado**; nunca apaga pedidos em curso) |
+| `GUEST_CART_RETENTION_DAYS`, `GUEST_CART_CLEANUP_ENABLED`, `GUEST_CART_CLEANUP_INITIAL_DELAY_MS`, `GUEST_CART_CLEANUP_INTERVAL_MS`, `GUEST_CART_MAX_COUNT` | Expurgo dos carrinhos de convidado inativos (30 dias; ativo; 10 min/6 h; máximo 50000 carrinhos) |
+| `MAINTENANCE_CLEANUP_ENABLED`, `MAINTENANCE_INITIAL_DELAY_MS`, `MAINTENANCE_INTERVAL_MS`, `MAINTENANCE_IDEMPOTENCY_MAX_KEYS` | Manutenção periódica (sessões/idempotência no Redis e órfãos na BD; 15 min/24 h; teto de chaves de idempotência 2000) |
 | `BACKUP_DIR` | Destino dos dumps (pré-deploy e os do cron) |
 | `BACKUP_S3_BUCKET` / `OFFSITE_BACKUP_CMD` | Destino de backup **off-site** — o `deploy.sh` só avança depois de confirmar uma cópia **fora do VPS** (um dump só no host que pode falhar não é backup). Forçar sem ele (não recomendado): `SKIP_OFFSITE_BACKUP=1` |
 | `GRAFANA_ADMIN_PASSWORD` | Password do Grafana (obrigatória desde que a stack de monitorização fechou as portas) |
@@ -163,14 +176,28 @@ As mais importantes:
 ## 🧪 Testes
 
 ```bash
-# Backend (H2 em memória + Redis local em localhost:6379 nos testes de
-# contexto; Testcontainers/Docker nos testes de integração)
-cd backend && mvn test
+# Backend: JUnit/Spring (H2 em memória + Redis local em localhost:6379 para
+# rate limit/cache/idempotência; FlywayMigrationTest usa Testcontainers/Docker
+# e é ignorado se o Docker não estiver disponível)
+(cd backend && mvn test && mvn -B jacoco:report)   # relatório em backend/target/site/jacoco
 
-# Frontend — unitários e E2E
-cd frontend
-npm run test          # Vitest
-npm run test:e2e      # Playwright
+# Frontend: Vitest (34 ficheiros, 177 testes) e Playwright (6 specs, 30 testes)
+(
+  cd frontend
+  npm ci
+  npm run test
+  npm run test:coverage
+  npm run build          # obrigatório antes do E2E (o Playwright arranca `npm run start`)
+  npm run test:e2e       # precisa do backend em http://localhost:8080 e das contas de teste
+)
+
+# Validação do contrato REST contra uma API a correr (DESTRUTIVO: cria/remove
+# utilizadores, pedidos, cupões, reviews e cancela pedidos — só local/CI efémero)
+API_BASE=http://localhost:8080 node backend/scripts/validate-api.mjs
+# Em local usa as credenciais seed admin@norteshopmoz.com / Admin@2026 (perfil dev);
+# substituir por ADMIN_EMAIL=... ADMIN_PASSWORD=... . Hosts não locais são recusados
+# sem ALLOW_NON_LOCAL=1 (e nesse caso ADMIN_EMAIL/ADMIN_PASSWORD são obrigatórios).
+# Em CI corre no job integration-tests contra PostgreSQL/Redis efémeros.
 
 # Invariantes de produção (config, não código)
 ./scripts/hardening-check.sh
@@ -178,18 +205,22 @@ npm run test:e2e      # Playwright
 
 ## 🔄 CI/CD
 
-O pipeline (`.github/workflows/ci.yml`) corre em cada push/PR para `main`/`develop`:
+Estado atual dos workflows (fonte de verdade: `.github/workflows/*.yml`):
 
-| Job | O que faz |
+- **`.github/workflows/ci.yml`** — push/PR para `main`/`develop`, `workflow_dispatch` e schedule semanal (segunda, 02:00). Jobs: `codeql-analysis` (java/javascript), `secret-scan` (TruffleHog), `backend-test`, `backend-security`, `backend-docker` (push em `main`/`develop`), `frontend-test`, `frontend-security`, `frontend-docker` (push em `main`/`develop`), `docker-compose-validate` (`docker compose config` + `scripts/hardening-check.sh`), `integration-tests` (PostgreSQL 16 + Redis 7 efémeros, API, build Next, Playwright E2E e `validate-api.mjs` com `API_BASE=http://localhost:8080`) e `ci-summary`.
+- **`.github/workflows/backend-ci.yml`** — push/PR para `main` com paths `backend/**` (+ `workflow_dispatch`): `test` (Maven + Redis, JaCoCo, package, SpotBugs) e `security` (OWASP Dependency Check + Trivy em push). Duplica parte do `ci.yml` em `main`.
+- **`.github/workflows/frontend-ci.yml`** — push/PR para `main` com paths `frontend/**` (+ `workflow_dispatch`): `test` (npm ci, lint, Vitest, coverage, build Next) e `security` (npm audit, Snyk opcional, Trivy em push). Duplica parte do `ci.yml` em `main`; E2E/contrato correm apenas no `ci.yml`.
+
+| Job do `ci.yml` | O que faz |
 |---|---|
-| Backend – Test & Build | `mvn test` + package (H2 em memória + Redis efémero do CI) |
-| Frontend – Test & Build | Lint + Vitest + build Next.js |
-| CodeQL (java/javascript) | Análise estática de segurança |
-| Secret Scanning | TruffleHog no histórico completo |
-| Security Scans | Trivy + OWASP Dependency Check → GitHub Security |
-| Validate Docker Compose | Validação dos ficheiros compose + `scripts/hardening-check.sh` |
-| Integration – E2E & API contract | Sobe PostgreSQL + Redis efémeros do CI, a API e o build do Next; corre os **6 specs do Playwright** e o `backend/scripts/validate-api.mjs` contra a API |
-| Build & Push Docker | Publica imagens em `ghcr.io/<owner>/norteshopmoz-{api,frontend}` |
+| Backend – Test & Build | `mvn test` + `jacoco:report` + package (H2 em memória + Redis efémero do CI); SpotBugs é executado em modo report-only |
+| Frontend – Test & Build | Lint + Vitest + coverage + build Next.js |
+| CodeQL (java/javascript) | Análise estática de segurança (SARIF para GitHub Security) |
+| Secret Scanning | TruffleHog no histórico completo (falha com segredos verificados) |
+| Security Scans | Trivy + OWASP Dependency Check + npm audit → relatórios/SARIF. **No estado atual os passos de scan de vulnerabilidades têm `continue-on-error: true` (report-only) e o Trivy só corre em `push`**; não bloqueiam o merge até esses gates serem endurecidos |
+| Validate Docker Compose | `docker compose config` (com valores descartáveis) + `scripts/hardening-check.sh` |
+| Integration – E2E & API contract | Sobe PostgreSQL + Redis efémeros do CI, constrói/arranca a API e o Next; corre Playwright e `backend/scripts/validate-api.mjs` |
+| Build & Push Docker | Publica imagens em `ghcr.io/<owner>/norteshopmoz-{api,frontend}` apenas em push para `main`/`develop` |
 
 ## 🚢 Produção (VPS + Supabase + Upstash)
 
@@ -614,8 +645,8 @@ só existe nas versões recentes) serve de teste rápido de que a versão em exe
 ## 🔐 Notas de segurança
 
 - Nunca faças commit de `.env` / `.env.prod` (já estão no `.gitignore`)
-- Roda segredos periodicamente — ver [`SECRET_ROTATION.md`](SECRET_ROTATION.md)
-- O pipeline bloqueia pushes com segredos detectados (TruffleHog) e vulnerabilidades críticas (Trivy/CodeQL)
+- Roda segredos periodicamente e mantém o estado/permissões atualizados — ver [`SECRET_ROTATION.md`](SECRET_ROTATION.md) (confirmar datas de rotação e `chmod 600 .env.prod` no VPS; o ficheiro é a referência)
+- O CI corre TruffleHog (falha com segredos verificados) e CodeQL/Trivy/OWASP/npm audit (relatórios/SARIF). Os scans de vulnerabilidades estão atualmente em modo **report-only** (`continue-on-error`, ver workflows) — confirmar sempre `.github/workflows/*.yml` antes de assumir que bloqueiam o merge
 - **Autenticação Supabase**: o backend valida os tokens Supabase apenas via
   JWKS (assinatura/`exp`/`iss`/`aud`), mas a `role` e o bloqueio continuam a vir
   de `public.users`; um token Supabase válido de uma conta bloqueada recebe

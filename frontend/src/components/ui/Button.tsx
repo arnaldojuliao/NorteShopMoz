@@ -24,20 +24,20 @@ const variants: Record<Variant, string> = {
   // `bg-brand*` (e não `bg-primary-*`): o azul como superfície tem de manter o
   // tom da marca no tema escuro — os shades `primary-*` clareiam para servir texto.
   primary:
-    "bg-gradient-to-b from-brand to-brand-strong text-white hover:from-brand-strong hover:to-brand-deep active:from-brand-deep active:to-brand-deep shadow-lg shadow-brand/30",
+    "bg-gradient-to-b from-brand to-brand-strong text-white shadow-md shadow-brand/25 hover:from-brand-strong hover:to-brand-deep active:from-brand-deep active:to-brand-deep",
   secondary:
     "bg-primary-50 text-primary-700 hover:bg-primary-100 active:bg-primary-200/70",
   outline:
-    "border border-slate-300 bg-surface text-slate-700 shadow-xs hover:border-primary-400 hover:text-primary-700 active:bg-slate-50",
+    "border border-border-control bg-surface text-slate-800 shadow-xs hover:border-primary-600 hover:text-primary-700 active:bg-slate-50",
   ghost: "text-slate-600 hover:bg-slate-100 hover:text-slate-900",
   danger: "bg-danger text-white shadow-md shadow-danger/25 hover:bg-danger-strong",
   dark: "bg-navy-900 text-white shadow-md shadow-navy-950/30 hover:bg-navy-800",
 };
 
 const sizes: Record<Size, string> = {
-  sm: "h-9 px-3.5 text-sm gap-1.5 rounded-lg",
-  md: "h-11 px-5 text-sm gap-2 rounded-xl",
-  lg: "h-12 px-6 text-base gap-2 rounded-xl",
+  sm: "min-h-11 px-4 text-sm gap-1.5 rounded-xl",
+  md: "min-h-11 px-5 text-sm gap-2 rounded-xl",
+  lg: "min-h-12 px-6 text-base gap-2 rounded-xl",
 };
 
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
@@ -45,9 +45,9 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
   ref,
 ) {
   const classes = cn(
-    "inline-flex select-none items-center justify-center font-semibold transition-all duration-200",
+    "inline-flex cursor-pointer select-none items-center justify-center font-semibold transition-all duration-200",
     "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-600",
-    "disabled:cursor-not-allowed disabled:opacity-60",
+    "disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-60 disabled:shadow-none",
     "active:scale-[0.98]",
     variants[variant],
     sizes[size],
@@ -78,7 +78,13 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
   }
 
   return (
-    <button ref={ref} disabled={disabled || loading} className={classes} {...rest}>
+    <button
+      ref={ref}
+      disabled={disabled || loading}
+      aria-busy={loading || undefined}
+      className={classes}
+      {...rest}
+    >
       {content}
     </button>
   );

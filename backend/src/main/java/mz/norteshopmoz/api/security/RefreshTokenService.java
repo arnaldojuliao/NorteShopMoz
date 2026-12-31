@@ -3,6 +3,9 @@ package mz.norteshopmoz.api.security;
 import mz.norteshopmoz.api.config.AppProperties;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.HexFormat;
 import java.util.List;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
@@ -47,11 +50,11 @@ public class RefreshTokenService {
         this.props = props;
     }
 
-    /** Guarda um refresh token para o utilizador. */
+    /** Guarda um refresh token para o utilizador (apenas o hash SHA-256 no Redis). */
     public void store(String userId, String refreshToken) {
         try {
             String key = KEY_PREFIX + userId;
-            redis.opsForSet().add(key, refreshToken);
+            redis.opsForSet().add(key, tokenDigest(refreshToken));
             redis.expire(key, props.jwt().refreshExpiration());
         } catch (Exception e) {
             log.warn("Não foi possível guardar refresh token do utilizador {}: {}", userId, e.getMessage());
@@ -74,7 +77,7 @@ public class RefreshTokenService {
     public boolean isValid(String userId, String refreshToken) {
         try {
             String key = KEY_PREFIX + userId;
-            Boolean exists = redis.opsForSet().isMember(key, refreshToken);
+            Boolean exists = redis.opsForSet().isMember(key, tokenDigest(refreshToken));
             return Boolean.TRUE.equals(exists);
         } catch (Exception e) {
             log.warn("Redis indisponível ao validar o refresh token de {} — a permitir (fail-open): {}",
@@ -87,7 +90,7 @@ public class RefreshTokenService {
     public void revoke(String userId, String refreshToken) {
         try {
             String key = KEY_PREFIX + userId;
-            redis.opsForSet().remove(key, refreshToken);
+            redis.opsForSet().remove(key, tokenDigest(refreshToken));
         } catch (Exception e) {
             log.warn("Não foi possível revogar refresh token do utilizador {}: {}", userId, e.getMessage());
         }
@@ -107,10 +110,59 @@ public class RefreshTokenService {
     public void rotate(String userId, String oldToken, String newToken) {
         try {
             String key = KEY_PREFIX + userId;
-            redis.execute(ROTATE_SCRIPT, List.of(key), oldToken, newToken,
+            redis.execute(ROTATE_SCRIPT, List.of(key), tokenDigest(oldToken), tokenDigest(newToken),
                     String.valueOf(props.jwt().refreshExpiration().toMillis()));
         } catch (Exception e) {
             log.warn("Não foi possível rotacionar refresh token do utilizador {}: {}", userId, e.getMessage());
         }
     }
+
+    /**
+     * Rotação atómica verificada: só troca se o token antigo ainda pertencer ao
+     * conjunto. Evita que dois refreshes concorrentes com o mesmo token passem
+     * ambos a validação e emitam dois pares.
+     *
+     * @return true se rotacionou (ou se o Redis está indisponível — fail-open);
+     *         false se o token já não era válido
+     */
+    public boolean rotateIfValid(String userId, String oldToken, String newToken) {
+        String key = KEY_PREFIX + userId;
+        long ttl = props.jwt().refreshExpiration().toMillis();
+        try {
+            Long rotated = redis.execute(ROTATE_IF_MEMBER_SCRIPT, List.of(key),
+                    tokenDigest(oldToken), tokenDigest(newToken), String.valueOf(ttl));
+            return rotated == null || rotated == 1L;
+        } catch (Exception e) {
+            log.warn("Redis indisponível ao rotacionar refresh token de {} — a permitir (fail-open): {}",
+                    userId, e.getMessage());
+            return true;
+        }
+    }
+
+    /** Hash SHA-256 do token: o valor em claro nunca fica no Redis. */
+    static String tokenDigest(String token) {
+        if (token == null) {
+            return "";
+        }
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256")
+                    .digest(token.getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(digest);
+        } catch (Exception e) {
+            throw new IllegalStateException("SHA-256 indisponível", e);
+        }
+    }
+
+    private static final String ROTATE_IF_MEMBER_LUA = """
+            if redis.call('SISMEMBER', KEYS[1], ARGV[1]) == 1 then
+                redis.call('SREM', KEYS[1], ARGV[1])
+                redis.call('SADD', KEYS[1], ARGV[2])
+                redis.call('PEXPIRE', KEYS[1], ARGV[3])
+                return 1
+            end
+            return 0
+            """;
+
+    private static final DefaultRedisScript<Long> ROTATE_IF_MEMBER_SCRIPT =
+            new DefaultRedisScript<>(ROTATE_IF_MEMBER_LUA, Long.class);
 }

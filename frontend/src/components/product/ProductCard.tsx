@@ -15,11 +15,11 @@ import { cn } from "@/lib/utils";
 import { getProductLabel, type ProductLabelKind } from "@/lib/productLabel";
 
 const LABEL_TONES: Record<ProductLabelKind, string> = {
-  bestseller: "bg-amber-50 text-red-600 italic tracking-wide",
-  limited: "bg-red-50 text-red-600",
-  discount: "bg-red-50 text-red-600",
-  special: "bg-red-50 text-red-600",
-  new: "bg-emerald-50 text-emerald-700",
+  bestseller: "bg-amber-50 text-red-700 italic tracking-wide",
+  limited: "bg-red-50 text-red-700",
+  discount: "bg-red-50 text-red-700",
+  special: "bg-red-50 text-red-700",
+  new: "bg-emerald-50 text-emerald-800",
   trending: "bg-violet-50 text-violet-700",
 };
 
@@ -69,7 +69,7 @@ export function ProductCard({
   return (
     <article
       className={cn(
-        "group relative flex flex-col overflow-hidden rounded-2xl border border-slate-200/70 bg-surface transition-all duration-300 hover:-translate-y-1 hover:border-slate-300 hover:shadow-card-hover",
+        "group relative flex flex-col overflow-hidden rounded-2xl border border-border bg-surface transition-all duration-300 hover:-translate-y-1 hover:border-border-control hover:shadow-card-hover",
         className,
       )}
     >
@@ -119,7 +119,7 @@ export function ProductCard({
               "line-clamp-2 font-semibold text-slate-900 transition-colors group-hover/title:text-primary-700",
               compact
                 ? "text-xs leading-tight"
-                : "text-xs leading-tight sm:text-[13px] sm:leading-snug",
+                : "text-[13px] leading-snug sm:text-sm sm:leading-snug",
             )}
           >
             {product.name}
@@ -140,12 +140,11 @@ export function ProductCard({
             o texto diminui com a largura do cartão (container query). */}
         <div
           className={cn(
-            "flex min-w-0 items-center gap-1",
+            "flex min-w-0 items-center gap-1 text-xs",
             compact
               ? "flex-wrap gap-y-0.5"
               : "flex-nowrap overflow-hidden whitespace-nowrap",
           )}
-          style={{ fontSize: "clamp(11px, 6.2cqw, 12px)" }}
         >
           <Rating value={product.rating} count={product.ratingCount} size="xxs" className="shrink-0" />
           {label && (
@@ -163,7 +162,7 @@ export function ProductCard({
 
         <div className="mt-auto space-y-1 pt-0 sm:space-y-1.5 sm:pt-0.5">
           <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
-            <span className="font-display text-sm font-bold leading-tight text-slate-900 tabular-nums">
+            <span className="font-display text-[15px] font-extrabold leading-tight text-slate-900 tabular-nums">
               {format(product.price)}
             </span>
             {oldPrice && (
@@ -182,7 +181,7 @@ export function ProductCard({
                 out ? "Produto esgotado" : `Adicionar ${product.name} ao carrinho`
               }
               className={cn(
-                "relative inline-flex h-10 w-full items-center justify-center gap-1 whitespace-nowrap rounded-xl px-2 text-xs font-semibold transition-all duration-200 after:absolute after:inset-x-0 after:-inset-y-0.5 after:content-[''] sm:h-9",
+                "relative inline-flex h-11 w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-2 text-xs font-semibold transition-all duration-200 sm:h-10",
                 "bg-gradient-to-b from-brand to-brand-strong text-white shadow-sm hover:from-brand-strong hover:to-brand-deep active:scale-[0.98]",
                 "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-600",
                 "disabled:cursor-not-allowed disabled:opacity-60",

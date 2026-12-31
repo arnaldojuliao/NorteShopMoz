@@ -6,8 +6,20 @@ para o email transacional automático (verificação de conta, pedidos, avisos).
 Os dois convivem no mesmo domínio desde que os registos DNS não entrem em
 conflito (ver secção “Coexistência com o Resend”).
 
-> O domínio usado nos exemplos é `norteshop.com` (o de `.env.prod`). Se o
-> domínio real for outro, substitui em todo o lado.
+> O domínio público de produção em `.env.prod` é `https://norteshop.com`
+> (`APP_BASE_URL`, `NEXT_PUBLIC_APP_URL`, `CORS_ALLOWED_ORIGINS` inclui também
+> `https://www.norteshop.com`) e as caixas humanas são `@norteshop.com`
+> (`NEXT_PUBLIC_SUPPORT_EMAIL=apoio@norteshop.com`,
+> `NEXT_PUBLIC_PRIVACY_EMAIL=privacidade@norteshop.com`). Se o domínio real for
+> outro, substitui em todo o lado.
+>
+> **Domínios a não confundir:** o fallback de código em
+> `frontend/src/config/site.ts` usa `https://norteshopmoz.com` (canonical) e
+> `NEXT_PUBLIC_SITE_URL`; o `VAPID_SUBJECT` por omissão usa
+> `mailto:suporte@norteshopmoz.com`; a conta ADMIN semeada é
+> `admin@norteshopmoz.com` (domínio diferente das caixas Zoho `@norteshop.com`)
+> — ver a nota final sobre `ADMIN_EMAIL`. O host `norteshopmoz-api.duckdns.org`
+> é apenas o alvo de proxy/API de exemplo, não uma caixa de correio.
 
 ## 1. Criar conta e adicionar o domínio no Zoho
 
@@ -68,19 +80,24 @@ Activa **2FA** e, para clientes de email (Outlook/Thunderbird/telemóvel), cria
 
 ## 5. Configuração no projeto (já aplicada)
 
-O frontend passa a receber os emails de contacto no build (antes ficavam com os
-valores por omissão):
+O frontend recebe os emails de contacto no build a partir do `.env.prod`
+(`NEXT_PUBLIC_SUPPORT_EMAIL=apoio@norteshop.com` e
+`NEXT_PUBLIC_PRIVACY_EMAIL=privacidade@norteshop.com`, domínio `norteshop.com`):
 
 - `frontend/Dockerfile` — ARG/ENV para `NEXT_PUBLIC_SUPPORT_EMAIL` e
   `NEXT_PUBLIC_PRIVACY_EMAIL`.
 - `docker-compose.prod.yml` — passa as duas variáveis ao build e ao contentor.
-- `frontend/src/config/site.ts` — fallback `apoio@norteshop.com` e
+- `frontend/src/config/site.ts` — fallbacks `apoio@norteshop.com` e
   `privacidade@norteshop.com`.
 - `.env.prod` — define:
   ```env
   NEXT_PUBLIC_SUPPORT_EMAIL=apoio@norteshop.com
   NEXT_PUBLIC_PRIVACY_EMAIL=privacidade@norteshop.com
   ```
+
+Para gerir/rotacionar segredos do projeto (Resend, Cloudinary, Supabase,
+Upstash, etc.) segue [`SECRET_ROTATION.md`](SECRET_ROTATION.md) e mantém
+`.env.prod` fora do Git com permissões `600`.
 
 Como são `NEXT_PUBLIC_*` (inlined no bundle), é preciso **reconstruir o
 frontend**:

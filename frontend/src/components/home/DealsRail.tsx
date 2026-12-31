@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Pause, Play } from "lucide-react";
 import { ProductCard } from "@/components/product/ProductCard";
 import type { Product } from "@/lib/types";
 
@@ -41,6 +42,8 @@ export function DealsRail({
   const rotateTimer = useRef<number | undefined>(undefined);
   /** Ordem renderizada: o cartão que saiu de vista passa para o fim. */
   const [order, setOrder] = useState(() => products.map((_, i) => i));
+  /** Pausa explícita do utilizador (WCAG 2.2.2). */
+  const [autoPaused, setAutoPaused] = useState(false);
 
   const pause = useCallback(() => {
     pausedUntil.current = Date.now() + PAUSE_AFTER_TOUCH_MS;
@@ -86,7 +89,7 @@ export function DealsRail({
 
   useEffect(() => {
     const el = rail.current;
-    if (!el) return;
+    if (!el || autoPaused) return;
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
 
     const id = window.setInterval(() => {
@@ -109,7 +112,7 @@ export function DealsRail({
       window.clearInterval(id);
       window.clearTimeout(rotateTimer.current);
     };
-  }, [products.length, rotate, stepOf]);
+  }, [products.length, rotate, stepOf, autoPaused]);
 
   // Deslize manual do utilizador: quando o scroll fica em silêncio, volta a
   // rodar a lista (assim também é infinito ao arrastar).
@@ -130,26 +133,45 @@ export function DealsRail({
   }, [scheduleRotate]);
 
   return (
-    <div
-      ref={rail}
-      onPointerDown={pause}
-      onTouchStart={pause}
-      onWheel={pause}
-      onKeyDown={pause}
-      // Telemóvel/tablet: linha horizontal. Sem snap: com snap o navegador
-      // repuxava a posição assim que a lista roda (micro-salto para trás). A
-      // direita: grelha de 7 colunas, sem scroll e sem animação.
-      className="no-scrollbar -mx-3 flex gap-3 overflow-x-auto px-3 pb-1 sm:mx-0 sm:px-0 lg:grid lg:grid-cols-7 lg:gap-3 lg:overflow-visible lg:pb-0"
-    >
-      {order.map((idx, pos) => (
-        <ProductCard
-          key={products[idx].id}
-          product={products[idx]}
-          eager={eager && pos < 4}
-          compact
-          className="w-40 shrink-0 sm:w-44 lg:w-auto"
-        />
-      ))}
-    </div>
+    <>
+      <div
+        ref={rail}
+        onPointerDown={pause}
+        onTouchStart={pause}
+        onWheel={pause}
+        onKeyDown={pause}
+        // Telemóvel/tablet: linha horizontal. Sem snap: com snap o navegador
+        // repuxava a posição assim que a lista roda (micro-salto para trás). A
+        // direita: grelha de 7 colunas, sem scroll e sem animação.
+        className="no-scrollbar -mx-3 flex gap-3 overflow-x-auto px-3 pb-1 sm:mx-0 sm:px-0 lg:grid lg:grid-cols-7 lg:gap-3 lg:overflow-visible lg:pb-0"
+      >
+        {order.map((idx, pos) => (
+          <ProductCard
+            key={products[idx].id}
+            product={products[idx]}
+            eager={eager && pos < 4}
+            compact
+            className="w-40 shrink-0 sm:w-44 lg:w-auto"
+          />
+        ))}
+      </div>
+      {products.length > 1 && (
+        <div className="mt-1 flex justify-end lg:hidden">
+          <button
+            type="button"
+            onClick={() => setAutoPaused((value) => !value)}
+            aria-pressed={autoPaused}
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-lg px-2 text-xs font-semibold text-slate-600 transition hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-600"
+          >
+            {autoPaused ? (
+              <Play className="size-3.5" aria-hidden />
+            ) : (
+              <Pause className="size-3.5" aria-hidden />
+            )}
+            {autoPaused ? "Retomar deslize" : "Pausar deslize"}
+          </button>
+        </div>
+      )}
+    </>
   );
 }

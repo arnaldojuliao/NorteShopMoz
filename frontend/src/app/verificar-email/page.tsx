@@ -58,7 +58,10 @@ function VerifyEmailContent() {
     expiresLabel,
     codeExpired,
     startValidity,
-  } = useEmailVerificationCode({ notifyOnSuccess: false });
+  } = useEmailVerificationCode({
+    notifyOnSuccess: false,
+    active: Boolean(user && user.emailVerified !== true && state.status === "error"),
+  });
   const canUseCode = Boolean(user && user.emailVerified !== true);
 
   const goToLogin = () => {

@@ -100,6 +100,42 @@ public class SessionIdleService {
         }
     }
 
+    /**
+     * Idle timeout para sessões emitidas fora do login local (ex.: Supabase):
+     * a sessão não tem chave criada no backend, pelo que a primeira utilização
+     * dentro da janela a partir de {@code issuedAtMillis} a inicializa; a partir
+     * daí o comportamento é o mesmo de {@link #isActiveAndTouch(String)}.
+     *
+     * <p>Um token cuja emissão já é mais antiga que a janela de inatividade e
+     * sem chave ativa é recusado (não revive sessão ociosa).</p>
+     */
+    public boolean isActiveAndTouchOrStart(String sessionId, long issuedAtMillis) {
+        if (isBlank(sessionId)) {
+            return false;
+        }
+        if (!circuitBreaker.tryAcquire("idle:" + sessionId)) {
+            return true;
+        }
+        try {
+            if (redis.opsForValue().getAndExpire(key(sessionId), window) != null) {
+                circuitBreaker.markSuccess();
+                return true;
+            }
+            long now = System.currentTimeMillis();
+            if (issuedAtMillis <= 0 || now - issuedAtMillis > window.toMillis()) {
+                circuitBreaker.markSuccess();
+                return false;
+            }
+            Boolean started = redis.opsForValue().setIfAbsent(key(sessionId),
+                    Long.toString(now), window);
+            circuitBreaker.markSuccess();
+            return Boolean.TRUE.equals(started);
+        } catch (Exception e) {
+            logFailure(sessionId, e);
+            return true;
+        }
+    }
+
     /** Apenas verifica (sem renovar) — usado no refresh, que depois chama {@link #touch}. */
     public boolean isExpired(String sessionId) {
         if (isBlank(sessionId)) {

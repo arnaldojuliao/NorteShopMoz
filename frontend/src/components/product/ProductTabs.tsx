@@ -72,7 +72,7 @@ function StarPicker({ value, onChange }: { value: number; onChange: (v: number) 
           onMouseEnter={() => setHover(n)}
           onMouseLeave={() => setHover(0)}
           onClick={() => onChange(n)}
-          className="rounded p-0.5 transition active:scale-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-600"
+          className="flex size-11 items-center justify-center rounded-full transition active:scale-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-600"
         >
           <Star
             className={cn(
@@ -203,7 +203,7 @@ export function ProductTabs({ product }: { product: Product }) {
       : 0;
 
   return (
-    <div id="produto-info" className="mt-12 scroll-mt-24">
+    <div id="produto-info" className="mt-12">
       <div className="relative">
         <div
           className="no-scrollbar flex snap-x gap-1 overflow-x-auto border-b border-slate-200"

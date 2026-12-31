@@ -4,18 +4,12 @@
 #   ALERT_WEBHOOK_URL='https://…' docker compose --env-file .env.prod \
 #     -f monitoring/docker-compose.monitoring.yml --profile alerting up -d
 #
-# SEGURANÇA: esta stack corre num VPS com portas na internet. Por isso todas as
-# portas ficam ligadas a 127.0.0.1 (acesso por túnel SSH), o Grafana exige
-# password (sem valor por omissão) e o Prometheus não tem admin API nem
-# lifecycle. Não reponha bindings 0.0.0.0 sem pôr autenticação à frente.
-#
-# Os exporters PostgreSQL/Redis usam DB_URL/REDIS_* do .env.prod (Supabase e
-# Upstash, fora deste compose). Passe `--env-file .env.prod` ao `docker compose`;
-# nunca deixe credenciais no ficheiro. Prometheus continua a recolher a API e os
-# exporters publicados em 127.0.0.1 (via host.docker.internal no Linux).
+# SEGURANÇA: todas as portas ficam ligadas a 127.0.0.1 (acesso por túnel SSH),
+# o Grafana exige password, o Prometheus não tem admin API nem lifecycle.
+# O Prometheus/blackbox entram na rede externa nsm-prod-network para alcançar a
+# API por nome de serviço (api:8080); os exporters são contactados pelo nome do
+# serviço dentro de ns-monitoring.
 
-# Limite de logs (ver a nota longa em docker-compose.prod.yml): um contentor de
-# monitorização saudável também pode encher o disco do servidor sem isto.
 x-logging: &default-logging
   driver: json-file
   options:
@@ -24,9 +18,6 @@ x-logging: &default-logging
 
 services:
   # ── Alertmanager ───────────────────────────────────────────────────────────
-  # Perfil opcional (`--profile alerting`): sem ALERT_WEBHOOK_URL o contentor não
-  # arranca, e quem só quer os dashboards não deve ficar bloqueado. Com o perfil
-  # ligado, as regras de alerta passam a avisar alguém (ver alertmanager/).
   alertmanager:
     image: prom/alertmanager:v0.27.0
     container_name: ns-alertmanager
@@ -37,19 +28,7 @@ services:
       - ./alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
       - alertmanager_data:/alertmanager
     environment:
-      # Obrigatório para AVISAR alguém: qualquer webhook serve (Slack, Discord,
-      # ntfy.sh, endpoint próprio) — ver alertmanager.yml.
-      #
-      # Nota: aqui usa-se `${ALERT_WEBHOOK_URL:-}` (vazio) e não `${…:?}`. O
-      # `${…:?}` aborta o `docker compose config`/`up` de TODO o ficheiro, mesmo
-      # com o perfil inativo — quem só quer dashboards deixaria de conseguir subir
-      # a monitorização. A obrigatoriedade é imposta pelo guarda abaixo, que só
-      # corre quando alguém ativa o perfil `alerting`.
       - ALERT_WEBHOOK_URL=${ALERT_WEBHOOK_URL:-}
-    # Guarda de arranque: com o perfil `alerting` ativo e sem destino, o processo
-    # termina com uma mensagem clara em vez de subir e deixar as notificações a
-    # falhar em silêncio (uma stack de alertas sem destino dá a falsa sensação de
-    # estar a monitorizar).
     entrypoint:
       - /bin/sh
       - -c
@@ -67,6 +46,13 @@ services:
     networks:
       - ns-monitoring
     logging: *default-logging
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+          cpus: "0.25"
     healthcheck:
       test: ["CMD", "wget", "-q", "--spider", "http://localhost:9093/-/healthy"]
       interval: 30s
@@ -74,52 +60,51 @@ services:
       retries: 3
 
   # ── Blackbox exporter (sondas do lado de fora) ──────────────────────────────
-  # Necessário para vigiar o /actuator/health/readiness: o scrape normal lê
-  # /actuator/prometheus, que NÃO expõe a saúde do Redis/base de dados. É a única
-  # forma de alertar sobre "a API está de pé mas vende sem as proteções".
   blackbox-exporter:
     image: prom/blackbox-exporter:v0.25.0
     container_name: ns-blackbox-exporter
     ports:
       - "127.0.0.1:9115:9115"
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
     restart: unless-stopped
     logging: *default-logging
     networks:
       - ns-monitoring
+      - nsm-prod-network
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+          cpus: "0.25"
 
   prometheus:
     image: prom/prometheus:v2.54.0
     container_name: ns-prometheus
     ports:
-      # Só loopback: o Prometheus não precisa de ser público. Para o consultar do
-      # exterior, use um túnel SSH (`ssh -L 9090:localhost:9090 vps`).
       - "127.0.0.1:9090:9090"
     volumes:
       - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
-      # Regras de alerta (ver rules/nsm-alerts.yml): sem elas o Prometheus recolhe
-      # métricas mas ninguém é avisado de nada.
       - ./prometheus/rules:/etc/prometheus/rules:ro
+      - ./prometheus/targets:/etc/prometheus/targets:ro
       - prometheus_data:/prometheus
-    # `host.docker.internal` NÃO existe em Linux sem isto (só é automático no
-    # Docker Desktop). Sem este mapeamento, TODOS os alvos que apontam para o host
-    # (a API na 8080, os exporters, o cadvisor) falham a resolução e o Prometheus
-    # ficava com o `up` a 0 — parecia "a API em baixo" sem nada em baixo.
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
     command:
       - '--config.file=/etc/prometheus/prometheus.yml'
       - '--storage.tsdb.path=/prometheus'
       - '--storage.tsdb.retention.time=30d'
-      # SEM --web.enable-admin-api nem --web.enable-lifecycle: a admin API do
-      # Prometheus apaga séries históricas e o /-/quit desliga o servidor, e
-      # nenhum dos dois pede autenticação. Com a porta exposta, era possível a
-      # qualquer pessoa na rede desligar a monitorização ou destruir o histórico.
+      - '--storage.tsdb.retention.size=5GB'
     restart: unless-stopped
     networks:
       - ns-monitoring
+      - nsm-prod-network
     logging: *default-logging
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+          cpus: "0.5"
     healthcheck:
       test: ["CMD", "wget", "-q", "--spider", "http://localhost:9090/-/healthy"]
       interval: 30s
@@ -130,15 +115,10 @@ services:
     image: grafana/grafana:11.0.0
     container_name: ns-grafana
     ports:
-      # Só loopback (antes 0.0.0.0: a interface do Grafana ficava exposta e a
-      # password por omissão era conhecida).
       - "127.0.0.1:3001:3000"
     environment:
       - GF_SECURITY_ADMIN_USER=admin
-      # Sem valor por omissão: `${VAR:?}` falha o arranque se faltar, em vez de
-      # subir com admin/admin123 acessível.
       - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD:?GRAFANA_ADMIN_PASSWORD em falta — defina uma password forte antes de subir a stack de monitorização}
-      - GF_INSTALL_PLUGINS=grafana-piechart-panel
       - GF_USERS_ALLOW_SIGN_UP=false
       - GF_AUTH_ANONYMOUS_ENABLED=false
     volumes:
@@ -149,8 +129,16 @@ services:
     logging: *default-logging
     networks:
       - ns-monitoring
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+          cpus: "0.25"
     depends_on:
-      - prometheus
+      prometheus:
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "wget", "-q", "--spider", "http://localhost:3000/api/health"]
       interval: 30s
@@ -161,20 +149,29 @@ services:
     image: prom/node-exporter:v1.8.1
     container_name: ns-node-exporter
     ports:
-      # Só loopback: expõe todo o /proc e /sys do host (fingerprinting do servidor).
       - "127.0.0.1:9100:9100"
     volumes:
       - /proc:/host/proc:ro
       - /sys:/host/sys:ro
       - /:/rootfs:ro
+      - ${BACKUP_METRICS_DIR:-/var/lib/node_exporter/textfile_collector}:/host/textfile:ro
     command:
       - '--path.procfs=/host/proc'
       - '--path.sysfs=/host/sys'
+      - '--path.rootfs=/rootfs'
       - '--collector.filesystem.mount-points-exclude=^/(sys|proc|dev|host|etc)($$|/)'
+      - '--collector.textfile.directory=/host/textfile'
     restart: unless-stopped
     logging: *default-logging
     networks:
       - ns-monitoring
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+          cpus: "0.25"
 
   postgres-exporter:
     image: prometheuscommunity/postgres-exporter:v0.15.0
@@ -182,24 +179,25 @@ services:
     ports:
       - "127.0.0.1:9187:9187"
     environment:
-      # Supabase: DATA_SOURCE_NAME aceita a connection string postgresql:// do
-      # painel (Session Pooler :5432, ?sslmode=require). Passe --env-file .env.prod
-      # ao `docker compose` para o interpolation usar o .env.prod.
-      DATA_SOURCE_NAME: "${DB_URL:?DB_URL em falta — use --env-file .env.prod}"
-      # Se DB_USER/DB_PASSWORD forem definidos separadamente no .env.prod, a URI
-      # já os inclui por omissão; não são necessários aqui.
+      # DSN postgresql:// de um utilizador de leitura/monitorização. Por omissão
+      # usa DB_URL (URI do Session Pooler do Supabase); MONITORING_DB_URL permite
+      # override quando DB_URL é JDBC ou tem credenciais separadas.
+      DATA_SOURCE_NAME: "${MONITORING_DB_URL:-${DB_URL:?DB_URL em falta — use --env-file .env.prod}}"
       PG_EXPORTER_DISABLE_DEFAULT_METRICS: "false"
       PG_EXPORTER_EXTEND_QUERY_PATH: "/etc/postgres-exporter/queries.yaml"
     volumes:
       - ./postgres-exporter/queries.yaml:/etc/postgres-exporter/queries.yaml:ro
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
     restart: unless-stopped
     logging: *default-logging
     networks:
       - ns-monitoring
-    depends_on:
-      - prometheus
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+          cpus: "0.25"
 
   redis-exporter:
     image: oliver006/redis_exporter:v1.61.0
@@ -207,21 +205,20 @@ services:
     ports:
       - "127.0.0.1:9121:9121"
     environment:
-      # Upstash Redis com TLS (rediss://). User/password vão em variáveis
-      # próprias para não partir a URI se a password tiver caracteres especiais.
       REDIS_ADDR: "rediss://${REDIS_HOST:?REDIS_HOST em falta — use --env-file .env.prod}:${REDIS_PORT:-6379}"
       REDIS_USER: "${REDIS_USERNAME:-default}"
       REDIS_PASSWORD: "${REDIS_PASSWORD:?REDIS_PASSWORD em falta — use --env-file .env.prod}"
-    # Ver a nota em prometheus: sem isto o nome não resolve em Linux e o exporter
-    # fica sempre em baixo (falso "Redis indisponível").
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
     restart: unless-stopped
     logging: *default-logging
     networks:
       - ns-monitoring
-    depends_on:
-      - prometheus
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+          cpus: "0.25"
 
   cadvisor:
     image: gcr.io/cadvisor/cadvisor:v0.49.1
@@ -234,12 +231,15 @@ services:
       - /sys:/sys:ro
       - /var/lib/docker/:/var/lib/docker:ro
       - /dev/disk/:/dev/disk:ro
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
     restart: unless-stopped
     logging: *default-logging
     networks:
       - ns-monitoring
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+          cpus: "0.25"
 
 volumes:
   prometheus_data:
@@ -249,3 +249,9 @@ volumes:
 networks:
   ns-monitoring:
     driver: bridge
+    driver_opts:
+      # Mesmo motivo do compose de produção: path MTU < 1300 na VPS.
+      com.docker.network.driver.mtu: "1200"
+  nsm-prod-network:
+    external: true
+    name: nsm-prod-network

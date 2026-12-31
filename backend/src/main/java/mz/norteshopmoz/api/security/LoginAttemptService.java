@@ -8,6 +8,8 @@ import org.springframework.stereotype.Service;
 
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import org.springframework.beans.factory.annotation.Value;
 
@@ -81,6 +83,8 @@ public class LoginAttemptService {
     private final int windowMinutes;
 
     private final StringRedisTemplate redis;
+    /** Fallback local quando o Redis falha (mesmos limiares; por instância). */
+    private final Map<String, LocalAttempt> localAttempts = new ConcurrentHashMap<>();
 
     public LoginAttemptService(
             StringRedisTemplate redis,
@@ -105,8 +109,8 @@ public class LoginAttemptService {
                     || Boolean.TRUE.equals(redis.hasKey(KEY_PREFIX_LOCK_EMAIL + normalized))
                     || Boolean.TRUE.equals(redis.hasKey(KEY_PREFIX_LOCK_IP + ip));
         } catch (Exception e) {
-            log.warn("Verificação de bloqueio indisponível: {}", e.getMessage());
-            return false; // Falha aberta
+            log.warn("ALERTA verificação de bloqueio indisponível — fallback local: {}", e.getMessage());
+            return localBlocked(ip, normalize(email));
         }
     }
 
@@ -125,12 +129,12 @@ public class LoginAttemptService {
             if (blockPair) {
                 redis.opsForValue().set(lockPairKey(ip, normalized), "1", Duration.ofMinutes(lockoutMinutes));
                 log.warn("Login bloqueado por {} min para o par IP+email ({} / {}) após {} tentativas",
-                        lockoutMinutes, ip, normalized, pairCount);
+                        lockoutMinutes, ip, maskedEmail(normalized), pairCount);
             }
             if (blockEmail) {
                 redis.opsForValue().set(KEY_PREFIX_LOCK_EMAIL + normalized, "1", Duration.ofMinutes(lockoutMinutes));
                 log.warn("Login bloqueado por {} min para o email {} após {} tentativas (vários IPs)",
-                        lockoutMinutes, normalized, emailCount);
+                        lockoutMinutes, maskedEmail(normalized), emailCount);
             }
             if (blockIp) {
                 redis.opsForValue().set(KEY_PREFIX_LOCK_IP + ip, "1", Duration.ofMinutes(lockoutMinutes));
@@ -140,8 +144,8 @@ public class LoginAttemptService {
 
             return blockPair || blockEmail || blockIp;
         } catch (Exception e) {
-            log.warn("Registo de tentativa falhada indisponível: {}", e.getMessage());
-            return false; // Falha aberta
+            log.warn("ALERTA registo de tentativa falhada indisponível — fallback local: {}", e.getMessage());
+            return localRecordFailure(ip, normalize(email));
         }
     }
 
@@ -158,7 +162,8 @@ public class LoginAttemptService {
             redis.delete(KEY_PREFIX_PAIR + ip + ":" + normalized);
             redis.delete(KEY_PREFIX_EMAIL + normalized);
         } catch (Exception e) {
-            log.warn("Limpeza de contadores indisponível: {}", e.getMessage());
+            log.warn("Limpeza de contadores indisponível — fallback local: {}", e.getMessage());
+            clearLocal(normalize(email), ip);
         }
     }
 
@@ -169,7 +174,9 @@ public class LoginAttemptService {
             int used = raw != null ? Integer.parseInt(raw) : 0;
             return Math.max(0, maxAttemptsPair - used);
         } catch (Exception e) {
-            return maxAttemptsPair; // Falha aberta
+            LocalAttempt a = localAttempts.get(KEY_PREFIX_PAIR + ip + ":" + normalize(email));
+            int used = a == null ? 0 : a.count;
+            return Math.max(0, maxAttemptsPair - used);
         }
     }
 
@@ -182,7 +189,7 @@ public class LoginAttemptService {
             long ipTtl = ttlSeconds(KEY_PREFIX_LOCK_IP + ip);
             return Math.max(pair, Math.max(emailTtl, ipTtl));
         } catch (Exception e) {
-            return 0;
+            return localLockoutRemaining(normalize(email), ip);
         }
     }
 
@@ -205,6 +212,87 @@ public class LoginAttemptService {
     }
 
     private static String normalize(String email) {
-        return email == null ? "" : email.toLowerCase();
+        return email == null ? "" : email.trim().toLowerCase(java.util.Locale.ROOT);
+    }
+
+    private static String maskedEmail(String email) {
+        if (email == null || !email.contains("@")) {
+            return "***";
+        }
+        String[] parts = email.split("@", 2);
+        String local = parts[0];
+        return (local.length() <= 1 ? "***" : local.charAt(0) + "***") + "@" + parts[1];
+    }
+
+    // ── Fallback local (Redis indisponível) ──────────────────────────────
+    private static final class LocalAttempt {
+        long windowStart;
+        long lockedUntil;
+        int count;
+    }
+
+    private synchronized boolean localRecordFailure(String ip, String email) {
+        long now = System.currentTimeMillis();
+        if (localAttempts.size() > 50_000) {
+            localAttempts.clear();
+        }
+        String pairKey = KEY_PREFIX_PAIR + ip + ":" + email;
+        String emailKey = KEY_PREFIX_EMAIL + email;
+        String ipKey = KEY_PREFIX_IP + ip;
+        long windowMs = windowMinutes * 60_000L;
+        long lockMs = lockoutMinutes * 60_000L;
+        boolean pair = bump(pairKey, now, windowMs) >= maxAttemptsPair;
+        boolean emailB = bump(emailKey, now, windowMs) >= maxAttemptsEmail;
+        boolean ipB = bump(ipKey, now, windowMs) >= maxAttemptsIp;
+        if (pair) localAttempts.get(pairKey).lockedUntil = now + lockMs;
+        if (emailB) localAttempts.get(emailKey).lockedUntil = now + lockMs;
+        if (ipB) localAttempts.get(ipKey).lockedUntil = now + lockMs;
+        return pair || emailB || ipB;
+    }
+
+    private int bump(String key, long now, long windowMs) {
+        LocalAttempt a = localAttempts.computeIfAbsent(key, k -> new LocalAttempt());
+        if (a.windowStart == 0 || now - a.windowStart >= windowMs) {
+            a.windowStart = now;
+            a.count = 0;
+        }
+        a.count++;
+        return a.count;
+    }
+
+    private boolean localBlocked(String ip, String email) {
+        long now = System.currentTimeMillis();
+        return locked(localAttempts.get(KEY_PREFIX_PAIR + ip + ":" + email), now)
+                || locked(localAttempts.get(KEY_PREFIX_LOCK_PAIR + ip + ":" + email), now)
+                || locked(localAttempts.get(KEY_PREFIX_EMAIL + email), now)
+                || locked(localAttempts.get(KEY_PREFIX_LOCK_EMAIL + email), now)
+                || locked(localAttempts.get(KEY_PREFIX_IP + ip), now)
+                || locked(localAttempts.get(KEY_PREFIX_LOCK_IP + ip), now);
+    }
+
+    private long localLockoutRemaining(String email, String ip) {
+        long now = System.currentTimeMillis();
+        long max = 0;
+        for (String key : List.of(KEY_PREFIX_PAIR + ip + ":" + email,
+                KEY_PREFIX_LOCK_PAIR + ip + ":" + email,
+                KEY_PREFIX_EMAIL + email, KEY_PREFIX_LOCK_EMAIL + email,
+                KEY_PREFIX_IP + ip, KEY_PREFIX_LOCK_IP + ip)) {
+            LocalAttempt a = localAttempts.get(key);
+            if (a != null && a.lockedUntil > now) {
+                max = Math.max(max, (a.lockedUntil - now) / 1000);
+            }
+        }
+        return max;
+    }
+
+    private static boolean locked(LocalAttempt a, long now) {
+        return a != null && a.lockedUntil > now;
+    }
+
+    private void clearLocal(String email, String ip) {
+        localAttempts.remove(KEY_PREFIX_PAIR + ip + ":" + email);
+        localAttempts.remove(KEY_PREFIX_EMAIL + email);
+        localAttempts.remove(KEY_PREFIX_LOCK_PAIR + ip + ":" + email);
+        localAttempts.remove(KEY_PREFIX_LOCK_EMAIL + email);
     }
 }

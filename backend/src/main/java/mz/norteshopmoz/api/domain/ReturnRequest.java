@@ -58,6 +58,10 @@ public class ReturnRequest {
     @Column(name = "refund_amount", precision = 12, scale = 2)
     private BigDecimal refundAmount;
 
+    /** Optimistic lock para decisões de reembolso concorrentes. */
+    @jakarta.persistence.Version
+    private long version;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     @Builder.Default
     private Instant createdAt = Instant.now();

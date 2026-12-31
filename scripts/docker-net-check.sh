@@ -104,6 +104,53 @@ attached_alias() {
         "$cid" 2>/dev/null
 }
 
+# IP estático (ipv4_address) declarado para um serviço no compose, se existir.
+static_ip_for_service() {
+    local svc="$1" ip=""
+    if command -v python3 >/dev/null 2>&1; then
+        ip="$(python3 - "$COMPOSE_FILE" "$svc" <<'PY' 2>/dev/null || true
+import sys
+path, svc = sys.argv[1], sys.argv[2]
+try:
+    import yaml
+    data = yaml.safe_load(open(path, encoding="utf-8")) or {}
+    nets = (data.get("services", {}).get(svc, {}) or {}).get("networks", {})
+    if isinstance(nets, dict):
+        for cfg in nets.values():
+            if isinstance(cfg, dict) and cfg.get("ipv4_address"):
+                print(cfg["ipv4_address"])
+                break
+except Exception:
+    pass
+PY
+)"
+        if [[ -z "$ip" ]]; then
+            ip="$(docker compose -f "$COMPOSE_FILE" config --format json 2>/dev/null \
+                | python3 -c 'import json,sys; s=json.load(sys.stdin).get("services",{}).get(sys.argv[1],{}); print(next((v.get("ipv4_address","") for v in s.get("networks",{}).values() if isinstance(v,dict) and v.get("ipv4_address")), ""))' "$svc" 2>/dev/null || true)"
+        fi
+    fi
+    printf '%s' "$ip"
+}
+
+connect_with_alias() {
+    local cid="$1" net="$2" svc="$3"
+    local static_ip
+    static_ip="$(static_ip_for_service "$svc")"
+    local -a args=(--alias "$svc")
+    [[ -n "$static_ip" ]] && args+=(--ip "$static_ip")
+    if docker network connect "${args[@]}" "$net" "$cid" >/dev/null 2>&1; then
+        if [[ -n "$static_ip" ]]; then
+            local actual_ip
+            actual_ip="$(docker inspect -f "{{if index .NetworkSettings.Networks \"$net\"}}{{(index .NetworkSettings.Networks \"$net\").IPAddress}}{{end}}" "$cid" 2>/dev/null || true)"
+            if [[ "$actual_ip" != "$static_ip" ]]; then
+                return 1
+            fi
+        fi
+        return 0
+    fi
+    return 1
+}
+
 # =============================================================================
 # 1) Preflight: alguma porta do compose está ocupada por outro processo?
 # =============================================================================
@@ -193,14 +240,14 @@ for line in "${containers[@]}"; do
     if [[ "$networks" == "{}" || "$networks" == "null" || -z "$networks" ]]; then
         bad "sem endpoint de rede (o nome '$svc' não se resolve para os vizinhos)"
         if (( FIX )); then
-            if docker network connect --alias "$svc" "$net" "$cid" >/dev/null 2>&1; then
-                ok "reconectado a '$net' com o alias '$svc'"
+            if connect_with_alias "$cid" "$net" "$svc"; then
+                ok "reconectado a '$net' com o alias '$svc' e IP estático preservado (se definido no compose)"
                 FIXED=$((FIXED + 1))
             else
-                bad "falha ao reconectar: o contentor pode precisar de recriação (--force-recreate)"
+                bad "falha ao reconectar com IP estático/alias preservados: recrie o contentor (docker compose -f $COMPOSE_FILE up -d --no-deps --force-recreate $svc)"
             fi
         else
-            info "corrija com:  $0 --fix   (ou docker network connect --alias $svc $net $cname)"
+            info "corrija com:  $0 --fix   (ou docker compose -f $COMPOSE_FILE up -d --no-deps --force-recreate $svc)"
         fi
     elif [[ "$attached" != "sim" ]]; then
         # Ligado a outra rede (cabeçalho diferente do esperado) — só avisa.
@@ -213,14 +260,14 @@ for line in "${containers[@]}"; do
             bad "ligado a '$net' SEM o alias '$svc' (aliases: ${aliases:-nenhum}): o nome não resolve para os vizinhos"
             if (( FIX )); then
                 if docker network disconnect "$net" "$cid" >/dev/null 2>&1 \
-                        && docker network connect --alias "$svc" "$net" "$cid" >/dev/null 2>&1; then
-                    ok "reconectado com o alias '$svc'"
+                        && connect_with_alias "$cid" "$net" "$svc"; then
+                    ok "reconectado com o alias '$svc' e IP estático preservado"
                     FIXED=$((FIXED + 1))
                 else
-                    bad "falha ao reconectar: recrie o contentor (--force-recreate)"
+                    bad "falha ao reconectar: recrie o contentor (docker compose -f $COMPOSE_FILE up -d --no-deps --force-recreate $svc)"
                 fi
             else
-                info "corrija com:  $0 --fix"
+                info "corrija com:  $0 --fix   (ou recrie o contentor para preservar IP estático)"
             fi
         fi
     fi

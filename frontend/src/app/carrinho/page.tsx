@@ -22,14 +22,14 @@ export default function CartPage() {
   // Limite de entrega grátis do servidor (fallback local enquanto não carrega).
   const { data: shipping } = useAsyncData(getShippingConfig, []);
   const FREE_SHIPPING_THRESHOLD = shipping?.freeShippingThreshold ?? LOCAL_FREE_SHIPPING_THRESHOLD;
-  // Estimativa de envio: taxa da província predefinida (a primeira do checkout).
-  const defaultFee = shipping?.provinces[0]?.fee ?? 150;
 
-  // Sem artigos não há entrega a estimar: aplicar a taxa da província a um
-  // subtotal de 0 MT mostrava «TOTAL 120 MT» num carrinho vazio.
-  const shippingCost =
-    items.length === 0 || subtotal >= FREE_SHIPPING_THRESHOLD ? 0 : defaultFee;
+  // A taxa de entrega depende da província escolhida no checkout. Não mostrar
+  // a taxa da primeira província como se fosse a final (enganava quem está em
+  // Nampula, Cabo Delgado, Niassa, etc.). Aqui só se sabe se é grátis.
   const isEmpty = items.length === 0;
+  const freeShipping = subtotal >= FREE_SHIPPING_THRESHOLD;
+  const shippingCost = freeShipping ? 0 : null;
+  const total = subtotal + (shippingCost ?? 0);
 
   const handleRemove = (productId: string, variant?: string) => {
     setRemoving(productId + (variant ?? ""));
@@ -126,15 +126,16 @@ export default function CartPage() {
                       )}
                     </div>
                     <button
+                      type="button"
                       onClick={() => handleRemove(item.productId, item.variant)}
-                      className="h-9 w-9 rounded-lg p-1.5 text-slate-400 transition hover:bg-red-50 hover:text-red-600"
+                      className="-mr-1 flex size-11 shrink-0 items-center justify-center rounded-xl text-slate-500 transition hover:bg-red-50 hover:text-red-700"
                       aria-label={`Remover ${item.name}`}
                     >
-                      <Trash2 className="size-4" />
+                      <Trash2 className="size-5" />
                     </button>
                   </div>
 
-<div className="mt-auto flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3 pt-2">
+                  <div className="mt-auto flex flex-col gap-3 pt-2 sm:flex-row sm:items-end sm:justify-between">
                       <QuantityPicker
                         size="md"
                         value={item.qty}
@@ -158,8 +159,13 @@ export default function CartPage() {
 
           {!isEmpty && (
             <button
-              onClick={clear}
-              className="mt-1 inline-flex h-10 items-center px-2 text-sm font-medium text-slate-400 underline-offset-2 transition hover:text-red-600 hover:underline"
+              type="button"
+              onClick={() => {
+                if (window.confirm("Esvaziar o carrinho? Esta ação remove todos os artigos.")) {
+                  clear();
+                }
+              }}
+              className="mt-1 inline-flex min-h-11 items-center rounded-lg px-2 text-sm font-medium text-slate-500 underline-offset-2 transition hover:text-red-700 hover:underline"
             >
               Esvaziar carrinho
             </button>
@@ -177,22 +183,35 @@ export default function CartPage() {
             {!isEmpty && (
               <div className="flex justify-between">
                 <dt className="flex items-center gap-1.5 text-slate-500">
-                  <Truck className="size-4 text-primary-500" /> Entrega
+                  <Truck className="size-4 text-primary-600" /> Entrega
                 </dt>
-                <dd className={cn("font-semibold", shippingCost === 0 ? "text-emerald-700" : "text-slate-800")}>
-                  {shippingCost === 0 ? "Grátis" : format(shippingCost)}
+                <dd className={cn("font-semibold", shippingCost === 0 ? "text-emerald-700" : "text-slate-700")}>
+                  {shippingCost === 0 ? "Grátis" : "A calcular"}
                 </dd>
               </div>
             )}
-            {!isEmpty && shippingCost > 0 && (
-              <p className="text-xs text-slate-400">
-                Entrega grátis em compras acima de {format(FREE_SHIPPING_THRESHOLD)}.
+            {!isEmpty && shippingCost === null && (
+              <p className="text-xs leading-relaxed text-slate-500">
+                A entrega é calculada no checkout conforme a província.
+                {subtotal < FREE_SHIPPING_THRESHOLD && (
+                  <> Faltam {format(FREE_SHIPPING_THRESHOLD - subtotal)} para envio grátis.</>
+                )}
               </p>
             )}
-            <div className="flex justify-between border-t border-slate-100 pt-3">
-              <dt className="font-bold text-slate-900">TOTAL</dt>
+            {!isEmpty && shippingCost === 0 && (
+              <p className="text-xs leading-relaxed text-emerald-700">
+                Este pedido tem entrega grátis.
+              </p>
+            )}
+            <div className="flex justify-between border-t border-slate-200 pt-3">
+              <dt className="font-bold text-slate-900">
+                TOTAL
+                {shippingCost === null && (
+                  <span className="block text-xs font-normal text-slate-500">antes da entrega</span>
+                )}
+              </dt>
               <dd className="font-display text-xl font-extrabold text-slate-900 tabular-nums">
-                {format(subtotal + shippingCost)}
+                {format(total)}
               </dd>
             </div>
           </dl>
@@ -204,11 +223,11 @@ export default function CartPage() {
             className="mt-5"
             disabled={isEmpty}
           >
-            Finalizar compra <ArrowRight className="size-4" />
+            Finalizar compra <ArrowRight className="size-4" aria-hidden />
           </Button>
-          <p className="mt-3 text-center text-xs text-slate-500">
-            Pague com M-Pesa, e-Mola ou cartão · em todo Moçambique · sem conta
-            obrigatória
+          <p className="mt-3 text-center text-xs leading-relaxed text-slate-500">
+            Pague com M-Pesa, e-Mola, mKesh ou cartão em todo Moçambique. Para
+            pagar, entre ou crie a sua conta no checkout.
           </p>
         </aside>
       </div>

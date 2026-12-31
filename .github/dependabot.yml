@@ -1,8 +1,8 @@
 # Dependabot — atualizações de dependências semanais.
 #
-# O projeto já corre OWASP dependency-check, Trivy e npm audit no CI, mas todos
-# eles só REPORTAM: uma dependência com CVE conhecida ficava a falhar o build
-# semana após semana até alguém reparar. O Dependabot abre o PR com a correção.
+# O CI corre OWASP dependency-check, Trivy (fs + imagem final), npm audit e
+# SpotBugs como gates bloqueantes. O Dependabot abre PRs com atualizações para
+# reduzir o tempo de exposição a CVEs.
 #
 # Regras comuns a todos os ecossistemas:
 #  - semanal, num dia fixo, para não haver uma avalanche de PRs por dia;
@@ -49,6 +49,36 @@ updates:
 
   - package-ecosystem: docker
     directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "chore(deps)"
+
+  - package-ecosystem: docker
+    directory: /backend
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "chore(deps)"
+
+  - package-ecosystem: docker
+    directory: /frontend
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "chore(deps)"
+
+  - package-ecosystem: docker
+    directory: /monitoring
     schedule:
       interval: weekly
       day: monday

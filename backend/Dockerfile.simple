@@ -1,5 +1,12 @@
+# Dockerfile SIMPLES (local/legado) — usa o jar já compilado e corre como
+# utilizador não-root. Preferir backend/Dockerfile em produção.
 FROM eclipse-temurin:21-jre
 WORKDIR /app
-COPY target/norteshopmoz-api-0.0.1-SNAPSHOT.jar app.jar
+RUN groupadd --gid 1001 spring \
+    && useradd --uid 1001 --gid spring --home-dir /app --shell /usr/sbin/nologin spring \
+    && mkdir -p /app/uploads \
+    && chown -R spring:spring /app
+COPY --chown=spring:spring target/norteshopmoz-api-*.jar app.jar
+USER spring
 EXPOSE 8080
 ENTRYPOINT ["java", "-jar", "app.jar"]

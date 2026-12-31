@@ -1,5 +1,6 @@
 import type { Order, OrderStatus } from "@/lib/types";
-import { apiDelete, apiGet, apiPost, apiPatch, ApiError } from "@/lib/api";
+import { adminOrdersExportUrl } from "@/lib/admin";
+import { apiDelete, apiDownload, apiGet, apiPost, apiPatch, ApiError } from "@/lib/api";
 
 /**
  * Camada de pedidos — liga o checkout e a página de conta ao backend
@@ -223,22 +224,46 @@ export async function fetchOrderStatus(id: string, email?: string | null): Promi
   }
 }
 
+export type OrderTrackingResult =
+  | { kind: "ok"; order: Order }
+  | { kind: "not-found" }
+  | { kind: "error"; status: number | null; message: string };
+
 /**
- * Pedido para a página pública de acompanhamento (link do email).
- * Com sessão ativa (cookie HttpOnly), o backend associa à conta;
- * sem sessão, o lookup por ID + email cobre pedidos sem conta (legado).
+ * Pedido para a página pública de acompanhamento (link do email), distinguindo
+ * "não existe" (404) de erro de rede/API (que deve mostrar retry).
+ * Com sessão ativa (cookie HttpOnly ou Bearer Supabase), o backend associa à
+ * conta; sem sessão, o lookup por ID + email cobre pedidos sem conta (legado).
  */
-export async function fetchOrderTracking(id: string, email?: string | null): Promise<Order | null> {
+export async function fetchOrderTrackingResult(
+  id: string,
+  email?: string | null,
+): Promise<OrderTrackingResult> {
   try {
     const { data } = await apiGet<{ data: Order }>(
       `/api/orders/${encodeURIComponent(id)}${contactQuery(email)}`,
       0,
       true,
     );
-    return data;
-  } catch {
-    return null;
+    return { kind: "ok", order: data };
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 404) return { kind: "not-found" };
+    const status = err instanceof ApiError ? err.status : null;
+    return {
+      kind: "error",
+      status,
+      message:
+        err instanceof ApiError
+          ? err.message
+          : "Não foi possível consultar o pedido. Verifique a ligação e tente novamente.",
+    };
   }
+}
+
+/** Compatibilidade: devolve o pedido ou null (sem distinguir erro de 404). */
+export async function fetchOrderTracking(id: string, email?: string | null): Promise<Order | null> {
+  const result = await fetchOrderTrackingResult(id, email);
+  return result.kind === "ok" ? result.order : null;
 }
 
 /**
@@ -430,4 +455,29 @@ export function saveLocalOrder(order: Order, userId?: string): Order[] {
   const next = [order, ...existing];
   window.localStorage.setItem(getOrdersKey(userId), JSON.stringify(next));
   return next;
+}
+
+/**
+ * Descarrega o CSV de pedidos com a sessão atual (Bearer Supabase ou cookies
+ * HttpOnly + CSRF no modo legado). Um <a href> simples não envia o Bearer em
+ * modo Supabase e recebia 401; por isso o ficheiro é obtido via apiDownload.
+ */
+export async function downloadAdminOrdersExport(
+  from: string,
+  to: string,
+  status?: OrderStatus | "",
+): Promise<void> {
+  const blob = await apiDownload(adminOrdersExportUrl(from, to, status));
+  const url = URL.createObjectURL(blob);
+  try {
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `pedidos_${from}_${to}${status ? `_${status}` : ""}.csv`;
+    link.style.display = "none";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  } finally {
+    URL.revokeObjectURL(url);
+  }
 }

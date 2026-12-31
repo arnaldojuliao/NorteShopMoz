@@ -468,12 +468,12 @@ public class EmailService {
             log.info("Email não enviado — destinatário em falta (assunto: {})", subject);
             return;
         }
+        String masked = maskEmail(to);
         if (isBlank(apiKey)) {
-            log.info("Email '{}' não enviado para {} — RESEND_API_KEY não configurada (dev). Abrir: {}",
-                    subject, to, devHint);
+            log.info("Email '{}' não enviado — RESEND_API_KEY não configurada (dev).", subject);
             return;
         }
-        log.info("A enviar email '{}' para {}…", subject, to);
+        log.info("A enviar email '{}' para {}…", subject, masked);
         try {
             String response = restClient.post()
                     .uri("")
@@ -486,10 +486,20 @@ public class EmailService {
                             "html", html))
                     .retrieve()
                     .body(String.class);
-            log.info("Email '{}' enviado para {} → {}", subject, to, response);
+            log.info("Email '{}' enviado para {} → {}", subject, masked, response);
         } catch (Exception e) {
-            log.warn("Falha ao enviar email '{}' para {}: {}", subject, to, e.getMessage());
+            log.warn("Falha ao enviar email '{}' para {}: {}", subject, masked, e.getMessage());
         }
+    }
+
+    private static String maskEmail(String email) {
+        if (email == null || !email.contains("@")) {
+            return "***";
+        }
+        String[] parts = email.split("@", 2);
+        String local = parts[0];
+        String shown = local.length() <= 1 ? "***" : local.charAt(0) + "***";
+        return shown + "@" + parts[1];
     }
 
     private static String header() {

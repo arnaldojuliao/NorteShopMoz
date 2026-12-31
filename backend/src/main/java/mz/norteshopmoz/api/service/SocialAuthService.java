@@ -64,8 +64,12 @@ public class SocialAuthService {
         }
         Map<?, ?> payload;
         try {
-            String url = GOOGLE_TOKENINFO_URL + "?id_token=" + encode(idToken);
-            payload = restClient.get().uri(url).retrieve().body(Map.class);
+            // POST (form) para não colocar o ID token em query strings/logs de proxy.
+            payload = restClient.post()
+                    .uri(GOOGLE_TOKENINFO_URL)
+                    .contentType(org.springframework.http.MediaType.APPLICATION_FORM_URLENCODED)
+                    .body("id_token=" + encode(idToken))
+                    .retrieve().body(Map.class);
         } catch (Exception e) {
             throw ApiException.unauthorized("Não foi possível validar o login com o Google");
         }
@@ -75,6 +79,21 @@ public class SocialAuthService {
         // O tokeninfo devolve `aud` = client ID para o qual o token foi emitido.
         if (!clientId.equals(payload.get("aud"))) {
             throw ApiException.unauthorized("Token do Google inválido para esta aplicação");
+        }
+        Object iss = payload.get("iss");
+        if (iss != null && !"accounts.google.com".equals(String.valueOf(iss))
+                && !"https://accounts.google.com".equals(String.valueOf(iss))) {
+            throw ApiException.unauthorized("Emissor do Google inválido");
+        }
+        Object exp = payload.get("exp");
+        if (exp != null) {
+            try {
+                if (Long.parseLong(String.valueOf(exp)) * 1000L < System.currentTimeMillis()) {
+                    throw ApiException.unauthorized("Token do Google expirado");
+                }
+            } catch (NumberFormatException e) {
+                throw ApiException.unauthorized("Token do Google inválido");
+            }
         }
         if (!"true".equals(String.valueOf(payload.get("email_verified")))) {
             throw ApiException.unauthorized("O email da conta Google não está verificado");

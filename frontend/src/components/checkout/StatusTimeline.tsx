@@ -64,7 +64,7 @@ export function StatusTimeline({ current }: { current: OrderStatus }) {
                 className={cn(
                   "flex size-9 items-center justify-center rounded-full border-2 transition",
                   reached(i)
-                    ? "border-emerald-500 bg-emerald-500 text-white"
+                    ? "border-success bg-success text-white"
                     : "border-slate-200 bg-surface text-slate-400",
                   active && "ring-4 ring-emerald-500/20",
                 )}
@@ -89,7 +89,7 @@ export function StatusTimeline({ current }: { current: OrderStatus }) {
               <span
                 className={cn(
                   "mx-1 mb-5 h-0.5 w-6 sm:w-10",
-                  reached(i) ? "bg-emerald-500" : "bg-slate-200",
+                  reached(i) ? "bg-success" : "bg-slate-200",
                 )}
                 aria-hidden
               />

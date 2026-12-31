@@ -18,14 +18,17 @@ otimizada para conversão, feita para clientes de **Moçambique**.
 
 ## Começar
 
+Pré-requisitos: **Node.js `>=22.22.2 <25`** (ver `engines` em `package.json`) e npm. O backend Spring Boot tem de estar em `http://localhost:8080` (ou definir `NEXT_PUBLIC_API_BASE_URL`).
+
 ```bash
-npm install
+npm ci
 npm run dev        # http://localhost:3000
 npm run build      # build de produção (SSG para produtos/categorias)
 npm run start      # servidor de produção
 npm run lint       # ESLint
-npm test           # Vitest (unitários em src/lib/*.test.ts)
-npm run test:e2e   # Playwright (precisa do backend a correr — ver "Testes")
+npm test           # Vitest (testes colocados em src/**/*.test.ts(x))
+npm run test:coverage
+npm run test:e2e   # Playwright (precisa de build prévio + backend a correr — ver "Testes")
 
 # Cloudflare Workers (OpenNext) — ver secção própria abaixo
 npm run cf:build   # build para Workers (.open-next/)
@@ -42,25 +45,22 @@ npm run cf:deploy  # build + deploy para a Cloudflare
 - **Páginas internas**: produto (galeria, variantes, tabs com avaliações
   submetidas por clientes, JSON-LD), categoria (filtros + ordenação), pesquisa,
   carrinho, checkout com os métodos de pagamento online moçambicanos (M-Pesa,
-  e-Mola, mKesh e cartão Visa/Mastercard — checkout hospedado da Debito Pay;
-  `simulated` em dev),
+  e-Mola, mKesh e cartão Visa/Mastercard; em `live` o cartão usa o checkout
+  hospedado da Debito Pay e mobile money confirma no telemóvel/webhook; em
+  `simulated` de dev cria referência `SIM-…` sem link, pedido fica em "Aguarda
+  pagamento"),
   área de conta (perfil, pedidos, favoritos, endereços sincronizados, estado dos
   pedidos) e autenticação real (Supabase Auth ou JWT local em modo legado).
 - **Design system**: `Button`, `Input`, `Badge`, `Rating`, `Price`,
   `ProductCard`, `Carousel`, `Modal`, `Dropdown`, `Skeleton`, `Breadcrumbs`,
   etc. — todos em `src/components`.
-- **Preloader de entrada**: `DeliveryLoader` (SVG + CSS, sem vídeo) — um camião
-  de contentor atravessa o ecrã a transportar a logomarca (no painel do
-  contentor) até ao destino. A estrada **é** a barra de progresso, com o
-  contador de percentagem por baixo; ao chegar ao fim, camião e estrada saem de
-  cena e entra um círculo grande com o visto e "Entrega concluída!", seguido de
-  fade-out para a loja. Duas durações: viagem completa na primeira visita do dia
-  e versão curta (~1s) nas seguintes (validade de ~20h em `localStorage`), nunca
-  com `prefers-reduced-motion`; pode ser saltado com um clique, desligado com
-  `<DeliveryLoader enabled={false} />` e ajustado com `NEXT_PUBLIC_PRELOADER_MS`.
-  A decisão é tomada antes da primeira pintura (script `/preloader-init.js`,
-  como o `theme-init.js`), pelo que não há flash de conteúdo nem erro de
-  hidratação.
+- **Preloader de entrada (não ativo de momento)**: existem
+  `src/components/ui/DeliveryLoader.tsx` e `/public/preloader-init.js` (camião
+  SVG/CSS, modos `full`/`short`, sentinela `nsm:preloader`, `skip` em
+  `prefers-reduced-motion`/testes E2E, `<DeliveryLoader enabled={false} />` e
+  `NEXT_PUBLIC_PRELOADER_MS`), mas **não estão montados no `layout.tsx`/página
+  atual** — o site não mostra preloader hoje. Ao ligar o componente/script,
+  atualizar esta documentação e os testes E2E.
 - **Performance**: SSG, `next/image` (AVIF/WebP, responsive), lazy loading,
   skeleton loading, zero bibliotecas pesadas, animações CSS leves.
 - **SEO**: metadata dinâmica, Open Graph, sitemap, robots, manifest,
@@ -89,8 +89,8 @@ de acesso. Desde a fase 2, cada método do `repo` é **async e API-first**:
 **Configuração:**
 
 ```bash
-# .env.local (padrão: http://localhost:8081)
-NEXT_PUBLIC_API_BASE_URL=http://localhost:8081
+# .env.local (padrão: http://localhost:8080 — porta da API)
+NEXT_PUBLIC_API_BASE_URL=http://localhost:8080
 # Origem pública usada nos redirectTo do Supabase (sem valor usa a origem do browser)
 NEXT_PUBLIC_SITE_URL=http://localhost:3000
 
@@ -99,6 +99,8 @@ NEXT_PUBLIC_SITE_URL=http://localhost:3000
 NEXT_PUBLIC_SUPABASE_URL=
 NEXT_PUBLIC_SUPABASE_ANON_KEY=
 ```
+
+No servidor (SSR/route handlers) o cliente usa `API_INTERNAL_BASE_URL=http://api:8080` quando definido no Docker; na Cloudflare Workers usa `API_PROXY_TARGET`/same-origin. Segredos e rotação: ver [`../SECRET_ROTATION.md`](../SECRET_ROTATION.md); caixas de email institucionais: [`../ZOHO_MAIL_SETUP.md`](../ZOHO_MAIL_SETUP.md).
 
 > A configuração completa do Supabase Auth (URL Configuration, templates de
 > email com `{{ .Token }}`, OAuth e JWKS) está no
@@ -118,16 +120,21 @@ legados exigem prova de contacto). Rotas proxy same-origin:
 (admin — encaminha o `Authorization`; só avança na timeline, 400 ao recuar) e
 `GET /api/admin/orders` (lista admin de todos os pedidos, com filtro `?status=`).
 
-**Pagamentos online (M-Pesa, e-Mola, mKesh, cartão)** — ativos no checkout. Com o
-gateway real (Debito Pay, `PAYMENTS_MODE=live`) o servidor cria o pagamento e, no
-cartão, devolve `checkoutUrl` — o checkout **redireciona** o cliente para a página
-de pagamento do provedor, que recolhe os dados do cartão. Mobile money usa o
-telefone de contacto do endereço para a Debito Pay enviar o pedido de pagamento ao
-telemóvel. O pedido entra em **“Aguarda pagamento”** e só passa a “Pagamento
-confirmado” quando o webhook assinado do provedor chega. Em modo `simulated`
-(dev) a cobrança é imediata, com referência gerada localmente, e não há
-redirecionamento — `GET /api/payments/methods` expõe `hostedCheckout` para o
-checkout escolher entre os dois fluxos.
+**Pagamentos online (M-Pesa, e-Mola, mKesh, cartão)** — ativos no checkout
+(quando `GET /api/payments/methods` devolve métodos disponíveis). Com o gateway
+real (Debito Pay, `PAYMENTS_MODE=live`), o servidor cria o pagamento pendente;
+**só o cartão** usa checkout hospedado e devolve `checkoutUrl` — o checkout
+**redireciona** o cliente para a página do provedor, que recolhe os dados do
+cartão. Mobile money (M-Pesa/e-Mola/mKesh) usa o telefone de contacto do
+endereço para a Debito Pay enviar o pedido de pagamento ao telemóvel (sem
+redirecionamento). Em ambos os casos o pedido entra em **“Aguarda pagamento”** e
+só passa a “Pagamento confirmado” quando chega o webhook assinado do provedor.
+Em modo `simulated` (dev/demo; **não é registado no perfil `prod`**) o servidor
+cria uma referência local `SIM-…` sem cobrança e **sem link de pagamento**; o
+pedido fica igualmente em “Aguarda pagamento” (não há confirmação imediata).
+`GET /api/payments/methods` expõe `methods`, `onlinePaymentsAvailable` e
+`hostedCheckout`; em produção com `simulated` não há gateway e os métodos
+respondem 503/ficam ocultos.
 
 **Painel de administração** — `frontend/src/app/admin/page.tsx` (`/admin`):
 login com conta ADMIN (em modo legado os tokens vivem em cookies HttpOnly — o
@@ -202,18 +209,30 @@ página de acompanhamento (`/pedido/{id}`) e na área de conta
 pedido. O estado terminal `Cancelado` aparece na timeline com aviso próprio e
 já não avança para os passos seguintes.
 
-**Testes** — `npm test` corre Vitest (**123 testes** em `src/**/*.test.ts(x)`:
-format, utils, currency, env, shipping, api, repo, orders, payments, Supabase
-Auth, Bearer Supabase no cliente API, componentes, incluindo o fallback
-API↔local). `npm run test:e2e` corre o **Playwright**
-(6 specs em `tests/e2e`): checkout, cupões, cancelamento, admin, autenticação e
-pesquisa (`explore`) — precisa do **backend a correr** (o `global-setup` espera por ele e
-cria as contas de teste) e de um `npm run build` prévio. Em CI corre no job
-*Integration – E2E & API contract*, com Postgres e Redis próprios. O contrato
-REST é ainda validado de ponta a ponta pelo `backend/scripts/validate-api.mjs`
-(**115 verificações** — catálogo, auth, pedidos, pagamentos, avaliações,
-moderação, cupões, cancelamento, newsletter e endereços) contra a API a correr
-em `http://localhost:8081` (ver README do backend).
+**Testes** — `npm test` corre Vitest (**34 ficheiros, 177 testes** em
+`src/**/*.test.ts(x)`; ambiente `node` por omissão e jsdom explícito nos testes
+de componente): format, utils, currency, env, shipping, api, repo, orders,
+payments, Supabase Auth, Bearer Supabase no cliente API, componentes,
+incluindo o fallback API↔local. `npm run test:coverage` gera o relatório em
+`coverage/`. `npm run test:e2e` corre o **Playwright** (**6 specs, 30 testes**
+em `tests/e2e`): checkout, cupões, cancelamento, admin, autenticação e pesquisa
+(`explore`) — precisa do **backend a correr** (o `global-setup` espera por ele e
+cria as contas de teste) e de um `npm run build` prévio (o `webServer` arranca
+`npm run start`). Em CI corre no job *Integration – E2E & API contract* do
+`.github/workflows/ci.yml`, com PostgreSQL e Redis efémeros; o
+`.github/workflows/frontend-ci.yml` corre lint/Vitest/coverage/build (sem E2E)
+em pushes/PRs para `main` com alterações em `frontend/**`.
+
+O contrato REST é ainda validado de ponta a ponta pelo
+`backend/scripts/validate-api.mjs` (**115 verificações** — catálogo, auth,
+pedidos, pagamentos, avaliações/moderação, favoritos, carrinho, cupões,
+cancelamento, newsletter, endereços e admin) contra a API a correr em
+`http://localhost:8080` (default do script; ver README do backend). **É
+destrutivo** (cria utilizadores/pedidos/cupões e cancela pedidos): usar só
+contra API/BD local ou efémera; hosts não locais são recusados sem
+`ALLOW_NON_LOCAL=1` e, nesse caso, exigem `ADMIN_EMAIL`/`ADMIN_PASSWORD` (em
+local o default é a conta seed `admin@norteshopmoz.com` / `Admin@2026`, perfil
+dev).
 
 <a id="cloudflare-workers"></a>
 ## ☁️ Deploy na Cloudflare Workers (OpenNext)

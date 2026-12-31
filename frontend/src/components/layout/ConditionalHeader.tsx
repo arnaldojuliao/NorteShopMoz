@@ -52,7 +52,7 @@ function CheckoutHeader() {
             type="button"
             onClick={() => router.back()}
             aria-label="Voltar"
-            className="flex size-10 shrink-0 items-center justify-center rounded-full text-white transition hover:bg-white/15 active:scale-95"
+            className="flex size-11 shrink-0 items-center justify-center rounded-full text-white transition hover:bg-white/15 active:scale-95"
           >
             <ChevronLeft className="size-7" strokeWidth={3} aria-hidden />
           </button>
@@ -73,7 +73,7 @@ function CheckoutHeader() {
           <button
             type="button"
             onClick={() => router.back()}
-            className="rounded-xl border border-slate-200 px-3.5 py-2 text-sm font-semibold text-slate-600 transition hover:border-primary-400 hover:text-primary-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-600"
+            className="min-h-11 rounded-xl border border-border-control px-3.5 text-sm font-semibold text-slate-700 transition hover:border-primary-600 hover:text-primary-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-600"
           >
             Voltar
           </button>
@@ -96,7 +96,7 @@ function CartHeader() {
           type="button"
           onClick={() => router.back()}
           aria-label="Voltar"
-          className="flex size-10 shrink-0 items-center justify-center rounded-full text-white transition hover:bg-white/15 active:scale-95"
+          className="flex size-11 shrink-0 items-center justify-center rounded-full text-white transition hover:bg-white/15 active:scale-95"
         >
           <ChevronLeft className="size-7" strokeWidth={3} aria-hidden />
         </button>
@@ -119,7 +119,7 @@ function PedidosHeader() {
           type="button"
           onClick={() => router.back()}
           aria-label="Voltar"
-          className="flex size-10 shrink-0 items-center justify-center rounded-full text-white transition hover:bg-white/15 active:scale-95"
+          className="flex size-11 shrink-0 items-center justify-center rounded-full text-white transition hover:bg-white/15 active:scale-95"
         >
           <ChevronLeft className="size-7" strokeWidth={3} aria-hidden />
         </button>
@@ -143,7 +143,7 @@ function PedidoDetalheHeader() {
           type="button"
           onClick={() => router.back()}
           aria-label="Voltar"
-          className="flex size-10 shrink-0 items-center justify-center rounded-full text-white transition hover:bg-white/15 active:scale-95"
+          className="flex size-11 shrink-0 items-center justify-center rounded-full text-white transition hover:bg-white/15 active:scale-95"
         >
           <ChevronLeft className="size-7" strokeWidth={3} aria-hidden />
         </button>

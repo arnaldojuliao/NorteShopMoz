@@ -17,17 +17,18 @@
 #
 # === BACKUP DIÁRIO ===
 # Backup completo diário às 02:30 (baixo tráfego), retenção 30 dias.
-# O backup também falha se a cópia off-site (BACKUP_S3_BUCKET ou
-# OFFSITE_BACKUP_CMD no .env.prod) não for confirmada.
+# O backup inclui DB + uploads + offsite e usa lock interno (flock); falha se a
+# cópia off-site (BACKUP_S3_BUCKET ou OFFSITE_BACKUP_CMD no .env.prod) não for
+# confirmada. Preferir o instalador: sudo ./scripts/install-backup-cron.sh
 30 2 * * * root '/caminho/real/do/projeto/scripts/backup.sh' full 30 >> /var/log/norteshop-backup.log 2>&1
 
 # === VERIFICAÇÃO DE INTEGRIDADE DIÁRIA ===
-# O dump mais recente existe, abre (gunzip -t) e tem conteúdo (>= 1 KB).
+# O dump mais recente existe, é recente (<26h), abre (gunzip -t) e tem conteúdo.
 0 4 * * * root '/caminho/real/do/projeto/scripts/backup.sh' --verify-only >> /var/log/norteshop-verify.log 2>&1
 
 # === LIMPEZA SEMANAL ===
 # Remove dumps com mais de 30 dias (a retenção principal é feita no backup.sh).
-0 3 * * 0 root find '/backups/norteshop' -name '*.sql.gz' -type f -mtime +30 -delete >> /var/log/norteshop-cleanup.log 2>&1
+0 3 * * 0 root find '/backups/norteshop' -maxdepth 1 -type f -name '*.sql.gz' -mtime +30 -delete >> /var/log/norteshop-cleanup.log 2>&1
 
 # === RELATÓRIO DE ESTADO (opcional) ===
 # Estado dos dumps, off-site e conectividade ao Supabase.

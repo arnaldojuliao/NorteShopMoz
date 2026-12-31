@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { MapPin, PackageSearch, RefreshCw, Truck, XCircle } from "lucide-react";
-import { cancelOrder, fetchOrderTracking, retryOrderPayment } from "@/lib/orders";
+import { cancelOrder, fetchOrderTrackingResult, retryOrderPayment } from "@/lib/orders";
 import { ApiError } from "@/lib/api";
 import type { Order } from "@/lib/types";
 import { formatDate } from "@/lib/format";
@@ -21,6 +21,8 @@ export function OrderTracking({ id, email }: { id: string; email?: string }) {
   const { notify } = useToast();
   const [order, setOrder] = useState<Order | null>(null);
   const [loading, setLoading] = useState(true);
+  const [notFound, setNotFound] = useState(false);
+  const [loadError, setLoadError] = useState("");
   const [tick, setTick] = useState(0);
   const [cancelling, setCancelling] = useState(false);
   const [retrying, setRetrying] = useState(false);
@@ -32,24 +34,55 @@ export function OrderTracking({ id, email }: { id: string; email?: string }) {
 
   useEffect(() => {
     let alive = true;
-    // O `loading` só arranca como true (primeira carga); nas atualizações manuais
-    // o estado anterior mantém-se visível até chegar o novo (sem flicker).
-    fetchOrderTracking(id, email).then((o) => {
+    // O `loading` só arranca como true (primeira carga); nas atualizações
+    // manuais mantém-se o pedido anterior visível até chegar o novo.
+    void fetchOrderTrackingResult(id, email).then((result) => {
       if (!alive) return;
-      setOrder(o);
+      if (result.kind === "ok") {
+        setOrder(result.order);
+        setNotFound(false);
+        setLoadError("");
+      } else if (result.kind === "not-found") {
+        setOrder(null);
+        setNotFound(true);
+        setLoadError("");
+      } else {
+        setLoadError(result.message);
+        if (!order) setNotFound(false);
+      }
       setLoading(false);
     });
     return () => {
       alive = false;
     };
+    // `order` não entra nas deps: só serve para decidir se mantém conteúdo antigo.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id, email, tick]);
 
   // Enquanto o pedido espera pagamento, atualiza sozinho para refletir a
-  // confirmação do gateway e o link do provedor sem recarregar a página.
+  // confirmação do gateway e o link do provedor. Pausa com a página oculta e
+  // reduz a frequência após os primeiros minutos para não consumir rede/bateria.
   useEffect(() => {
     if (!order || order.status !== "Aguarda pagamento") return;
-    const id = window.setInterval(() => setTick((t) => t + 1), 5_000);
-    return () => window.clearInterval(id);
+    let cancelled = false;
+    let timer: number | undefined;
+    let attempts = 0;
+    const schedule = () => {
+      const delay = attempts < 12 ? 5_000 : attempts < 30 ? 10_000 : 20_000;
+      timer = window.setTimeout(() => {
+        if (cancelled) return;
+        if (document.visibilityState === "visible") {
+          attempts += 1;
+          setTick((t) => t + 1);
+        }
+        schedule();
+      }, delay);
+    };
+    schedule();
+    return () => {
+      cancelled = true;
+      if (timer) window.clearTimeout(timer);
+    };
   }, [order]);
 
   // Cancela a contagem/abertura se a página sair antes dos 3 s.
@@ -93,23 +126,63 @@ export function OrderTracking({ id, email }: { id: string; email?: string }) {
   }, [order, notify]);
 
   if (loading) {
-    // Sem esqueleto: a página aparece quando os dados chegam, sem um ecrã
-    // intermédio de "loading" que atrasa a percepção de velocidade.
-    return null;
+    return (
+      <div className="container-nsm py-16" aria-busy="true" aria-label="A carregar pedido">
+        <div className="mx-auto max-w-3xl space-y-4">
+          <div className="h-9 w-56 animate-pulse rounded-xl bg-slate-200/80" />
+          <div className="h-44 animate-pulse rounded-2xl bg-slate-100" />
+          <div className="h-40 animate-pulse rounded-2xl bg-slate-100" />
+        </div>
+      </div>
+    );
+  }
+
+  if (!order && loadError) {
+    return (
+      <div className="container-nsm max-w-3xl py-16 text-center">
+        <h1 className="font-display text-2xl font-extrabold text-slate-900">
+          Não foi possível carregar o pedido
+        </h1>
+        <p role="alert" className="mx-auto mt-2 max-w-md text-sm text-slate-500">
+          {loadError}
+        </p>
+        <div className="mt-6 flex flex-wrap justify-center gap-3">
+          <Button
+            type="button"
+            onClick={() => {
+              setLoading(true);
+              setLoadError("");
+              setTick((t) => t + 1);
+            }}
+          >
+            <RefreshCw className="size-4" aria-hidden /> Tentar novamente
+          </Button>
+          <Button href="/" variant="outline">
+            Ir para a loja
+          </Button>
+        </div>
+      </div>
+    );
   }
 
   if (!order) {
     return (
       <div className="container-nsm py-16">
-        {/* A página não tinha h1 nenhum neste estado. */}
         <h1 className="sr-only">Acompanhar pedido</h1>
         <EmptyState
           icon={PackageSearch}
-          title="Pedido não encontrado"
+          title={notFound ? "Pedido não encontrado" : "Pedido indisponível"}
           description="Verifique o link ou o número do pedido. Se comprou como convidado, use o link enviado por email."
           actionLabel="Ir para a loja"
           actionHref="/"
         />
+        {loadError && (
+          <div className="mt-4 text-center">
+            <Button type="button" variant="outline" onClick={() => setTick((t) => t + 1)}>
+              Tentar novamente
+            </Button>
+          </div>
+        )}
       </div>
     );
   }
@@ -171,6 +244,12 @@ export function OrderTracking({ id, email }: { id: string; email?: string }) {
           <RefreshCw className="size-4" /> Atualizar estado
         </button>
       </div>
+
+      {loadError && (
+        <p role="alert" className="mt-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+          Não foi possível atualizar o estado agora: {loadError}
+        </p>
+      )}
 
       <div className="mt-6 rounded-2xl border border-slate-100 bg-surface p-5">
         <StatusTimeline current={order.status} />

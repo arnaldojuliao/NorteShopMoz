@@ -1,10 +1,12 @@
 # NorteShopMoz - Continuous Integration Workflow
-# Runs on every push and PR to main/develop branches
+# Runs on every push and PR to main/develop, manual dispatch and weekly security scan.
 #
-# Required GitHub Secrets (todos opcionais):
-# - SONAR_TOKEN (optional, for SonarCloud)
-# - SNYK_TOKEN (optional, for Snyk security scanning)
-# As imagens Docker são publicadas no GHCR com o GITHUB_TOKEN automático.
+# Permissions: contents: read por omissão; apenas jobs de publicação GHCR recebem
+# packages: write e apenas jobs de upload SARIF recebem security-events: write.
+#
+# Todas as actions estão fixadas a um commit SHA completo (com comentário da versão).
+# O workflow manual backend-ci.yml/frontend-ci.yml foi reduzido a workflow_dispatch
+# para não duplicar triggers/checks.
 
 name: CI
 
@@ -17,6 +19,9 @@ on:
   schedule:
     # Weekly security scan
     - cron: '0 2 * * 1'
+
+permissions:
+  contents: read
 
 env:
   # Docker image names (publicadas no GHCR — não requer secrets extras).
@@ -45,17 +50,19 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Set up JDK 21
         if: matrix.language == 'java'
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:
           distribution: 'temurin'
           java-version: '21'
 
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@v4
+        uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
         with:
           languages: ${{ matrix.language }}
           queries: +security-and-quality
@@ -74,7 +81,7 @@ jobs:
           npm run build
 
       - name: Perform CodeQL Analysis
-        uses: github/codeql-action/analyze@v4
+        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
         with:
           category: "/language:${{ matrix.language }}"
 
@@ -85,32 +92,23 @@ jobs:
     name: Secret Scanning
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0  # Full history for truffleHog
+          persist-credentials: false
 
-      - name: Run TruffleHog
-        uses: trufflesecurity/trufflehog@main
+      - name: Run TruffleHog (verified findings, blocking)
+        uses: trufflesecurity/trufflehog@3dc82c45120c916f3c5bbc5d56f4a75bbb70cb47 # v3.101.0
         with:
           path: ./
-          # A ação já acrescenta --fail automaticamente; repetir dá
-          # "flag 'fail' cannot be repeated".
-          #
-          # `--verified-only` NÃO existe no CLI do TruffleHog — o job falhava
-          # em ~2 s com "unknown long flag '--verified-only'". O que traduz a
-          # intenção (falhar só com segredos confirmados) é `--results=verified`.
-          # Note-se que `--no-verification` desligava a verificação: sem
-          # verificação nenhum resultado podia ser "verified", ou seja, as duas
-          # flags contradiziam-se.
-          #
-          # A ação não tem input `config` (só path/base/head/extra_args/version/
-          # image), por isso o antigo `config: trufflehog.yaml` era ignorado.
-          # Se forem precisas exclusões por caminho, a ação não consegue passar
-          # a flag global `--config`; usa-se `--exclude-paths=<ficheiro>` (opção
-          # do subcomando `git`, aceita nos extra_args).
           extra_args: --results=verified
+
+      - name: Complementar com padrões de segredos de alto sinal
+        run: python3 .github/scripts/scan-secrets.py
 
   # ════════════════════════════════════════════════════════════════════════════
   # BACKEND - Spring Boot (Maven)
@@ -119,6 +117,8 @@ jobs:
     name: Backend - Test & Build
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    permissions:
+      contents: read
     defaults:
       run:
         working-directory: ./backend
@@ -141,17 +141,19 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Set up JDK 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:
           distribution: 'temurin'
           java-version: '21'
           cache: 'maven'
 
       - name: Cache Maven dependencies
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ~/.m2/repository
           key: ${{ runner.os }}-maven-${{ hashFiles('**/pom.xml') }}
@@ -171,14 +173,11 @@ jobs:
       - name: Run tests
         run: mvn -B test
 
-      # O jacoco.exec é escrito pelo prepare-agent durante o `mvn test`; o
-      # relatório é gerado aqui e publicado como artefacto. Sem isto, a
-      # cobertura era medida mas ninguém a via.
       - name: Gerar relatório de cobertura (JaCoCo)
         run: mvn -B jacoco:report
 
       - name: Publicar cobertura do backend
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: backend-coverage
           path: backend/target/site/jacoco
@@ -188,15 +187,14 @@ jobs:
         run: mvn -B package -DskipTests
 
       - name: Upload JAR artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: backend-jar
           path: backend/target/norteshopmoz-api-*.jar
           retention-days: 7
 
-      - name: Run SpotBugs (static analysis)
-        run: mvn -B com.github.spotbugs:spotbugs-maven-plugin:spotbugs
-        continue-on-error: true
+      - name: Run SpotBugs (static analysis, blocking)
+        run: mvn -B com.github.spotbugs:spotbugs-maven-plugin:4.10.5.0:check
 
   backend-security:
     name: Backend - Security Scan
@@ -211,10 +209,12 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Set up JDK 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:
           distribution: 'temurin'
           java-version: '21'
@@ -225,50 +225,111 @@ jobs:
       - name: Resolve Maven dependencies
         run: mvn -B -q dependency:resolve
 
-      - name: Run OWASP Dependency Check
-        uses: dependency-check/Dependency-Check_Action@main
-        continue-on-error: true
+      - name: Run OWASP Dependency Check (blocking)
+        uses: dependency-check/Dependency-Check_Action@1e54355a8b4c8abaa8cc7d0b70aa655a3bb15a6c # main
         with:
           project: 'NorteShopMoz API'
-          path: '.'
+          path: 'backend'
           format: 'HTML'
-          out: 'reports'
+          out: 'backend/reports'
           args: >
             --failOnCVSS 7
             --suppressionFile './.github/dependency-check-suppressions.xml'
 
       - name: Upload Dependency Check Report
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
           name: dependency-check-report
           path: backend/reports/
           retention-days: 30
+          if-no-files-found: warn
 
-      # Container image security scan (Trivy)
-      - name: Run Trivy vulnerability scanner
-        uses: aquasecurity/trivy-action@master
-        id: trivy-backend
-        continue-on-error: true
-        if: github.event_name == 'push'
+      - name: Run Trivy vulnerability scanner (filesystem, blocking)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: 'fs'
           scan-ref: './backend'
           format: 'sarif'
           output: 'backend/trivy-results.sarif'
           severity: 'HIGH,CRITICAL'
+          exit-code: '1'
+          ignore-unfixed: true
 
-      - name: Upload Trivy results to GitHub Security
-        uses: github/codeql-action/upload-sarif@v4
+      - name: Upload Trivy SARIF artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always() && hashFiles('backend/trivy-results.sarif') != ''
         with:
+          name: backend-trivy-sarif
+          path: backend/trivy-results.sarif
+          retention-days: 7
+          if-no-files-found: warn
+
+      - name: Upload Trivy results to GitHub Security
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
+        if: always() && hashFiles('backend/trivy-results.sarif') != '' && github.event_name != 'pull_request'
+        with:
           sarif_file: 'backend/trivy-results.sarif'
+
+  backend-image-scan:
+    name: Backend - Final Image Scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      security-events: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      - name: Build backend image locally (no push)
+        uses: docker/build-push-action@ca052bb54ab0790a636c9b5f226502c73d547a25 # v5
+        with:
+          context: ./backend
+          file: ./backend/Dockerfile
+          load: true
+          push: false
+          tags: local/norteshopmoz-api:scan
+          cache-from: type=gha,scope=backend-docker
+          cache-to: type=gha,mode=max,scope=backend-docker
+
+      - name: Scan final backend image with Trivy (blocking)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: 'image'
+          image-ref: 'local/norteshopmoz-api:scan'
+          format: 'sarif'
+          output: 'backend-image-trivy-results.sarif'
+          severity: 'HIGH,CRITICAL'
+          exit-code: '1'
+          ignore-unfixed: true
+
+      - name: Upload backend image scan SARIF artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always() && hashFiles('backend-image-trivy-results.sarif') != ''
+        with:
+          name: backend-image-trivy-sarif
+          path: backend-image-trivy-results.sarif
+          retention-days: 7
+          if-no-files-found: warn
+
+      - name: Upload backend image scan to GitHub Security
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
+        if: always() && hashFiles('backend-image-trivy-results.sarif') != '' && github.event_name != 'pull_request'
+        with:
+          sarif_file: 'backend-image-trivy-results.sarif'
 
   backend-docker:
     name: Backend - Build & Push Docker Image
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    needs: [backend-test]
+    needs: [backend-test, backend-image-scan]
     if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop')
     permissions:
       contents: read
@@ -276,13 +337,15 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
 
       - name: Log in to GitHub Container Registry
-        uses: docker/login-action@v3
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
@@ -290,7 +353,7 @@ jobs:
 
       - name: Extract metadata for Backend
         id: meta-backend
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5
         with:
           images: ${{ env.BACKEND_IMAGE }}
           tags: |
@@ -299,14 +362,17 @@ jobs:
             type=raw,value=latest,enable={{is_default_branch}}
 
       - name: Build and push Backend image
-        uses: docker/build-push-action@v5
+        uses: docker/build-push-action@ca052bb54ab0790a636c9b5f226502c73d547a25 # v5
         with:
           context: ./backend
+          file: ./backend/Dockerfile
           push: true
           tags: ${{ steps.meta-backend.outputs.tags }}
           labels: ${{ steps.meta-backend.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=backend-docker
+          cache-to: type=gha,mode=max,scope=backend-docker
+          provenance: true
+          sbom: true
 
   # ════════════════════════════════════════════════════════════════════════════
   # FRONTEND - Next.js
@@ -315,16 +381,20 @@ jobs:
     name: Frontend - Test & Build
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    permissions:
+      contents: read
     defaults:
       run:
         working-directory: ./frontend
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22'
           cache: 'npm'
@@ -339,14 +409,11 @@ jobs:
       - name: Run tests
         run: npm run test
 
-      # Cobertura do frontend (v8). É um relatório, não um portão: o número
-      # ainda é baixo porque a maior parte do código são páginas, e impor um
-      # mínimo agora só levaria a testes de fachada.
       - name: Cobertura dos testes (frontend)
         run: npm run test:coverage
 
       - name: Publicar cobertura do frontend
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: frontend-coverage
           path: frontend/coverage
@@ -354,8 +421,6 @@ jobs:
 
       - name: Build application
         env:
-          # O código consome NEXT_PUBLIC_API_BASE_URL (lib/api.ts) e
-          # NEXT_PUBLIC_SITE_URL (config/site.ts, proxy.ts).
           NEXT_PUBLIC_API_BASE_URL: ${{ secrets.NEXT_PUBLIC_API_URL }}
           NEXT_PUBLIC_API_URL: ${{ secrets.NEXT_PUBLIC_API_URL }}
           NEXT_PUBLIC_APP_URL: ${{ secrets.NEXT_PUBLIC_APP_URL }}
@@ -364,7 +429,7 @@ jobs:
         run: npm run build
 
       - name: Upload build artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: frontend-build
           path: |
@@ -380,20 +445,18 @@ jobs:
     permissions:
       contents: read
       security-events: write
-    env:
-      # Nível de job para que `if:` consiga avaliar o valor (o contexto
-      # `secrets` não está disponível em condições de passo).
-      SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
     defaults:
       run:
         working-directory: ./frontend
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22'
           cache: 'npm'
@@ -402,39 +465,102 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Run npm audit
+      - name: Run npm audit (blocking)
         run: npm audit --audit-level=high
-        continue-on-error: true
 
-      - name: Run Snyk (optional)
-        uses: snyk/actions/node@master
-        if: env.SNYK_TOKEN != ''
-        with:
-          args: --severity-threshold=high
-          snyk-token: ${{ secrets.SNYK_TOKEN }}
-
-      # Container image security scan (Trivy)
-      - name: Run Trivy vulnerability scanner
-        uses: aquasecurity/trivy-action@master
-        if: github.event_name == 'push'
+      - name: Run Trivy vulnerability scanner (filesystem, blocking)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: 'fs'
           scan-ref: './frontend'
           format: 'sarif'
           output: 'frontend/trivy-results.sarif'
           severity: 'HIGH,CRITICAL'
+          exit-code: '1'
+          ignore-unfixed: true
 
-      - name: Upload Trivy results to GitHub Security
-        uses: github/codeql-action/upload-sarif@v4
+      - name: Upload frontend Trivy SARIF artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always() && hashFiles('frontend/trivy-results.sarif') != ''
         with:
+          name: frontend-trivy-sarif
+          path: frontend/trivy-results.sarif
+          retention-days: 7
+          if-no-files-found: warn
+
+      - name: Upload Trivy results to GitHub Security
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
+        if: always() && hashFiles('frontend/trivy-results.sarif') != '' && github.event_name != 'pull_request'
+        with:
           sarif_file: 'frontend/trivy-results.sarif'
+
+  frontend-image-scan:
+    name: Frontend - Final Image Scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      security-events: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      - name: Build frontend image locally (no push)
+        uses: docker/build-push-action@ca052bb54ab0790a636c9b5f226502c73d547a25 # v5
+        with:
+          context: ./frontend
+          file: ./frontend/Dockerfile
+          load: true
+          push: false
+          tags: local/norteshopmoz-frontend:scan
+          cache-from: type=gha,scope=frontend-docker
+          cache-to: type=gha,mode=max,scope=frontend-docker
+          build-args: |
+            NEXT_PUBLIC_API_BASE_URL=${{ secrets.NEXT_PUBLIC_API_URL }}
+            NEXT_PUBLIC_API_URL=${{ secrets.NEXT_PUBLIC_API_URL }}
+            NEXT_PUBLIC_APP_URL=${{ secrets.NEXT_PUBLIC_APP_URL }}
+            NEXT_PUBLIC_SITE_URL=${{ secrets.NEXT_PUBLIC_APP_URL }}
+            NEXT_PUBLIC_GOOGLE_CLIENT_ID=${{ secrets.NEXT_PUBLIC_GOOGLE_CLIENT_ID }}
+            NEXT_PUBLIC_FACEBOOK_APP_ID=${{ secrets.NEXT_PUBLIC_FACEBOOK_APP_ID }}
+            NEXT_PUBLIC_SESSION_TIMEOUT_MINUTES=30
+
+      - name: Scan final frontend image with Trivy (blocking)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: 'image'
+          image-ref: 'local/norteshopmoz-frontend:scan'
+          format: 'sarif'
+          output: 'frontend-image-trivy-results.sarif'
+          severity: 'HIGH,CRITICAL'
+          exit-code: '1'
+          ignore-unfixed: true
+
+      - name: Upload frontend image scan SARIF artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always() && hashFiles('frontend-image-trivy-results.sarif') != ''
+        with:
+          name: frontend-image-trivy-sarif
+          path: frontend-image-trivy-results.sarif
+          retention-days: 7
+          if-no-files-found: warn
+
+      - name: Upload frontend image scan to GitHub Security
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
+        if: always() && hashFiles('frontend-image-trivy-results.sarif') != '' && github.event_name != 'pull_request'
+        with:
+          sarif_file: 'frontend-image-trivy-results.sarif'
 
   frontend-docker:
     name: Frontend - Build & Push Docker Image
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    needs: [frontend-test]
+    needs: [frontend-test, frontend-image-scan]
     if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop')
     permissions:
       contents: read
@@ -442,13 +568,15 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
 
       - name: Log in to GitHub Container Registry
-        uses: docker/login-action@v3
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
@@ -456,7 +584,7 @@ jobs:
 
       - name: Extract metadata for Frontend
         id: meta-frontend
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5
         with:
           images: ${{ env.FRONTEND_IMAGE }}
           tags: |
@@ -465,14 +593,17 @@ jobs:
             type=raw,value=latest,enable={{is_default_branch}}
 
       - name: Build and push Frontend image
-        uses: docker/build-push-action@v5
+        uses: docker/build-push-action@ca052bb54ab0790a636c9b5f226502c73d547a25 # v5
         with:
           context: ./frontend
+          file: ./frontend/Dockerfile
           push: true
           tags: ${{ steps.meta-frontend.outputs.tags }}
           labels: ${{ steps.meta-frontend.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=frontend-docker
+          cache-to: type=gha,mode=max,scope=frontend-docker
+          provenance: true
+          sbom: true
           # Os ARGs têm de estar declarados no frontend/Dockerfile. O código
           # consome NEXT_PUBLIC_API_BASE_URL (lib/api.ts) e NEXT_PUBLIC_SITE_URL
           # (config/site.ts, proxy.ts) — sem eles o bundle cai no fallback
@@ -488,15 +619,19 @@ jobs:
 
   # ════════════════════════════════════════════════════════════════════════════
   # DOCKER COMPOSE VALIDATION
-  # ═══════════════════════════════════════════════════════════════════════════
+  # ════════════════════════════════════════════════════════════════════════════
   docker-compose-validate:
     name: Validate Docker Compose
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Validate docker-compose.yml
         # docker-compose.yml só tem a API (Postgres no Supabase e Redis no
@@ -504,7 +639,7 @@ jobs:
         run: docker compose -f docker-compose.yml config --quiet
 
       - name: Validate docker-compose.prod.yml and local-prod
-        # Os ficheiros exigem segredos via `${VAR:?…}` (comportamento desejado em
+        # Os ficheiros exigem segredos via ${VAR:?…} (comportamento desejado em
         # produção). Aqui só se valida a interpolação/estrutura, com valores
         # descartáveis — sem isto o `config` falhava sempre no CI.
         env:
@@ -528,16 +663,12 @@ jobs:
   # ═══════════════════════════════════════════════════════════════════════════
   # INTEGRATION - E2E (Playwright) + contract REST
   # ═══════════════════════════════════════════════════════════════════════════
-  # Os specs de `frontend/tests/e2e` e o `backend/scripts/validate-api.mjs`
-  # existiam só para correr à mão — nada disto estava no pipeline, pelo que uma
-  # regressão de UI (carrinho, checkout, cupões, cancelamento, admin) ou do
-  # envelope `{data,meta}` só aparecia em produção. Este é o único job que sobe a
-  # stack completa (Postgres + Redis + API + build do Next) e exercita o
-  # frontend contra o backend a sério.
   integration-tests:
     name: Integration - E2E & API contract
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    permissions:
+      contents: read
 
     # Serviços efémeros do CI, alinhados com os valores por omissão do backend
     # (PostgreSQL local 5432, Redis local 6379) para o arranque não precisar de
@@ -583,17 +714,19 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Set up JDK 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:
           distribution: 'temurin'
           java-version: '21'
           cache: 'maven'
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22'
           cache: 'npm'
@@ -605,7 +738,7 @@ jobs:
 
       - name: Start API
         # Perfil por omissão (dev): o Flyway cria o esquema e o DataSeeder semeia
-        # o catálogo e a conta admin (Admin@2026), que os testes E2E usam.
+        # o catálogo e a conta admin de desenvolvimento, que os testes E2E usam.
         run: |
           nohup java -jar backend/target/norteshopmoz-api-*.jar > /tmp/nsm-api.log 2>&1 &
           for i in {1..60}; do
@@ -613,9 +746,6 @@ jobs:
             sleep 2
           done
           curl -fsS http://localhost:8080/actuator/health/liveness
-          # A liveness responde antes de o DataSeeder terminar: o E2E e o
-          # validate-api contam produtos e categorias, por isso espera-se pelo
-          # catálogo semeado.
           for i in {1..60}; do
             curl -fsS http://localhost:8080/api/categories | grep -q '"slug"' && break
             sleep 2
@@ -639,25 +769,20 @@ jobs:
         run: npm run test:e2e
 
       - name: Validate REST contract
-        # Verificações de ponta a ponta contra a API a correr: catálogo, auth,
-        # pedidos, pagamentos, cupões, cancelamento, newsletter e endereços.
-        #
-        # API_BASE explícito: o valor por omissão do script (:8081) não coincide
-        # com a porta desta stack (:8080) e o passo morria com ECONNREFUSED — o
-        # mesmo host que `NEXT_PUBLIC_API_BASE_URL` já usa acima.
         env:
           API_BASE: http://localhost:8080
         run: node backend/scripts/validate-api.mjs
 
       - name: Upload Playwright report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: playwright-report
           path: |
             frontend/playwright-report
             frontend/test-results
           retention-days: 7
+          if-no-files-found: warn
 
       - name: API log (em caso de falha)
         if: failure()
@@ -669,8 +794,22 @@ jobs:
   ci-summary:
     name: CI Summary
     runs-on: ubuntu-latest
-    needs: [codeql-analysis, secret-scan, backend-test, backend-security, backend-docker, frontend-test, frontend-security, frontend-docker, docker-compose-validate, integration-tests]
+    needs:
+      - codeql-analysis
+      - secret-scan
+      - backend-test
+      - backend-security
+      - backend-image-scan
+      - backend-docker
+      - frontend-test
+      - frontend-security
+      - frontend-image-scan
+      - frontend-docker
+      - docker-compose-validate
+      - integration-tests
     if: always()
+    permissions:
+      contents: read
     steps:
       - name: Check job statuses
         run: |
@@ -678,9 +817,11 @@ jobs:
           echo "Secret Scanning: ${{ needs.secret-scan.result }}"
           echo "Backend Test: ${{ needs.backend-test.result }}"
           echo "Backend Security: ${{ needs.backend-security.result }}"
+          echo "Backend Image Scan: ${{ needs.backend-image-scan.result }}"
           echo "Backend Docker: ${{ needs.backend-docker.result }}"
           echo "Frontend Test: ${{ needs.frontend-test.result }}"
           echo "Frontend Security: ${{ needs.frontend-security.result }}"
+          echo "Frontend Image Scan: ${{ needs.frontend-image-scan.result }}"
           echo "Frontend Docker: ${{ needs.frontend-docker.result }}"
           echo "Docker Compose: ${{ needs.docker-compose-validate.result }}"
           echo "Integration (E2E + contrato): ${{ needs.integration-tests.result }}"
@@ -691,8 +832,11 @@ jobs:
           needs.secret-scan.result != 'success' ||
           needs.backend-test.result != 'success' ||
           needs.backend-security.result != 'success' ||
+          needs.backend-image-scan.result != 'success' ||
           needs.frontend-test.result != 'success' ||
           needs.frontend-security.result != 'success' ||
+          needs.frontend-image-scan.result != 'success' ||
           needs.docker-compose-validate.result != 'success' ||
-          needs.integration-tests.result != 'success'
+          needs.integration-tests.result != 'success' ||
+          (github.event_name == 'push' && (needs.backend-docker.result != 'success' || needs.frontend-docker.result != 'success'))
         run: exit 1

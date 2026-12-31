@@ -7,6 +7,8 @@ import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Rate limiter de <strong>janela fixa</strong> em Redis.
@@ -79,11 +81,42 @@ public class RateLimiter {
     private final StringRedisTemplate redis;
     private final RateLimitProperties props;
     private final RedisCircuitBreaker circuitBreaker;
+    /** Fallback local (por instância) quando o Redis está indisponível. */
+    private final Map<String, LocalWindow> localFallback = new ConcurrentHashMap<>();
 
     public RateLimiter(StringRedisTemplate redis, RateLimitProperties props, RedisCircuitBreaker circuitBreaker) {
         this.redis = redis;
         this.props = props;
         this.circuitBreaker = circuitBreaker;
+    }
+
+    private static final class LocalWindow {
+        long windowStart;
+        int count;
+
+        synchronized boolean tryAcquire(int limit, long windowMs) {
+            long now = System.currentTimeMillis();
+            if (windowStart == 0 || now - windowStart >= windowMs) {
+                windowStart = now;
+                count = 0;
+            }
+            count++;
+            return count <= limit;
+        }
+    }
+
+    /** Fallback local fix-window quando o Redis não responde (nunca fica ilimitado). */
+    private RateLimitResult localFallback(String redisKey, RateLimitProperties.LimitConfig config) {
+        if (localFallback.size() > 50_000) {
+            localFallback.clear();
+        }
+        LocalWindow window = localFallback.computeIfAbsent(redisKey, k -> new LocalWindow());
+        boolean allowed = window.tryAcquire(config.getMaxRequests(),
+                (long) config.getWindowSeconds() * 1000L);
+        if (allowed) {
+            return RateLimitResult.allowed(window.count, config.getMaxRequests(), config.getWindowSeconds());
+        }
+        return RateLimitResult.limited(window.count, config.getMaxRequests(), config.getWindowSeconds());
     }
 
     /**
@@ -105,13 +138,14 @@ public class RateLimiter {
             return RateLimitResult.allowed(0, 0, 0);
         }
 
+        String redisKey = config.getKeyPrefix() + ":" + configName + ":" + key;
+
         // Enquanto o Redis estiver em baixo (janela do circuit breaker ativa),
-        // falha aberta SEM tocar no Redis — zero latência acrescida por pedido.
+        // aplica-se o fallback local sem tocar no Redis (e sem ficar ilimitado).
         if (!circuitBreaker.tryAcquire("ratelimit:" + configName + ":" + key)) {
-            return RateLimitResult.allowed(0, config.getMaxRequests(), config.getWindowSeconds());
+            return localFallback(redisKey, config);
         }
 
-        String redisKey = config.getKeyPrefix() + ":" + configName + ":" + key;
         long windowMs = (long) config.getWindowSeconds() * 1000;
 
         try {
@@ -140,10 +174,10 @@ public class RateLimiter {
             boolean open = circuitBreaker.recordFailure(
                     "Rate limit indisponível (Redis) para '" + key + "' [" + configName + "]: " + e.getMessage());
             if (!open) {
-                log.warn("Rate limit indisponível (Redis) para '{}' [{}]: {} — pedido deixado passar (fail-open).",
+                log.warn("ALERTA rate limit indisponível (Redis) para '{}' [{}]: {} — fallback local aplicado.",
                         key, configName, e.getMessage());
             }
-            return RateLimitResult.allowed(0, config.getMaxRequests(), config.getWindowSeconds());
+            return localFallback(redisKey, config);
         }
     }
 

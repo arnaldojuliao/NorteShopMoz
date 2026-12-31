@@ -15,6 +15,11 @@ function isAuthRoute(pathname: string) {
   return AUTH_ROUTES.some((route) => pathname === route || pathname.startsWith(route + "/"));
 }
 
+const NAV_ITEM =
+  "relative flex min-h-14 flex-col items-center justify-center gap-1 py-2 text-xs font-semibold transition before:absolute before:inset-x-4 before:top-0 before:h-0.5 before:rounded-full before:content-['']";
+const NAV_ACTIVE = "text-primary-700 before:bg-primary-600";
+const NAV_IDLE = "text-slate-500 before:bg-transparent hover:text-slate-800";
+
 export function BottomNav() {
   const pathname = usePathname();
 
@@ -45,10 +50,7 @@ export function BottomNav() {
           <Link
             href="/"
             aria-current={pathname === "/" ? "page" : undefined}
-            className={cn(
-              "flex flex-col items-center gap-1 py-2 text-xs font-semibold transition",
-              pathname === "/" ? "text-primary-700" : "text-slate-500 hover:text-slate-800",
-            )}
+            className={cn(NAV_ITEM, pathname === "/" ? NAV_ACTIVE : NAV_IDLE)}
           >
             <Home className="size-5" />
             Início
@@ -59,10 +61,7 @@ export function BottomNav() {
           <Link
             href="/categorias"
             aria-current={categoryActive ? "page" : undefined}
-            className={cn(
-              "flex flex-col items-center gap-1 py-2 text-xs font-semibold transition",
-              categoryActive ? "text-primary-700" : "text-slate-500 hover:text-slate-800",
-            )}
+            className={cn(NAV_ITEM, categoryActive ? NAV_ACTIVE : NAV_IDLE)}
           >
             <LayoutGrid className="size-5" />
             Categorias
@@ -74,8 +73,10 @@ export function BottomNav() {
             href="/carrinho"
             aria-current={pathname.startsWith("/carrinho") || pathname.startsWith("/checkout") ? "page" : undefined}
             className={cn(
-              "flex flex-col items-center gap-1 py-2 text-xs font-semibold transition",
-              (pathname.startsWith("/carrinho") || pathname.startsWith("/checkout")) ? "text-primary-700" : "text-slate-500 hover:text-slate-800",
+              NAV_ITEM,
+              pathname.startsWith("/carrinho") || pathname.startsWith("/checkout")
+                ? NAV_ACTIVE
+                : NAV_IDLE,
             )}
           >
             <span className="relative">
@@ -94,10 +95,7 @@ export function BottomNav() {
           <Link
             href="/suporte"
             aria-current={pathname.startsWith("/suporte") ? "page" : undefined}
-            className={cn(
-              "flex flex-col items-center gap-1 py-2 text-xs font-semibold transition",
-              pathname.startsWith("/suporte") ? "text-primary-700" : "text-slate-500 hover:text-slate-800",
-            )}
+            className={cn(NAV_ITEM, pathname.startsWith("/suporte") ? NAV_ACTIVE : NAV_IDLE)}
           >
             <Headphones className="size-5" />
             Suporte
@@ -112,10 +110,7 @@ export function BottomNav() {
                   href="/admin"
                   aria-label="Painel de administração"
                   aria-current={pathname.startsWith("/admin") ? "page" : undefined}
-                  className={cn(
-                    "flex flex-col items-center gap-1 py-2 text-xs font-semibold transition",
-                    pathname.startsWith("/admin") ? "text-primary-700" : "text-slate-500 hover:text-slate-800",
-                  )}
+                  className={cn(NAV_ITEM, pathname.startsWith("/admin") ? NAV_ACTIVE : NAV_IDLE)}
                 >
                   <Avatar src={avatarSrc} name={user.fullName} className={cn("size-5 ring-2 ring-offset-1", pathname.startsWith("/admin") ? "ring-primary-600" : "ring-transparent")} textClassName="text-xs" />
                   Conta
@@ -125,10 +120,7 @@ export function BottomNav() {
                   href="/configuracoes"
                   aria-label="Conta"
                   aria-current={pathname.startsWith("/configuracoes") ? "page" : undefined}
-                  className={cn(
-                    "flex flex-col items-center gap-1 py-2 text-xs font-semibold transition",
-                    pathname.startsWith("/configuracoes") ? "text-primary-700" : "text-slate-500 hover:text-slate-800",
-                  )}
+                  className={cn(NAV_ITEM, pathname.startsWith("/configuracoes") ? NAV_ACTIVE : NAV_IDLE)}
                 >
                   <Avatar src={avatarSrc} name={user.fullName} className={cn("size-5 ring-2 ring-offset-1", pathname.startsWith("/configuracoes") ? "ring-primary-600" : "ring-transparent")} textClassName="text-xs" />
                   Conta
@@ -140,7 +132,7 @@ export function BottomNav() {
               type="button"
               onClick={openLogin}
               aria-label="Conta — entrar ou criar conta"
-              className="flex w-full flex-col items-center gap-1 py-2 text-xs font-semibold text-slate-500 transition hover:text-slate-800"
+              className={cn(NAV_ITEM, NAV_IDLE, "w-full")}
             >
               <Avatar src={avatarSrc} name={undefined} className="size-5 ring-2 ring-offset-1 ring-transparent" textClassName="text-xs" />
               Conta

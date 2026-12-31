@@ -272,14 +272,14 @@ function OrdersView() {
                   onChange={(e) => setQuery(e.target.value)}
                   placeholder="Pesquisar pedido ou produto…"
                   aria-label="Pesquisar por número do pedido ou produto"
-                  className="h-11 w-full rounded-xl border border-slate-300 bg-surface pl-10 pr-9 text-sm text-slate-900 placeholder:text-slate-400 transition focus:border-primary-500 focus:ring-4 focus:ring-primary-500/15 focus:outline-none"
+                  className="h-12 w-full rounded-xl border border-border-control bg-surface pl-10 pr-11 text-base text-slate-900 placeholder:text-slate-500 transition focus:border-primary-500 focus:ring-4 focus:ring-primary-500/15 focus:outline-none sm:h-11 sm:text-sm"
                 />
                 {(query || applied) && (
                   <button
                     type="button"
                     onClick={clearSearch}
                     aria-label="Limpar pesquisa"
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md p-1 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
+                    className="absolute right-0 top-1/2 flex size-11 -translate-y-1/2 items-center justify-center rounded-xl text-slate-500 transition hover:bg-slate-100 hover:text-slate-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-600"
                   >
                     <X className="size-4" aria-hidden />
                   </button>
@@ -352,14 +352,14 @@ function OrdersView() {
               />
             </div>
             <div className="flex items-center justify-between gap-2 sm:justify-end">
-              <span className="text-[11px] font-medium text-slate-500 sm:hidden">
+              <span className="text-xs font-medium text-slate-500 sm:hidden">
                 {visibleSorted.length} {visibleSorted.length === 1 ? "pedido" : "pedidos"}
               </span>
               <select
                 aria-label="Ordenar pedidos"
                 value={sortOrder}
                 onChange={(e) => setSortOrder(e.target.value as "recent" | "oldest")}
-                className="h-9 shrink-0 rounded-xl border border-slate-200 bg-surface px-2.5 text-xs font-semibold text-slate-700 focus:border-primary-500 focus:outline-none focus:ring-4 focus:ring-primary-500/15"
+                className="h-11 shrink-0 rounded-xl border border-border-control bg-surface px-3 text-base font-semibold text-slate-700 focus:border-primary-500 focus:outline-none focus:ring-4 focus:ring-primary-500/15 sm:text-xs"
               >
                 <option value="recent">Mais recentes</option>
                 <option value="oldest">Mais antigos</option>

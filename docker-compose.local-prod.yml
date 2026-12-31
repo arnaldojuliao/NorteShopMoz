@@ -4,22 +4,40 @@
 # gerido no Supabase e o Redis gerido no Upstash — não há contentores locais
 # db/redis/redis-cache neste ficheiro.
 #
+# ATENÇÃO: usa SPRING_PROFILES_ACTIVE=prod e lê .env.prod. Para evitar alterar
+# dados reais por engano, o arranque exige LOCAL_PROD_CONFIRM=1 e, opcionalmente,
+# LOCAL_PROD_ALLOWED_DB_HOST=<host-da-bd-de-teste>.
+#
 # Uso:
-#   docker compose --env-file .env.prod -f docker-compose.local-prod.yml up -d --build
+#   LOCAL_PROD_CONFIRM=1 docker compose --env-file .env.prod -f docker-compose.local-prod.yml up -d --build
 #
 # Para a stack completa de produção (api + frontend + nginx) use
 # docker-compose.prod.yml / ./deploy.sh prod.
 
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
 services:
   api:
+    image: ${NSM_LOCAL_PROD_IMAGE:-norteshopmoz-api:local-prod}
     build:
       context: ./backend
+      dockerfile: Dockerfile
     container_name: nsm-api-local-prod
+    entrypoint: ["/bin/sh", "/usr/local/bin/local-prod-guard.sh"]
     environment:
+      LOCAL_PROD_CONFIRM: ${LOCAL_PROD_CONFIRM:-}
+      LOCAL_PROD_ALLOWED_DB_HOST: ${LOCAL_PROD_ALLOWED_DB_HOST:-}
       # Supabase PostgreSQL (Session Pooler :5432, ?sslmode=require)
       DB_URL: ${DB_URL:?DB_URL em falta — use --env-file .env.prod}
       DB_USER: ${DB_USER:-}
       DB_PASSWORD: ${DB_PASSWORD:-}
+      DB_POOL_SIZE: ${DB_POOL_SIZE:-10}
+      DB_POOL_MIN_IDLE: ${DB_POOL_MIN_IDLE:-2}
+      DB_POOL_CONNECTION_TIMEOUT_MS: ${DB_POOL_CONNECTION_TIMEOUT_MS:-10000}
 
       # Upstash Redis (TLS obrigatório)
       REDIS_HOST: ${REDIS_HOST:?REDIS_HOST em falta — use --env-file .env.prod}
@@ -27,30 +45,33 @@ services:
       REDIS_USERNAME: ${REDIS_USERNAME:-default}
       REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD em falta — use --env-file .env.prod}
       REDIS_SSL: ${REDIS_SSL:-true}
+      REDIS_TIMEOUT: ${REDIS_TIMEOUT:-2s}
 
       # Cache do catálogo (opcional; vazio usa a ligação principal)
       CACHE_REDIS_HOST: ${CACHE_REDIS_HOST:-}
-      CACHE_REDIS_PORT: ${CACHE_REDIS_PORT:-0}
+      CACHE_REDIS_PORT: ${CACHE_REDIS_PORT:-6379}
       CACHE_REDIS_USERNAME: ${CACHE_REDIS_USERNAME:-default}
       CACHE_REDIS_PASSWORD: ${CACHE_REDIS_PASSWORD:-}
       CACHE_REDIS_DATABASE: ${CACHE_REDIS_DATABASE:-0}
       CACHE_REDIS_SSL: ${CACHE_REDIS_SSL:-true}
 
-      JWT_SECRET: ${JWT_SECRET}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET em falta no .env.prod}
       JWT_EXPIRATION: ${JWT_EXPIRATION:-3600}
-      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS}
-      # Administrador inicial: o perfil 'prod' recusa a password de
-      # desenvolvimento, por isso tem de vir do .env.prod.
+      JWT_REFRESH_EXPIRATION: ${JWT_REFRESH_EXPIRATION:-2592000}
+      SESSION_IDLE_TIMEOUT_MINUTES: ${SESSION_IDLE_TIMEOUT_MINUTES:-30}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:?CORS_ALLOWED_ORIGINS em falta no .env.prod}
       ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@norteshopmoz.com}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:?ADMIN_PASSWORD em falta no .env.prod}
-      # Sem nginx à frente neste stack: não há proxy externo a confiar.
       TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
-      RESEND_API_KEY: ${RESEND_API_KEY}
+      PROXY_TOKEN: ${PROXY_TOKEN:-}
+      CLIENT_IP_HEADER: ${CLIENT_IP_HEADER:-}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
       RESEND_FROM: ${RESEND_FROM:-noreply@norteshopmoz.com}
-      APP_BASE_URL: ${APP_BASE_URL}
-      CLOUDINARY_CLOUD_NAME: ${CLOUDINARY_CLOUD_NAME}
-      CLOUDINARY_API_KEY: ${CLOUDINARY_API_KEY}
-      CLOUDINARY_API_SECRET: ${CLOUDINARY_API_SECRET}
+      APP_BASE_URL: ${APP_BASE_URL:?APP_BASE_URL em falta no .env.prod}
+      CLOUDINARY_CLOUD_NAME: ${CLOUDINARY_CLOUD_NAME:-}
+      CLOUDINARY_API_KEY: ${CLOUDINARY_API_KEY:-}
+      CLOUDINARY_API_SECRET: ${CLOUDINARY_API_SECRET:-}
+      UPLOAD_DIR: /app/uploads
       PAYMENTS_MODE: ${PAYMENTS_MODE:-simulated}
       PAYMENTS_BASE_URL: ${PAYMENTS_BASE_URL:-https://api.debitopay.com/functions/v1}
       PAYMENTS_API_KEY: ${PAYMENTS_API_KEY:-}
@@ -59,6 +80,12 @@ services:
       PAYMENTS_WEBHOOK_SECRET: ${PAYMENTS_WEBHOOK_SECRET:-}
       PAYMENTS_WEBHOOK_URL: ${PAYMENTS_WEBHOOK_URL:-}
       PAYMENTS_RETURN_URL: ${PAYMENTS_RETURN_URL:-}
+      PAYMENTS_TIMEOUT_MS: ${PAYMENTS_TIMEOUT_MS:-15000}
+      PAYMENTS_MAX_CONCURRENT: ${PAYMENTS_MAX_CONCURRENT:-8}
+      PAYMENTS_CHARGE_SLOT_TIMEOUT: ${PAYMENTS_CHARGE_SLOT_TIMEOUT:-10}
+      PAYMENT_EXPIRY_MINUTES: ${PAYMENT_EXPIRY_MINUTES:-15840}
+      PAYMENT_REMINDER_FIRST_DAYS: ${PAYMENT_REMINDER_FIRST_DAYS:-5}
+      PAYMENT_REMINDER_SECOND_DAYS: ${PAYMENT_REMINDER_SECOND_DAYS:-10}
       WHATSAPP_PROVIDER: ${WHATSAPP_PROVIDER:-generic}
       WHATSAPP_API_URL: ${WHATSAPP_API_URL:-}
       WHATSAPP_API_TOKEN: ${WHATSAPP_API_TOKEN:-}
@@ -66,46 +93,79 @@ services:
       WHATSAPP_API_VERSION: ${WHATSAPP_API_VERSION:-v21.0}
       WHATSAPP_TEMPLATE_NAME: ${WHATSAPP_TEMPLATE_NAME:-}
       WHATSAPP_TEMPLATE_LANGUAGE: ${WHATSAPP_TEMPLATE_LANGUAGE:-pt_PT}
-      # Web Push (notificações do sistema no telemóvel, mesmo com a app fechada)
       VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
       VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
       VAPID_SUBJECT: ${VAPID_SUBJECT:-mailto:suporte@norteshopmoz.com}
-      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID}
-      FACEBOOK_APP_ID: ${FACEBOOK_APP_ID}
-      FACEBOOK_APP_SECRET: ${FACEBOOK_APP_SECRET}
-      # Supabase Auth (validação JWT via JWKS; vazio = modo legado)
+      AUDIT_WEBHOOK_URL: ${AUDIT_WEBHOOK_URL:-}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      FACEBOOK_APP_ID: ${FACEBOOK_APP_ID:-}
+      FACEBOOK_APP_SECRET: ${FACEBOOK_APP_SECRET:-}
       SUPABASE_URL: ${SUPABASE_URL:-}
       SUPABASE_JWKS_URL: ${SUPABASE_JWKS_URL:-}
       SUPABASE_ISSUER: ${SUPABASE_ISSUER:-}
       SUPABASE_JWT_AUDIENCE: ${SUPABASE_JWT_AUDIENCE:-authenticated}
       SUPABASE_SERVICE_ROLE_KEY: ${SUPABASE_SERVICE_ROLE_KEY:-}
-      # Com APP_BASE_URL=https:// use true; em teste HTTP local use false.
       APP_COOKIE_SECURE: ${APP_COOKIE_SECURE:-true}
       APP_COOKIE_DOMAIN: ${APP_COOKIE_DOMAIN:-}
-      SESSION_IDLE_TIMEOUT_MINUTES: ${SESSION_IDLE_TIMEOUT_MINUTES:-30}
-      # Chamadas externas (Resend/Google/Facebook) — proxy opcional.
+      RATE_LIMIT_AUTH_MAX: ${RATE_LIMIT_AUTH_MAX:-30}
+      RATE_LIMIT_API_MAX: ${RATE_LIMIT_API_MAX:-100}
+      RATE_LIMIT_ANON_MAX: ${RATE_LIMIT_ANON_MAX:-600}
+      RATE_LIMIT_SAFE_MAX: ${RATE_LIMIT_SAFE_MAX:-2000}
+      RATE_LIMIT_DEFAULT_MAX: ${RATE_LIMIT_DEFAULT_MAX:-60}
+      LOGIN_MAX_ATTEMPTS_PAIR: ${LOGIN_MAX_ATTEMPTS_PAIR:-5}
+      LOGIN_MAX_ATTEMPTS_EMAIL: ${LOGIN_MAX_ATTEMPTS_EMAIL:-15}
+      LOGIN_MAX_ATTEMPTS_IP: ${LOGIN_MAX_ATTEMPTS_IP:-200}
+      LOGIN_WINDOW_MINUTES: ${LOGIN_WINDOW_MINUTES:-15}
+      LOGIN_LOCKOUT_MINUTES: ${LOGIN_LOCKOUT_MINUTES:-5}
+      MAIL_THROTTLE_ENABLED: ${MAIL_THROTTLE_ENABLED:-true}
+      MAIL_MAX_PER_ADDRESS: ${MAIL_MAX_PER_ADDRESS:-3}
+      MAIL_ADDRESS_WINDOW_MINUTES: ${MAIL_ADDRESS_WINDOW_MINUTES:-60}
+      MAIL_MAX_GLOBAL_PER_HOUR: ${MAIL_MAX_GLOBAL_PER_HOUR:-500}
+      ORDERS_THROTTLE_ENABLED: ${ORDERS_THROTTLE_ENABLED:-true}
+      ORDERS_MAX_PER_CONTACT: ${ORDERS_MAX_PER_CONTACT:-3}
+      ORDERS_CONTACT_WINDOW_MINUTES: ${ORDERS_CONTACT_WINDOW_MINUTES:-60}
+      ORDERS_MAX_GLOBAL_PER_HOUR: ${ORDERS_MAX_GLOBAL_PER_HOUR:-1000}
+      ORDERS_RETENTION_DAYS: ${ORDERS_RETENTION_DAYS:-730}
+      GUEST_CART_RETENTION_DAYS: ${GUEST_CART_RETENTION_DAYS:-30}
+      GUEST_CART_MAX_COUNT: ${GUEST_CART_MAX_COUNT:-50000}
+      MAINTENANCE_CLEANUP_ENABLED: ${MAINTENANCE_CLEANUP_ENABLED:-true}
+      MAINTENANCE_INITIAL_DELAY_MS: ${MAINTENANCE_INITIAL_DELAY_MS:-900000}
+      MAINTENANCE_INTERVAL_MS: ${MAINTENANCE_INTERVAL_MS:-86400000}
+      MAINTENANCE_IDEMPOTENCY_MAX_KEYS: ${MAINTENANCE_IDEMPOTENCY_MAX_KEYS:-2000}
       HTTPS_PROXY: ${HTTPS_PROXY:-}
       HTTP_PROXY: ${HTTP_PROXY:-}
       NO_PROXY: ${NO_PROXY:-localhost,127.0.0.1}
       JAVA_TOOL_OPTIONS: "-Djava.net.preferIPv4Stack=true"
       LOGGING_LEVEL_ROOT: WARN
       LOGGING_LEVEL_MZ_NORTESHOPMOZ: INFO
+      SPRINGDOC_ENABLED: ${SPRINGDOC_ENABLED:-false}
       SPRING_PROFILES_ACTIVE: prod
     ports:
       - "127.0.0.1:8080:8080"
+    volumes:
+      - ./scripts/local-prod-guard.sh:/usr/local/bin/local-prod-guard.sh:ro
+      - local_prod_uploads:/app/uploads
     restart: unless-stopped
+    logging: *default-logging
+    deploy:
+      resources:
+        limits:
+          memory: 2G
+        reservations:
+          memory: 1G
     healthcheck:
-      # liveness: não depende de Redis/DB (ver docker-compose.prod.yml).
       test: ["CMD", "curl", "-fsS", "http://localhost:8080/actuator/health/liveness"]
       interval: 30s
       timeout: 10s
       retries: 3
       start_period: 40s
 
+volumes:
+  local_prod_uploads:
+
 networks:
   default:
     name: nsm-local-prod-network
     driver: bridge
     driver_opts:
-      # Mesma razão do docker-compose.yml/prod: path MTU reduzido na VPS.
       com.docker.network.driver.mtu: "1200"

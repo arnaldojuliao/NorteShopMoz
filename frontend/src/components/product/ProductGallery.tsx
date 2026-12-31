@@ -5,6 +5,7 @@ import { ChevronLeft, ChevronRight, Expand, X } from "lucide-react";
 import { ProductImage } from "@/components/product/ProductImage";
 import type { Product } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { useDialog } from "@/lib/useDialog";
 
 /**
  * Galeria do produto: imagem principal com setas, contador, pontos, swipe
@@ -16,6 +17,7 @@ import { cn } from "@/lib/utils";
 export function ProductGallery({ product }: { product: Product }) {
   const [active, setActive] = useState(0);
   const [zoomOpen, setZoomOpen] = useState(false);
+  const zoomRef = useRef<HTMLDivElement>(null);
   const touchStartX = useRef<number | null>(null);
   const images = useMemo(() => product.images.filter(Boolean), [product.images]);
   const total = images.length || 1;
@@ -36,21 +38,18 @@ export function ProductGallery({ product }: { product: Product }) {
     }
   }, [images, safeActive]);
 
-  // Modal de ampliação: Escape fecha e o scroll da página fica bloqueado.
+  // Modal de ampliação: trap/restauro/Escape/scroll ficam a cargo do useDialog.
+  useDialog(zoomOpen, zoomRef, { onClose: () => setZoomOpen(false) });
+
+  // Setas esquerda/direita mudam de imagem durante a ampliação.
   useEffect(() => {
     if (!zoomOpen) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setZoomOpen(false);
       if (e.key === "ArrowRight") setActive((i) => (i + 1) % total);
       if (e.key === "ArrowLeft") setActive((i) => (i - 1 + total) % total);
     };
     document.addEventListener("keydown", onKey);
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    return () => {
-      document.removeEventListener("keydown", onKey);
-      document.body.style.overflow = previousOverflow;
-    };
+    return () => document.removeEventListener("keydown", onKey);
   }, [zoomOpen, total]);
 
   const onKeyDown = (e: React.KeyboardEvent) => {
@@ -99,7 +98,7 @@ export function ProductGallery({ product }: { product: Product }) {
         <button
           type="button"
           onClick={() => setZoomOpen(true)}
-          className="group relative block aspect-[4/3] w-full cursor-zoom-in outline-none sm:aspect-square"
+          className="group relative block aspect-[4/3] w-full cursor-zoom-in focus-visible:outline-2 focus-visible:outline-offset-[-4px] focus-visible:outline-primary-600 sm:aspect-square"
           aria-label={`Ampliar imagem ${safeActive + 1} de ${total}`}
         >
           <ProductImage
@@ -141,8 +140,8 @@ export function ProductGallery({ product }: { product: Product }) {
               {safeActive + 1} / {images.length}
             </span>
             <div
-              className="absolute bottom-4 left-1/2 flex -translate-x-1/2 items-center gap-1.5"
-              role="tablist"
+              className="absolute bottom-1 left-1/2 flex -translate-x-1/2 items-center gap-0.5"
+              role="group"
               aria-label="Escolher imagem"
             >
               {images.map((_, i) => (
@@ -152,13 +151,17 @@ export function ProductGallery({ product }: { product: Product }) {
                   onClick={() => goTo(i)}
                   aria-label={`Ir para a imagem ${i + 1}`}
                   aria-current={i === safeActive ? "true" : undefined}
-                  className={cn(
-                    "h-2 rounded-full transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-600",
-                    i === safeActive
-                      ? "w-5 bg-white shadow-sm"
-                      : "w-2 bg-white/60 hover:bg-white/85",
-                  )}
-                />
+                  className="group flex size-11 items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-offset-[-4px] focus-visible:outline-white"
+                >
+                  <span
+                    className={cn(
+                      "block h-2 rounded-full transition-all",
+                      i === safeActive
+                        ? "w-5 bg-white shadow-sm"
+                        : "w-2 bg-white/80 group-hover:bg-white",
+                    )}
+                  />
+                </button>
               ))}
             </div>
           </>
@@ -167,7 +170,9 @@ export function ProductGallery({ product }: { product: Product }) {
 
       {zoomOpen && (
         <div
-          className="fixed inset-0 z-[100] flex flex-col bg-navy-950/95"
+          ref={zoomRef}
+          tabIndex={-1}
+          className="fixed inset-0 z-[100] flex flex-col bg-navy-950/95 outline-none"
           role="dialog"
           aria-modal="true"
           aria-label={`${product.name} — imagem ampliada ${safeActive + 1} de ${total}`}
@@ -181,7 +186,7 @@ export function ProductGallery({ product }: { product: Product }) {
               type="button"
               autoFocus
               onClick={() => setZoomOpen(false)}
-              className="flex size-10 items-center justify-center rounded-full bg-white/10 transition hover:bg-white/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+              className="flex size-11 items-center justify-center rounded-full bg-white/10 transition hover:bg-white/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
               aria-label="Fechar ampliação"
             >
               <X className="size-5" />

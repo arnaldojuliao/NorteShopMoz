@@ -16,7 +16,9 @@ services:
       context: ./backend
     container_name: nsm-api
     ports:
-      - "8080:8080"
+      # Loopback apenas: evita expor a API/actuator diretamente na rede local
+      # ou num VPS; o tráfego público passa pelo nginx/cloudflared/túnel.
+      - "127.0.0.1:8080:8080"
     environment:
       # Base de dados — Supabase (Session Pooler :5432, ?sslmode=require).
       # O backend aceita a URI postgresql:// e converte-a para JDBC; DB_USER/
@@ -24,6 +26,9 @@ services:
       DB_URL: ${DB_URL}
       DB_USER: ${DB_USER:-}
       DB_PASSWORD: ${DB_PASSWORD:-}
+      DB_POOL_SIZE: ${DB_POOL_SIZE:-20}
+      DB_POOL_MIN_IDLE: ${DB_POOL_MIN_IDLE:-5}
+      DB_POOL_CONNECTION_TIMEOUT_MS: ${DB_POOL_CONNECTION_TIMEOUT_MS:-10000}
 
       # Redis — Upstash (TLS obrigatório). application.yaml lê estas variáveis
       # (host/porta/username/password/ssl).
@@ -32,16 +37,20 @@ services:
       REDIS_USERNAME: ${REDIS_USERNAME:-default}
       REDIS_PASSWORD: ${REDIS_PASSWORD:-}
       REDIS_SSL: ${REDIS_SSL:-true}
+      REDIS_TIMEOUT: ${REDIS_TIMEOUT:-1s}
 
       # Cache do catálogo (opcional). Vazio = usa a ligação principal.
       CACHE_REDIS_HOST: ${CACHE_REDIS_HOST:-}
-      CACHE_REDIS_PORT: ${CACHE_REDIS_PORT:-0}
+      CACHE_REDIS_PORT: ${CACHE_REDIS_PORT:-6379}
       CACHE_REDIS_USERNAME: ${CACHE_REDIS_USERNAME:-default}
       CACHE_REDIS_PASSWORD: ${CACHE_REDIS_PASSWORD:-}
       CACHE_REDIS_DATABASE: ${CACHE_REDIS_DATABASE:-0}
       CACHE_REDIS_SSL: ${CACHE_REDIS_SSL:-true}
 
       JWT_SECRET: ${JWT_SECRET}  # OBRIGATÓRIO - mínimo 32 chars (openssl rand -base64 48)
+      JWT_EXPIRATION: ${JWT_EXPIRATION:-3600}
+      JWT_REFRESH_EXPIRATION: ${JWT_REFRESH_EXPIRATION:-2592000}
+      SESSION_IDLE_TIMEOUT_MINUTES: ${SESSION_IDLE_TIMEOUT_MINUTES:-30}
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS}  # ex: https://loja.mz,https://www.loja.mz
       # Email transacional (Resend)
       RESEND_API_KEY: ${RESEND_API_KEY}
@@ -85,6 +94,35 @@ services:
       # Cookies
       APP_COOKIE_SECURE: ${APP_COOKIE_SECURE:-true}
       APP_COOKIE_DOMAIN: ${APP_COOKIE_DOMAIN:-}
+      # Rate limit / lockout / travões / retenção / manutenção
+      RATE_LIMIT_AUTH_MAX: ${RATE_LIMIT_AUTH_MAX:-30}
+      RATE_LIMIT_API_MAX: ${RATE_LIMIT_API_MAX:-100}
+      RATE_LIMIT_ANON_MAX: ${RATE_LIMIT_ANON_MAX:-600}
+      RATE_LIMIT_SAFE_MAX: ${RATE_LIMIT_SAFE_MAX:-2000}
+      RATE_LIMIT_DEFAULT_MAX: ${RATE_LIMIT_DEFAULT_MAX:-60}
+      LOGIN_MAX_ATTEMPTS_PAIR: ${LOGIN_MAX_ATTEMPTS_PAIR:-5}
+      LOGIN_MAX_ATTEMPTS_EMAIL: ${LOGIN_MAX_ATTEMPTS_EMAIL:-15}
+      LOGIN_MAX_ATTEMPTS_IP: ${LOGIN_MAX_ATTEMPTS_IP:-200}
+      LOGIN_WINDOW_MINUTES: ${LOGIN_WINDOW_MINUTES:-15}
+      LOGIN_LOCKOUT_MINUTES: ${LOGIN_LOCKOUT_MINUTES:-5}
+      MAIL_THROTTLE_ENABLED: ${MAIL_THROTTLE_ENABLED:-true}
+      MAIL_MAX_PER_ADDRESS: ${MAIL_MAX_PER_ADDRESS:-3}
+      MAIL_ADDRESS_WINDOW_MINUTES: ${MAIL_ADDRESS_WINDOW_MINUTES:-60}
+      MAIL_MAX_GLOBAL_PER_HOUR: ${MAIL_MAX_GLOBAL_PER_HOUR:-500}
+      ORDERS_THROTTLE_ENABLED: ${ORDERS_THROTTLE_ENABLED:-true}
+      ORDERS_MAX_PER_CONTACT: ${ORDERS_MAX_PER_CONTACT:-3}
+      ORDERS_CONTACT_WINDOW_MINUTES: ${ORDERS_CONTACT_WINDOW_MINUTES:-60}
+      ORDERS_MAX_GLOBAL_PER_HOUR: ${ORDERS_MAX_GLOBAL_PER_HOUR:-1000}
+      ORDERS_RETENTION_DAYS: ${ORDERS_RETENTION_DAYS:-730}
+      GUEST_CART_RETENTION_DAYS: ${GUEST_CART_RETENTION_DAYS:-30}
+      GUEST_CART_MAX_COUNT: ${GUEST_CART_MAX_COUNT:-50000}
+      MAINTENANCE_CLEANUP_ENABLED: ${MAINTENANCE_CLEANUP_ENABLED:-true}
+      MAINTENANCE_INITIAL_DELAY_MS: ${MAINTENANCE_INITIAL_DELAY_MS:-900000}
+      MAINTENANCE_INTERVAL_MS: ${MAINTENANCE_INTERVAL_MS:-86400000}
+      MAINTENANCE_IDEMPOTENCY_MAX_KEYS: ${MAINTENANCE_IDEMPOTENCY_MAX_KEYS:-2000}
+      PAYMENTS_MAX_CONCURRENT: ${PAYMENTS_MAX_CONCURRENT:-8}
+      PAYMENTS_CHARGE_SLOT_TIMEOUT: ${PAYMENTS_CHARGE_SLOT_TIMEOUT:-10}
+      SPRINGDOC_ENABLED: ${SPRINGDOC_ENABLED:-true}
       # Força IPv4 na JVM: em redes sem rota IPv6, o DNS pode devolver apenas
       # registos AAAA e as chamadas externas (Resend, Google, Facebook) falham
       # com "Network is unreachable".

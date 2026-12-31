@@ -261,8 +261,8 @@ export function OrderCard({
                 <li key={label} className="flex min-w-0 flex-1 items-center gap-1">
                   <span
                     className={cn(
-                      "flex size-5 shrink-0 items-center justify-center rounded-full text-[10px] font-bold",
-                      reached ? "bg-emerald-600 text-white" : "bg-slate-100 text-slate-400",
+                      "flex size-5 shrink-0 items-center justify-center rounded-full text-xs font-bold",
+                      reached ? "bg-success text-white" : "bg-slate-100 text-slate-400",
                     )}
                     aria-hidden
                   >
@@ -270,7 +270,7 @@ export function OrderCard({
                   </span>
                   <span
                     className={cn(
-                      "truncate text-[10px] font-semibold sm:text-[11px]",
+                      "truncate text-xs font-semibold sm:text-xs",
                       reached ? "text-slate-700" : "text-slate-400",
                     )}
                   >
@@ -280,7 +280,7 @@ export function OrderCard({
                     <span
                       className={cn(
                         "mx-0.5 hidden h-0.5 flex-1 rounded sm:block",
-                        idx < stage ? "bg-emerald-500" : "bg-slate-200",
+                        idx < stage ? "bg-success" : "bg-slate-200",
                       )}
                       aria-hidden
                     />
@@ -293,7 +293,7 @@ export function OrderCard({
             <p className="mt-2 flex flex-wrap items-center gap-1.5 text-xs text-slate-600">
               <Truck className="size-3.5 text-primary-600" aria-hidden />
               <span className="font-semibold text-slate-800">Tracking:</span>
-              <span className="rounded-lg bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-bold text-slate-800">
+              <span className="rounded-lg bg-slate-100 px-2 py-0.5 font-mono text-xs font-bold text-slate-800">
                 {order.trackingCode}
               </span>
             </p>
@@ -457,7 +457,7 @@ export function OrderCard({
             aria-label={`Mais ações para o pedido ${order.id}`}
             aria-haspopup="menu"
             aria-expanded={menuOpen}
-            className="flex size-9 items-center justify-center rounded-xl border border-slate-200 text-slate-500 transition hover:border-slate-300 hover:text-slate-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-600"
+            className="flex size-11 items-center justify-center rounded-xl border border-border-control text-slate-500 transition hover:border-primary-600 hover:text-slate-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-600"
           >
             <MoreVertical className="size-4" aria-hidden />
           </button>

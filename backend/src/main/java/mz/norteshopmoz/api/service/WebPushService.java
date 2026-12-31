@@ -3,10 +3,13 @@ package mz.norteshopmoz.api.service;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.ByteArrayOutputStream;
 import java.math.BigInteger;
+import java.net.InetAddress;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.util.Locale;
+import mz.norteshopmoz.api.exception.ApiException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyFactory;
@@ -78,13 +81,32 @@ public class WebPushService {
     private final String subject;
     private final ECPrivateKeySpec privateKeySpec;
     private final ECParameterSpec ecParams;
+    /** Apenas para testes locais com servidor HTTP em loopback; nunca em produção. */
+    private final boolean allowLocalTestEndpoints;
+
+    /** Hosts oficiais dos serviços de Web Push aceites (sufixo exato). */
+    private static final List<String> ALLOWED_PUSH_HOSTS = List.of(
+            "fcm.googleapis.com",
+            "updates.push.services.mozilla.com",
+            "push.services.mozilla.com",
+            "web.push.apple.com",
+            "push.apple.com");
 
     public WebPushService(PushSubscriptionRepository repository, WebPushProperties props) {
+        this(repository, props, false);
+    }
+
+    WebPushService(PushSubscriptionRepository repository, WebPushProperties props,
+            boolean allowLocalTestEndpoints) {
         this.repository = repository;
+        this.allowLocalTestEndpoints = allowLocalTestEndpoints;
         this.publicKey = props == null ? null : trimToNull(props.publicKey());
         this.privateKey = props == null ? null : trimToNull(props.privateKey());
         this.subject = props == null ? "mailto:suporte@norteshopmoz.com" : props.resolvedSubject();
-        this.http = HttpClient.newBuilder().connectTimeout(SEND_TIMEOUT).build();
+        this.http = HttpClient.newBuilder()
+                .connectTimeout(SEND_TIMEOUT)
+                .followRedirects(HttpClient.Redirect.NEVER)
+                .build();
 
         ECParameterSpec params = ecParams();
         this.ecParams = params;
@@ -126,21 +148,44 @@ public class WebPushService {
         if (userId == null || userId.isBlank()) {
             throw new IllegalArgumentException("userId obrigatório");
         }
-        String normalizedEndpoint = endpoint == null ? "" : endpoint.trim();
-        if (normalizedEndpoint.isEmpty() || p256dh == null || p256dh.isBlank()
-                || auth == null || auth.isBlank()) {
+        String normalizedEndpoint = normalizeEndpoint(endpoint, true);
+        if (p256dh == null || p256dh.isBlank() || auth == null || auth.isBlank()) {
             throw new IllegalArgumentException("Subscrição push inválida");
         }
+        try {
+            decodePublicKey(p256dh, ecParams);
+            byte[] authBytes = B64URL_DECODER.decode(auth.trim());
+            if (authBytes.length != 16) {
+                throw new IllegalArgumentException("auth inválido");
+            }
+        } catch (Exception e) {
+            throw ApiException.badRequest("Chaves de subscrição push inválidas");
+        }
         Optional<PushSubscription> existing = repository.findByEndpoint(normalizedEndpoint);
-        PushSubscription sub = existing.orElseGet(() -> PushSubscription.builder()
+        if (existing.isPresent()) {
+            PushSubscription found = existing.get();
+            if (found.getUserId() != null && !found.getUserId().equals(userId)) {
+                // Nunca transferir silenciosamente a subscrição de outro utilizador.
+                throw ApiException.conflict("Esta subscrição push já pertence a outra conta");
+            }
+            found.setP256dh(p256dh.trim());
+            found.setAuth(auth.trim());
+            if (userAgent != null && !userAgent.isBlank()) {
+                found.setUserAgent(userAgent.length() > 300 ? userAgent.substring(0, 300) : userAgent);
+            }
+            repository.save(found);
+            return;
+        }
+        if (repository.findByUserId(userId).size() >= 25) {
+            throw ApiException.badRequest("Demasiadas subscrições push para esta conta");
+        }
+        PushSubscription sub = PushSubscription.builder()
                 .endpoint(normalizedEndpoint)
+                .userId(userId)
+                .p256dh(p256dh.trim())
+                .auth(auth.trim())
                 .createdAt(Instant.now())
-                .build());
-        // O mesmo browser pode mudar de conta: a subscrição passa a pertencer ao
-        // utilizador que a registou agora (não deve receber avisos da conta antiga).
-        sub.setUserId(userId);
-        sub.setP256dh(p256dh.trim());
-        sub.setAuth(auth.trim());
+                .build();
         if (userAgent != null && !userAgent.isBlank()) {
             sub.setUserAgent(userAgent.length() > 300 ? userAgent.substring(0, 300) : userAgent);
         }
@@ -214,7 +259,7 @@ public class WebPushService {
 
     private void sendAsync(PushSubscription subscription, byte[] payload) {
         try {
-            URI uri = URI.create(subscription.getEndpoint());
+            URI uri = validatedEndpointUri(subscription.getEndpoint());
             byte[] body = encrypt(subscription, payload);
             String jwt = vapidJwt(uri);
             HttpRequest request = HttpRequest.newBuilder(uri)
@@ -247,6 +292,79 @@ public class WebPushService {
         } catch (Exception e) {
             log.warn("Não foi possível preparar envio push (ignorado): {}", e.getMessage());
         }
+    }
+
+    /** Endpoint seguro (HTTPS, host allowlist, sem credenciais na URL). */
+    private String normalizeEndpoint(String endpoint, boolean forStore) {
+        try {
+            URI uri = URI.create(endpoint == null ? "" : endpoint.trim());
+            if (!uri.isAbsolute() || uri.getHost() == null || uri.getUserInfo() != null || uri.getFragment() != null) {
+                throw new IllegalArgumentException("endpoint inválido");
+            }
+            String scheme = uri.getScheme().toLowerCase(Locale.ROOT);
+            if (allowLocalTestEndpoints && isLoopbackHost(uri.getHost())
+                    && ("http".equals(scheme) || "https".equals(scheme))) {
+                return uri.toString();
+            }
+            if (!"https".equals(scheme)) {
+                throw new IllegalArgumentException("endpoint tem de usar https://");
+            }
+            String host = uri.getHost().toLowerCase(Locale.ROOT);
+            if (!isAllowedPushHost(host)) {
+                throw new IllegalArgumentException("host de Web Push não permitido");
+            }
+            ensurePublicAddresses(host);
+            return uri.toString();
+        } catch (IllegalArgumentException e) {
+            throw ApiException.badRequest("Endpoint de Web Push inválido: use https de um serviço de push conhecido");
+        } catch (Exception e) {
+            throw ApiException.badRequest("Endpoint de Web Push inválido");
+        }
+    }
+
+    private URI validatedEndpointUri(String endpoint) {
+        String normalized = normalizeEndpoint(endpoint, false);
+        return URI.create(normalized);
+    }
+
+    private static boolean isAllowedPushHost(String host) {
+        for (String allowed : ALLOWED_PUSH_HOSTS) {
+            if (host.equals(allowed) || host.endsWith("." + allowed)) {
+                return true;
+            }
+        }
+        // Windows Notification Service usa subdomínios wns2-*.notify.windows.com
+        return host.endsWith(".notify.windows.com") && host.matches("^[a-z0-9-]+\\.notify\\.windows\\.com$");
+    }
+
+    private static boolean isLoopbackHost(String host) {
+        return "localhost".equalsIgnoreCase(host) || "127.0.0.1".equals(host) || "::1".equals(host);
+    }
+
+    /** Rejeita hosts que resolvam para IPs privados/loopback/link-local (SSRF + DNS rebinding). */
+    private static void ensurePublicAddresses(String host) throws Exception {
+        for (InetAddress address : InetAddress.getAllByName(host)) {
+            if (isBlockedAddress(address)) {
+                throw new IllegalArgumentException("endpoint resolve para endereço interno");
+            }
+        }
+    }
+
+    private static boolean isBlockedAddress(InetAddress address) {
+        if (address.isAnyLocalAddress() || address.isLoopbackAddress()
+                || address.isLinkLocalAddress() || address.isSiteLocalAddress()
+                || address.isMulticastAddress()) {
+            return true;
+        }
+        byte[] raw = address.getAddress();
+        if (raw.length == 16) {
+            int first = raw[0] & 0xFF;
+            // IPv6 unique local fc00::/7
+            if ((first & 0xFE) == 0xFC) {
+                return true;
+            }
+        }
+        return false;
     }
 
     // ── Encriptação RFC 8291 (aes128gcm) ───────────────────────────────────────

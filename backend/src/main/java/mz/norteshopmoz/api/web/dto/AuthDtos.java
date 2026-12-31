@@ -21,12 +21,14 @@ public final class AuthDtos {
             @NotBlank(message = "Nome é obrigatório") @Size(max = 100, message = "Nome demasiado longo") String fullName,
             @NotBlank(message = "Email é obrigatório") @Email(message = "Email inválido") @Size(max = 255) String email,
             @NotBlank(message = "Palavra-passe é obrigatória")
+            @Size(max = 200, message = "Palavra-passe demasiado longa")
             @Pattern(regexp = PASSWORD_PATTERN, message = PASSWORD_MESSAGE) String password,
             @Size(max = 20, message = "Telefone demasiado longo") String phone) {}
 
     public record LoginRequest(
-            @NotBlank(message = "Email é obrigatório") @Email(message = "Email inválido") String email,
-            @NotBlank(message = "Palavra-passe é obrigatória") String password,
+            @NotBlank(message = "Email é obrigatório") @Email(message = "Email inválido") @Size(max = 255) String email,
+            @NotBlank(message = "Palavra-passe é obrigatória")
+            @Size(max = 200, message = "Palavra-passe demasiado longa") String password,
             Boolean rememberMe) {}
 
     /**
@@ -59,6 +61,7 @@ public final class AuthDtos {
     public record ResetPasswordRequest(
             @NotBlank(message = "Token é obrigatório") String token,
             @NotBlank(message = "Palavra-passe é obrigatória")
+            @Size(max = 200, message = "Palavra-passe demasiado longa")
             @Pattern(regexp = PASSWORD_PATTERN, message = PASSWORD_MESSAGE) String password) {}
 
     /** Pedido de renovação de access token via refresh token (opcional — vem do cookie). */

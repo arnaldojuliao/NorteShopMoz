@@ -3,9 +3,9 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import {
-  Globe,
   Headset,
   Heart,
+  Settings,
   ShoppingCart,
   Truck,
 } from "lucide-react";
@@ -170,11 +170,11 @@ export function Header({ className }: { className?: string }) {
 
           <Link
             href="/configuracoes"
-            aria-label="Idioma — Português (Moçambique)"
-            title="Idioma: Português (Moçambique)"
+            aria-label="Definições da conta"
+            title="Definições"
             className="flex items-center justify-center rounded-xl p-2.5 text-white transition hover:bg-white/15"
           >
-            <Globe className="size-6" />
+            <Settings className="size-6" />
           </Link>
         </div>
       </div>

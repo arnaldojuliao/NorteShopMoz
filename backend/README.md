@@ -149,12 +149,22 @@ cd backend && mvn -B -DskipTests package
 | `SUPABASE_JWT_AUDIENCE` | `authenticated`                                 | **Opcional**: valor esperado no claim `aud` dos access tokens Supabase |
 | `SUPABASE_SERVICE_ROLE_KEY` | vazio                                       | **Reservada** para operações administrativas futuras no backend. Secreta; nunca no frontend |
 | `CORS_ALLOWED_ORIGINS`  | `http://localhost:3000`                        | Origens permitidas (vírgula separa)    |
-| `PAYMENTS_MODE`         | `simulated`                                    | Gateway de pagamentos (`simulated`/`live`) |
+| `PAYMENTS_MODE`         | `simulated`                                    | Gateway de pagamentos (`simulated`/`live`). `simulated` só é registado fora do perfil `prod` (em `prod` fica sem gateway e os métodos respondem 503) |
 | `PAYMENTS_API_KEY`      | —                                              | Chave da Debito Pay (`sk_live_…`/`sk_sandbox_…`, obrigatória com `live`) |
 | `PAYMENTS_MERCHANT_ID` / `PAYMENTS_WALLET_CODE` | —                                    | UUID do merchant e código da carteira (obrigatórios com `live`) |
 | `PAYMENTS_BASE_URL`     | `https://api.debitopay.com/functions/v1`       | Raiz da API da Debito Pay (sandbox usa a mesma URL com chave `sk_sandbox_…`) |
 | `PAYMENTS_WEBHOOK_SECRET` | —                                            | Assina as notificações (`X-DebitoPay-Signature` + `X-DebitoPay-Timestamp`) |
 | `PAYMENTS_WEBHOOK_URL` / `PAYMENTS_RETURN_URL` | —                       | URLs públicos enviados em cada pagamento |
+| `PAYMENTS_TIMEOUT_MS` / `PAYMENTS_MAX_CONCURRENT` / `PAYMENTS_CHARGE_SLOT_TIMEOUT` | `15000` / `8` / `10` | Timeout HTTP, teto de cobranças simultâneas e espera por vaga (bulkhead) |
+| `ADMIN_EMAIL` / `ADMIN_PASSWORD` | `admin@norteshopmoz.com` / `Admin@2026` (dev) | Conta ADMIN semeada; em `prod` a password de desenvolvimento é recusada e exige-se ≥12 caracteres |
+| `TRUSTED_PROXIES` / `CLIENT_IP_HEADER` / `PROXY_TOKEN` | vazio | Proxy inverso fidedigno (IPs/CIDR), cabeçalho de IP do cliente e segredo `X-Proxy-Token` (rate limit/lockout pelo cliente real) |
+| `RATE_LIMIT_AUTH_MAX` / `RATE_LIMIT_API_MAX` / `RATE_LIMIT_ANON_MAX` / `RATE_LIMIT_SAFE_MAX` / `RATE_LIMIT_DEFAULT_MAX` | `30` / `100` / `600` / `2000` / `60` | Tetos por minuto dos baldes de rate limit |
+| `LOGIN_MAX_ATTEMPTS_PAIR` / `LOGIN_MAX_ATTEMPTS_EMAIL` / `LOGIN_MAX_ATTEMPTS_IP` / `LOGIN_WINDOW_MINUTES` / `LOGIN_LOCKOUT_MINUTES` | `5` / `15` / `200` / `15` / `5` | Política de lockout de login |
+| `MAIL_THROTTLE_ENABLED` / `MAIL_MAX_PER_ADDRESS` / `MAIL_ADDRESS_WINDOW_MINUTES` / `MAIL_MAX_GLOBAL_PER_HOUR` | `true` / `3` / `60` / `500` | Travão de emails públicos (registo/recuperação/reenvio) |
+| `ORDERS_THROTTLE_ENABLED` / `ORDERS_MAX_PER_CONTACT` / `ORDERS_CONTACT_WINDOW_MINUTES` / `ORDERS_MAX_GLOBAL_PER_HOUR` / `ORDERS_RETENTION_DAYS` | `true` / `3` / `60` / `1000` / `730` | Travão do checkout e retenção de pedidos terminais |
+| `GUEST_CART_RETENTION_DAYS` / `GUEST_CART_CLEANUP_ENABLED` / `GUEST_CART_MAX_COUNT` | `30` / `true` / `50000` | Expurgo de carrinhos de convidado inativos |
+| `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` / `VAPID_SUBJECT` | — / — / `mailto:suporte@norteshopmoz.com` | Web Push (gerar com `node scripts/generate-vapid-keys.mjs`) |
+| `UPLOAD_DIR` / `SPRINGDOC_ENABLED` / `SCHEDULER_POOL_SIZE` | `./uploads` / `true` (`false` em `prod`) / `3` | Uploads locais, Swagger/OpenAPI e pool dos agendadores |
 | `PAYMENT_EXPIRY_MINUTES` | `15840` (11 dias)                             | Pedidos em "Aguarda pagamento" mais antigos são cancelados e o stock reposto (`0` desliga) |
 | `PAYMENT_REMINDER_FIRST_DAYS` / `PAYMENT_REMINDER_SECOND_DAYS` | `5` / `10` | Lembretes por email de pagamento pendente (1.º ao 5.º dia, 2.º 5 dias depois — máximo 2 por pedido; depois o sistema para) |
 | `WHATSAPP_PROVIDER`     | `generic`                                       | Canal WhatsApp: `generic` (POST `{to, message}`) ou `cloud` (WhatsApp Cloud API oficial da Meta) |
@@ -309,9 +319,12 @@ utilizador autenticado. Com sessão de cookie, a escrita exige CSRF
 **Métodos de pagamento aceites**: M-Pesa, e-Mola, mKesh e cartão Visa/Mastercard
 (rótulos ou aliases em inglês). Todos são **pagos online** e passam pelo gateway:
 
-- `PAYMENTS_MODE=simulated` (omissão, dev/testes) — o servidor força uma
-  referência realista sem cobrar e o pedido entra em **"Aguarda pagamento"**
-  (ex.: `SIM-4F3K9Q2X7Z`), à espera de confirmação do webhook.
+- `PAYMENTS_MODE=simulated` (omissão, dev/testes; **não registado em `prod`**) —
+  o servidor gera uma referência local `SIM-…` sem cobrar, **sem link de
+  pagamento**, e o pedido entra em **"Aguarda pagamento"** (ex.:
+  `SIM-4F3K9Q2X7Z`), à espera de confirmação (webhook assinado/admin). Com
+  `PAYMENTS_MODE=simulated` em `prod` não há gateway: os métodos ficam
+  indisponíveis (503) e o checkout oculta-os.
 - `PAYMENTS_MODE=live` — o adaptador da **Debito Pay** cria o pagamento
   (`POST {base-url}/payment-orchestrator`, `{action: "process"}`) e devolve
   `payment_id` e, para cartão, `checkout_url`: o checkout redireciona o cliente
@@ -687,21 +700,46 @@ const { data } = await res.json();
 ## Testes
 
 ```bash
-cd backend && mvn test        # testes de contexto (Boot 4 starters test incluídos)
+# JUnit/Spring: H2 em memória + Redis local em localhost:6379 (rate limit,
+# cache e idempotência); FlywayMigrationTest usa Testcontainers/Docker e é
+# ignorado se o Docker não estiver disponível.
+cd backend
+mvn test
+mvn -B jacoco:report   # relatório em target/site/jacoco (após mvn test)
 
-# Validação do contrato REST contra uma API a correr:
-node backend/scripts/validate-api.mjs
+# Validação do contrato REST contra uma API a correr (DESTRUTIVO: cria/remove
+# utilizadores, pedidos, cupões, reviews, favoritos, carrinhos e endereços e
+# cancela pedidos — usar apenas contra BD local ou efémera de CI):
+API_BASE=http://localhost:8080 node scripts/validate-api.mjs
+```
+
+A partir da raiz do repositório, o comando equivalente é:
+
+```bash
 API_BASE=http://localhost:8080 node backend/scripts/validate-api.mjs
 ```
 
-> O script valida **115 verificações** de ponta a ponta: catálogo (filtros,
-> pesquisa, ordenação, limit), categorias, reviews (GET + submissão), JWT
-> (registo/login/me), favoritos, carrinho, pedidos (totais recalculados, checkout
-> autenticado, isolamento por utilizador), **pagamentos online** (M-Pesa, e-Mola e
-> cartão — referência, estado inicial e validações), transições admin da timeline,
-> **newsletter** e **endereços**. Corra-o **duas vezes seguidas** para exercitar a
+> O script usa por omissão `API_BASE=http://localhost:8080` (porta da API em
+> `application.yaml`), valida **115 verificações** de ponta a ponta e sai com
+> código ≠ 0 se alguma falhar: catálogo (filtros, pesquisa, ordenação, limit),
+> categorias, reviews (GET + submissão + moderação admin), auth JWT (registo,
+> login, me, cookies/CSRF), favoritos, carrinho, pedidos (totais recalculados,
+> checkout autenticado, isolamento por utilizador, paginação/filtros admin),
+> **pagamentos online** (M-Pesa/e-Mola/cartão — `SIM-…`, estado inicial,
+> validações e métodos removidos), transições admin da timeline/estatísticas,
+> **newsletter**, **endereços**, **cupões** (validação pública + CRUD admin) e
+> **cancelamento** (dono/admin/estado terminal).
+>
+> **Credenciais e segurança:** em local usa por omissão a conta seed
+> `admin@norteshopmoz.com` / `Admin@2026` (perfil dev); defina
+> `ADMIN_EMAIL`/`ADMIN_PASSWORD` para outra conta. O script recusa hosts não
+> locais a menos que `ALLOW_NON_LOCAL=1` seja definido explicitamente — e nesse
+> caso exige `ADMIN_EMAIL` e `ADMIN_PASSWORD` (sem fallback de desenvolvimento).
+> Corra-o **duas vezes seguidas** contra a mesma API local para exercitar a
 > leitura do cache Redis na 2ª execução.
 >
 > ⚠️ Ao alterar o modelo de dados: limpe a cache Redis (Upstash → Data Browser,
 > chaves `nsm:*`) e faça `mvn -B -DskipTests package` para o jar incluir as
 > alterações antes de o correr.
+
+Documentação relacionada: [`README.md` principal](../README.md) (arquitetura, CI/CD e produção), [`SECRET_ROTATION.md`](../SECRET_ROTATION.md) (rotação de segredos) e [`ZOHO_MAIL_SETUP.md`](../ZOHO_MAIL_SETUP.md) (caixas de email humanas).

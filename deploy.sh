@@ -4,38 +4,41 @@
 # Uso: ./deploy.sh [prod|staging]
 #
 # Variáveis opcionais:
-#   SKIP_BACKUP=1     não faz o dump pré-deploy (não recomendado: as migrações
-#                     Flyway correm no arranque da API e não têm rollback)
-#   SKIP_PORT_CHECK=1 não verifica se as portas publicadas estão livres (não
-#                     recomendado: um contentor arranca SEM rede e sem porta)
-#   BACKUP_DIR        destino dos dumps (por omissão ./backups)
-#
-# BACKUP OFF-SITE (OBRIGATÓRIO):
-#   Um dump guardado só no mesmo VPS não é um backup — quando o host se perde
-#   (disco, ransomware, corrupção), perde-se TAMBÉM a única cópia. Por isso o
-#   deploy só avança depois de confirmar uma cópia FORA da máquina. Configure no
-#   .env.prod uma das duas vias:
-#     BACKUP_S3_BUCKET=<bucket>          (requer o CLI 'aws' no PATH)
-#     OFFSITE_BACKUP_CMD='<comando>'     (recebe o caminho do dump como $1)
-#   Para forçar a avançar sem cópia off-site (NÃO recomendado):
-#     SKIP_OFFSITE_BACKUP=1
+#   SKIP_BACKUP=1             não faz o dump pré-deploy (não recomendado)
+#   SKIP_PORT_CHECK=1         não verifica portas publicadas (não recomendado)
+#   SKIP_OFFSITE_BACKUP=1     não exige cópia off-site (NÃO recomendado)
+#   ALLOW_DEGRADED_READINESS=1 continua com readiness DOWN (NÃO recomendado)
+#   ROLLBACK_ON_FAILURE=0     desliga rollback automático de imagem
+#   BACKUP_DIR                destino dos dumps (omissão ./backups)
+#   CERT_MIN_VALID_SECONDS    validade mínima do certificado (omissão 7 dias)
+#   RELEASE_TAG               tag de release (omissão timestamp-git-sha)
 # =============================================================================
 
 set -euo pipefail
+umask 077
 
 ENV="${1:-prod}"
 COMPOSE_FILE="docker-compose.${ENV}.yml"
 ENV_FILE=".env.${ENV}"
 BACKUP_DIR="${BACKUP_DIR:-./backups}"
 
-# Teto de espera por serviço (segundos). Antes os `until … sleep` não tinham
-# limite: com o Redis em baixo (o /actuator/health dependia dele) o deploy ficava
-# pendurado indefinidamente.
 API_WAIT_SECONDS="${API_WAIT_SECONDS:-300}"
-# Imagem usada para pg_dump quando o VPS não tem o cliente PostgreSQL instalado.
+FRONTEND_WAIT_SECONDS="${FRONTEND_WAIT_SECONDS:-180}"
 PG_DUMP_IMAGE="${PG_DUMP_IMAGE:-postgres:17-alpine}"
+CERT_MIN_VALID_SECONDS="${CERT_MIN_VALID_SECONDS:-604800}"
 
-# Cores
+RELEASE_TAG="${RELEASE_TAG:-$(date +%Y%m%d_%H%M%S)-$(git rev-parse --short HEAD 2>/dev/null || echo local)}"
+export NSM_API_IMAGE="${NSM_API_IMAGE:-norteshopmoz-api:${RELEASE_TAG}}"
+export NSM_FRONTEND_IMAGE="${NSM_FRONTEND_IMAGE:-norteshopmoz-frontend:${RELEASE_TAG}}"
+ROLLBACK_API_TAG="norteshopmoz-api:rollback"
+ROLLBACK_FRONTEND_TAG="norteshopmoz-frontend:rollback"
+HAVE_ROLLBACK_API=0
+HAVE_ROLLBACK_FRONTEND=0
+HAVE_ROLLBACK_NGINX=0
+NGINX_IMAGE_REF=""
+DEPLOY_ACTIVE=0
+NGINX_UPDATED=0
+
 RED='\033[0;31m'
 GREEN='\033[0;32m'
 YELLOW='\033[1;33m'
@@ -48,22 +51,17 @@ err() { echo -e "${RED}[ERRO]${NC} $*" >&2; }
 compose() { docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" "$@"; }
 
 # Carrega um ficheiro .env SEM o executar como shell.
-#
-# Antes usava-se `source "$ENV_FILE"`: qualquer valor com $(...) ou backticks era
-# executado como código — um ficheiro de segredos não é código. Este leitor aceita
-# KEY=VALUE, linhas comentadas, `export KEY=VALUE` e remove aspas envolventes;
-# nunca faz expansão de comandos ou de variáveis.
 load_env_file() {
     local file="$1" line key value dq='"' sq="'"
     while IFS= read -r line || [[ -n "$line" ]]; do
-        line="${line%$'\r'}"                             # CRLF
-        line="${line#"${line%%[![:space:]]*}"}"           # trim à esquerda
+        line="${line%$'\r'}"
+        line="${line#"${line%%[![:space:]]*}"}"
         [[ -z "$line" || "$line" == \#* ]] && continue
         [[ "$line" == export[[:space:]]* ]] && line="${line#export }"
-        [[ "$line" == *=* ]] || continue                 # linha sem '='
+        [[ "$line" == *=* ]] || continue
         key="${line%%=*}"
         value="${line#*=}"
-        key="${key//[[:space:]]/}"                       # 'KEY = value' tolerado
+        key="${key//[[:space:]]/}"
         [[ "$key" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || continue
         if [[ ${#value} -ge 2 ]]; then
             if [[ "${value:0:1}" == "$dq" && "${value: -1}" == "$dq" ]]; then value="${value:1:${#value}-2}"; fi
@@ -74,11 +72,30 @@ load_env_file() {
     done < "$file"
 }
 
-# Host de um URL (sem esquema, caminho nem porta): https://loja.exemplo.com/x → loja.exemplo.com
 host_of_url() {
     local host="${1#*://}"
     host="${host%%/*}"
     printf '%s' "${host%%:*}"
+}
+
+is_placeholder() {
+    local lower="${1,,}"
+    [[ "$lower" == *"troque-me"* || "$lower" == *"change_me"* || "$lower" == *"change-me"* \
+        || "$lower" == *"your_"* || "$lower" == *"your-"* || "$lower" == *"seuproject"* \
+        || "$lower" == *"seu-endpoint"* || "$lower" == *"seu-dominio"* || "$lower" == *"seu_ip_vps"* \
+        || "$lower" == *"sua_senha"* || "$lower" == *"suasenha"* || "$lower" == *"a-tua-loja"* \
+        || "$lower" == *"loja.exemplo"* || "$lower" == *"exemplo.com"* || "$lower" == *"example.com"* \
+        || "$lower" == *"substituir"* || "$lower" == *"placeholder"* ]]
+}
+
+check_env_permissions() {
+    local file="$1" mode
+    [[ -f "$file" ]] || return 0
+    mode="$(stat -c '%a' "$file" 2>/dev/null || echo '')"
+    if [[ "$mode" =~ ^[0-7]+$ ]] && (( (8#$mode & 077) != 0 )); then
+        err "${file} tem permissões ${mode} (grupo/outros com acesso). Execute: chmod 600 ${file}"
+        exit 1
+    fi
 }
 
 # -----------------------------------------------------------------------------
@@ -88,14 +105,14 @@ if [[ ! -f "$ENV_FILE" ]]; then
     err "Ficheiro $ENV_FILE não encontrado. Copie .env.prod.example para $ENV_FILE e preencha."
     exit 1
 fi
-
 if [[ ! -f "$COMPOSE_FILE" ]]; then
     err "Ficheiro $COMPOSE_FILE não encontrado."
     exit 1
 fi
 
-# Verificar variáveis críticas (leitura segura — sem executar o ficheiro)
+check_env_permissions "$ENV_FILE"
 load_env_file "$ENV_FILE"
+
 critical_vars=(
     "JWT_SECRET"
     "DB_URL"
@@ -108,17 +125,39 @@ critical_vars=(
     "APP_BASE_URL"
     "CORS_ALLOWED_ORIGINS"
     "NEXT_PUBLIC_API_URL"
+    "ADMIN_PASSWORD"
 )
 for var in "${critical_vars[@]}"; do
     value="${!var:-}"
-    if [[ -z "$value" || "$value" == CHANGE_ME* || "$value" == SEU_IP_VPS* ]]; then
-        err "Variável crítica $var não definida ou usa valor padrão em $ENV_FILE"
+    if [[ -z "$value" ]]; then
+        err "Variável crítica $var não definida em $ENV_FILE"
+        exit 1
+    fi
+    if is_placeholder "$value"; then
+        err "Variável crítica $var usa valor placeholder de template em $ENV_FILE — substitua por um valor real."
         exit 1
     fi
 done
 
-# A base é gerida (Supabase): as credenciais podem vir dentro da DB_URL
-# (postgresql://user:pass@host:5432/db) ou em DB_USER/DB_PASSWORD separados.
+jwt_len="$(printf '%s' "$JWT_SECRET" | wc -c)"
+if (( jwt_len < 32 )); then
+    err "JWT_SECRET demasiado curto (${jwt_len} bytes; mínimo 32). Gere com: openssl rand -base64 48"
+    exit 1
+fi
+if [[ "$JWT_SECRET" == "norteshopmoz-dev-secret-change-me-in-production-2026" ]]; then
+    err "JWT_SECRET é o segredo de desenvolvimento público — proibido em produção."
+    exit 1
+fi
+if (( ${#ADMIN_PASSWORD} < 12 )) || [[ "$ADMIN_PASSWORD" == "Admin@2026" ]]; then
+    err "ADMIN_PASSWORD inválida (mínimo 12 caracteres e não pode ser a password de dev)."
+    exit 1
+fi
+if [[ "$APP_BASE_URL" != http://* && "$APP_BASE_URL" != https://* ]]; then
+    err "APP_BASE_URL inválida: use http://... ou https://..."
+    exit 1
+fi
+
+# A base é gerida (Supabase): credenciais na DB_URL ou em DB_USER/DB_PASSWORD.
 if [[ -z "${DB_PASSWORD:-}" && ! "$DB_URL" =~ ^(postgres|postgresql)://[^/@]+:[^/@]+@ ]]; then
     err "DB_URL não contém user:password e DB_PASSWORD está vazio em $ENV_FILE."
     err "Use a connection string completa do Supabase (Session Pooler, porta 5432) ou defina DB_USER/DB_PASSWORD."
@@ -128,42 +167,73 @@ if [[ "$DB_URL" == jdbc:* && -z "${DB_USER:-}" ]]; then
     err "DB_URL é JDBC e DB_USER está vazio em $ENV_FILE."
     exit 1
 fi
+if [[ "$DB_URL" != postgres://* && "$DB_URL" != postgresql://* && "$DB_URL" != jdbc:postgresql://* ]]; then
+    err "DB_URL inválida (use postgresql://… ou jdbc:postgresql://…)."
+    exit 1
+fi
+
+if [[ "${PAYMENTS_MODE:-simulated}" == "live" ]]; then
+    for var in PAYMENTS_API_KEY PAYMENTS_MERCHANT_ID PAYMENTS_WALLET_CODE PAYMENTS_WEBHOOK_SECRET; do
+        value="${!var:-}"
+        if [[ -z "$value" ]] || is_placeholder "$value"; then
+            err "PAYMENTS_MODE=live exige $var real em $ENV_FILE."
+            exit 1
+        fi
+    done
+fi
+for var in RESEND_FROM PAYMENTS_WEBHOOK_URL PAYMENTS_RETURN_URL; do
+    value="${!var:-}"
+    if [[ -n "$value" ]] && is_placeholder "$value"; then
+        err "$var contém placeholder de template em $ENV_FILE."
+        exit 1
+    fi
+done
 
 # -----------------------------------------------------------------------------
-# Coerência TLS ↔ cookies
-#
-# Sem esta verificação, um APP_BASE_URL https:// com a conf HTTP do nginx (o
-# mount por omissão deste compose) deixava a loja sem HTTPS e o browser
-# descartava os cookies de sessão (flag Secure) — login quebrado sem erro no
-# servidor. Se o esquema não for https, os cookies Secure têm de estar off.
+# Coerência TLS ↔ cookies, domínio e certificados
 # -----------------------------------------------------------------------------
 if [[ "$APP_BASE_URL" == https://* ]]; then
-    # O domínio é derivado de APP_BASE_URL se não for indicado à parte. A conf SSL
-    # tinha o domínio fixo (norteshopmoz.com) enquanto o APP_BASE_URL apontava
-    # para outro: com o valor fixo o nginx não arrancava (certificado
-    # inexistente); se divergissem os nomes, servia o certificado errado.
     APP_DOMAIN="${APP_DOMAIN:-$(host_of_url "$APP_BASE_URL")}"
+    if [[ -z "$APP_DOMAIN" ]] || ! [[ "$APP_DOMAIN" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]] || is_placeholder "$APP_DOMAIN"; then
+        err "APP_DOMAIN inválido/placeholder ('$APP_DOMAIN'). Defina um domínio real."
+        exit 1
+    fi
+    base_host="$(host_of_url "$APP_BASE_URL")"
+    if [[ "${APP_DOMAIN,,}" != "${base_host,,}" ]]; then
+        err "APP_DOMAIN='$APP_DOMAIN' não coincide com o host de APP_BASE_URL='$base_host'."
+        err "Remova APP_DOMAIN (é derivado automaticamente) ou alinhe os dois valores."
+        exit 1
+    fi
     export APP_DOMAIN
     CERTBOT_CERTS="${CERTBOT_CERTS:-./certbot/conf}"
     export CERTBOT_CERTS
-
-    if [[ -z "$APP_DOMAIN" ]]; then
-        err "Não foi possível determinar o domínio: defina APP_DOMAIN (ex.: APP_DOMAIN=loja.exemplo.com)."
-        exit 1
-    fi
 
     cert_dir="$CERTBOT_CERTS/live/$APP_DOMAIN"
     for cert_file in fullchain.pem privkey.pem; do
         if [[ ! -r "$cert_dir/$cert_file" ]]; then
             err "Certificado em falta: $cert_dir/$cert_file"
-            err "Emita-o com: certbot certonly --webroot -w ${CERTBOT_WWW:-./certbot/www} -d $APP_DOMAIN"
+            err "Emita-o com: certbot certonly --webroot -w ${CERTBOT_WWW:-./certbot/www} -d $APP_DOMAIN --deploy-hook \"$PWD/scripts/certbot-deploy-hook.sh\""
             err "Ou aponte CERTBOT_CERTS para a pasta que contém live/$APP_DOMAIN/."
             err "Sem certificado válido o nginx não arranca e a loja fica sem HTTPS."
             exit 1
         fi
     done
+    if ! command -v openssl >/dev/null 2>&1; then
+        err "openssl não encontrado — necessário para validar o certificado TLS."
+        exit 1
+    fi
+    if ! openssl x509 -in "$cert_dir/fullchain.pem" -noout -checkend "$CERT_MIN_VALID_SECONDS" >/dev/null 2>&1; then
+        err "Certificado inválido ou expira em menos de ${CERT_MIN_VALID_SECONDS}s: $cert_dir/fullchain.pem"
+        err "Renove com ./scripts/certbot-renew.sh antes do deploy."
+        exit 1
+    fi
+    cert_pub="$(openssl x509 -in "$cert_dir/fullchain.pem" -noout -pubkey 2>/dev/null | openssl pkey -pubout 2>/dev/null | sha256sum | awk '{print $1}')"
+    key_pub="$(openssl pkey -in "$cert_dir/privkey.pem" -pubout 2>/dev/null | sha256sum | awk '{print $1}')"
+    if [[ -z "$cert_pub" || -z "$key_pub" || "$cert_pub" != "$key_pub" ]]; then
+        err "fullchain.pem e privkey.pem não correspondem ($cert_dir)."
+        exit 1
+    fi
 
-    # A conf SSL é um template: ${APP_DOMAIN} é resolvido aqui, não no contentor.
     mkdir -p nginx/.generated
     NGINX_CONF="./nginx/.generated/default.conf"
     export NGINX_CONF
@@ -172,18 +242,28 @@ if [[ "$APP_BASE_URL" == https://* ]]; then
         err "Ficaram placeholders por resolver em $NGINX_CONF — a abortar."
         exit 1
     fi
+    if [[ -d monitoring/prometheus/targets ]]; then
+        target_tmp="monitoring/prometheus/targets/tls-targets.json.tmp.$$"
+        printf '[{"targets":["https://%s"],"labels":{"environment":"production"}}]\n' "$APP_DOMAIN" > "$target_tmp"
+        chmod 644 "$target_tmp"
+        mv -f "$target_tmp" monitoring/prometheus/targets/tls-targets.json
+    fi
 
     if [[ "${APP_COOKIE_SECURE:-true}" != "true" ]]; then
         warn "APP_BASE_URL é https:// mas APP_COOKIE_SECURE=${APP_COOKIE_SECURE}. Os cookies de sessão"
         warn "vão sem a flag Secure. Use APP_COOKIE_SECURE=true (por omissão)."
     fi
-    log "TLS: domínio $APP_DOMAIN, conf SSL gerada em $NGINX_CONF, cookies Secure."
+    log "TLS: domínio $APP_DOMAIN, conf SSL gerada em $NGINX_CONF, certificado válido (>=${CERT_MIN_VALID_SECONDS}s), cookies Secure."
 else
     if [[ "${APP_COOKIE_SECURE:-true}" == "true" ]]; then
         err "APP_BASE_URL='$APP_BASE_URL' não é https:// e APP_COOKIE_SECURE=true."
         err "O backend recusa arrancar nesta combinação (cookies Secure são descartados em HTTP)."
         err "Configure HTTPS, ou defina APP_COOKIE_SECURE=false enquanto a loja servir HTTP."
         exit 1
+    fi
+    if [[ -d monitoring/prometheus/targets ]]; then
+        printf '[]\n' > monitoring/prometheus/targets/tls-targets.json
+        chmod 644 monitoring/prometheus/targets/tls-targets.json
     fi
     warn "Loja em HTTP: os cookies de sessão viajam em claro. Configure HTTPS assim que possível."
 fi
@@ -195,7 +275,6 @@ fi
 # -----------------------------------------------------------------------------
 # Helpers
 # -----------------------------------------------------------------------------
-# Espera limitada por uma condição. Aborta com diagnóstico em vez de pendurar.
 wait_for() {
     local description="$1"
     local max_seconds="$2"
@@ -206,7 +285,7 @@ wait_for() {
             err "Timeout à espera de: $description (${max_seconds}s). Deploy abortado."
             compose ps >&2 || true
             compose logs --tail=80 api >&2 || true
-            exit 1
+            return 1
         fi
         sleep 3
         waited=$((waited + 3))
@@ -214,14 +293,66 @@ wait_for() {
     log "$description — OK (${waited}s)"
 }
 
-# Dump da base de dados antes de migrar. As migrações Flyway correm no arranque
-# da API e não têm rollback: sem uma cópia prévia, um problema no schema não tem
-# como ser revertido.
-#
-# Envia um dump para um destino FORA do VPS. Aborta o deploy se não houver
-# destino configurado ou se o envio falhar: sem isto, um problema nas migrações
-# (que não têm rollback) só teria como rede o próprio host que pode ter falhado.
-#
+capture_previous_images() {
+    local prev
+    if docker inspect -f '{{.Image}}' nsm-api-prod >/dev/null 2>&1; then
+        prev="$(docker inspect -f '{{.Image}}' nsm-api-prod 2>/dev/null || true)"
+        if [[ -n "$prev" ]]; then
+            docker tag "$prev" "$ROLLBACK_API_TAG" >/dev/null 2>&1 && HAVE_ROLLBACK_API=1 || true
+        fi
+    fi
+    if docker inspect -f '{{.Image}}' nsm-frontend-prod >/dev/null 2>&1; then
+        prev="$(docker inspect -f '{{.Image}}' nsm-frontend-prod 2>/dev/null || true)"
+        if [[ -n "$prev" ]]; then
+            docker tag "$prev" "$ROLLBACK_FRONTEND_TAG" >/dev/null 2>&1 && HAVE_ROLLBACK_FRONTEND=1 || true
+        fi
+    fi
+    if docker inspect -f '{{.Image}}' nsm-nginx-prod >/dev/null 2>&1; then
+        prev="$(docker inspect -f '{{.Image}}' nsm-nginx-prod 2>/dev/null || true)"
+        NGINX_IMAGE_REF="$(docker inspect -f '{{.Config.Image}}' nsm-nginx-prod 2>/dev/null || true)"
+        if [[ -n "$prev" ]]; then
+            docker tag "$prev" "nginx:rollback" >/dev/null 2>&1 && HAVE_ROLLBACK_NGINX=1 || true
+        fi
+    fi
+}
+
+rollback_deploy() {
+    if [[ "${ROLLBACK_ON_FAILURE:-1}" != "1" ]]; then
+        warn "ROLLBACK_ON_FAILURE=${ROLLBACK_ON_FAILURE}: rollback automático desligado."
+        return 0
+    fi
+    log "Rollback: a restaurar imagens anteriores..."
+    if (( HAVE_ROLLBACK_API == 1 )); then
+        docker tag "$ROLLBACK_API_TAG" "$NSM_API_IMAGE" >/dev/null 2>&1 || true
+        compose up -d --no-deps --force-recreate api >/dev/null 2>&1 || warn "Falha ao recriar API antiga."
+    fi
+    if (( HAVE_ROLLBACK_FRONTEND == 1 )); then
+        docker tag "$ROLLBACK_FRONTEND_TAG" "$NSM_FRONTEND_IMAGE" >/dev/null 2>&1 || true
+        compose up -d --no-deps --force-recreate frontend >/dev/null 2>&1 || warn "Falha ao recriar frontend antigo."
+    fi
+    if (( NGINX_UPDATED == 1 )) && (( HAVE_ROLLBACK_NGINX == 1 )); then
+        docker tag "nginx:rollback" "${NGINX_IMAGE_REF:-nginx:1.27-alpine}" >/dev/null 2>&1 || true
+        compose up -d --no-deps --force-recreate nginx >/dev/null 2>&1 || warn "Falha ao recriar nginx antigo."
+    elif (( HAVE_ROLLBACK_API == 1 || HAVE_ROLLBACK_FRONTEND == 1 )); then
+        compose up -d --no-deps --force-recreate nginx >/dev/null 2>&1 || warn "Falha ao recriar nginx."
+    fi
+    warn "Rollback de imagens concluído; migrações Flyway NÃO são revertidas automaticamente (use o backup pré-deploy/PITR Supabase se necessário)."
+}
+
+on_exit() {
+    local rc=$?
+    if (( rc != 0 && DEPLOY_ACTIVE == 1 )); then
+        warn "Deploy falhou (rc=$rc)."
+        rollback_deploy || true
+    fi
+    trap - EXIT
+    exit "$rc"
+}
+trap on_exit EXIT
+
+# -----------------------------------------------------------------------------
+# Dump pré-deploy + offsite
+# -----------------------------------------------------------------------------
 offsite_backup() {
     local file="$1"
 
@@ -249,16 +380,19 @@ offsite_backup() {
         return 1
     fi
 
-    log "A enviar o backup para s3://$BACKUP_S3_BUCKET/norteshop/ …"
-    if ! aws s3 cp "$file" "s3://$BACKUP_S3_BUCKET/norteshop/$(basename "$file")" \
-            --storage-class STANDARD_IA; then
+    local key="norteshop/$(basename "$file")"
+    log "A enviar o backup para s3://$BACKUP_S3_BUCKET/${key} …"
+    if ! aws s3 cp "$file" "s3://$BACKUP_S3_BUCKET/${key}" --storage-class STANDARD_IA; then
         err "Falha no upload para S3 — a abortar (as migrações não têm rollback)."
+        return 1
+    fi
+    if ! aws s3api head-object --bucket "$BACKUP_S3_BUCKET" --key "$key" >/dev/null 2>&1; then
+        err "O upload S3 não foi confirmado (head-object falhou) — a abortar."
         return 1
     fi
     log "Backup off-site confirmado (s3://$BACKUP_S3_BUCKET)."
 }
 
-# Decodifica %XX de user/password da URI (o '+' é literal em passwords).
 percent_decode() {
     local input="$1" output="" hex
     while [[ "$input" == *%* ]]; do
@@ -275,10 +409,6 @@ percent_decode() {
     printf '%s%s' "$output" "$input"
 }
 
-# Prepara alvo do pg_dump sem password na linha de comando. Aceita a URI do
-# Supabase (postgresql://user:pass@host:5432/db) ou JDBC (jdbc:postgresql://…);
-# DB_USER/DB_PASSWORD explícitos ganham às credenciais embutidas na URI.
-# Resultado em NSM_PG_URL / NSM_PG_USER / NSM_PG_PASSWORD.
 prepare_pg_dump_target() {
     NSM_PG_URL="${DB_URL#jdbc:}"
     NSM_PG_USER=""
@@ -300,12 +430,8 @@ prepare_pg_dump_target() {
     NSM_PG_PASSWORD="${DB_PASSWORD:-$uri_pass}"
 }
 
-# Dump da base gerida (Supabase). Usa o pg_dump do host quando existe; no VPS
-# sem cliente PostgreSQL corre a imagem oficial (sem instalar pacotes). A
-# password vai por variável de ambiente, nunca na linha de comando.
 dump_database_to_stdout() {
     prepare_pg_dump_target
-
     if command -v pg_dump >/dev/null 2>&1; then
         (
             [[ -n "$NSM_PG_USER" ]] && export PGUSER="$NSM_PG_USER"
@@ -314,9 +440,6 @@ dump_database_to_stdout() {
         )
         return
     fi
-
-    # DB_URL/DB_USER/DB_PASSWORD foram exportados por load_env_file; `-e VAR`
-    # passa-os ao contentor sem os expor nos argumentos do processo.
     (
         export PG_DUMP_URL="$NSM_PG_URL"
         local -a env_args=(-e PG_DUMP_URL)
@@ -338,7 +461,8 @@ backup_before_deploy() {
         warn "SKIP_BACKUP=1 — a avançar SEM backup. As migrações não têm rollback."
         return 0
     fi
-    mkdir -p "$BACKUP_DIR"
+    mkdir -p -m 700 "$BACKUP_DIR"
+    chmod 700 "$BACKUP_DIR" 2>/dev/null || true
     local file="${BACKUP_DIR}/pre-deploy_$(date +%Y%m%d_%H%M%S).sql.gz"
     log "Backup pré-deploy da base de dados → $file"
 
@@ -348,10 +472,10 @@ backup_before_deploy() {
         err "Verifique DB_URL/DB_USER/DB_PASSWORD e se o VPS alcança o Supabase (Session Pooler :5432)."
         exit 1
     fi
-    # Um dump truncado não é um backup: só conta depois de abrir.
-    if ! gunzip -t "$file" 2>/dev/null; then
+    chmod 600 "$file" 2>/dev/null || true
+    if ! gunzip -t "$file" 2>/dev/null || [[ "$(gunzip -c "$file" | wc -c)" -lt 1024 ]]; then
         rm -f "$file"
-        err "O backup pré-deploy está corrompido (gunzip -t falhou) — a abortar."
+        err "O backup pré-deploy está corrompido ou demasiado pequeno — a abortar."
         exit 1
     fi
     log "Backup guardado e verificado ($(du -h "$file" | cut -f1))."
@@ -360,98 +484,97 @@ backup_before_deploy() {
         warn "SKIP_OFFSITE_BACKUP=1 — backup só LOCAL. Se o VPS se perder, perde também o backup."
         return 0
     fi
-
     offsite_backup "$file" || exit 1
-    warn "Dump guardado em $file. Para repor no Supabase use o painel/psql com DB_URL;"
+    warn "Dump guardado em $file. Para repor no Supabase use o painel/PITR ou psql num projeto limpo;"
     warn "o scripts/restore.sh continua orientado ao PostgreSQL local (ver README > Backups)."
 }
 
 # -----------------------------------------------------------------------------
 # Build & Deploy
 # -----------------------------------------------------------------------------
-# Portas publicadas: se alguma já estiver ocupada, o Docker reverte o endpoint do
-# contentor e ele fica a correr SEM rede e SEM porta publicada — o healthcheck
-# (que corre dentro do contentor) continua "healthy", o nome do serviço deixa de
-# resolver-se para a API e a loja degrada sem nenhum aviso. Melhor descobri-lo
-# agora do que 12 h depois.
 if [[ "${SKIP_PORT_CHECK:-0}" != "1" ]]; then
     log "A verificar as portas publicadas (evita contentores sem rede)..."
     if [[ ! -x ./scripts/docker-net-check.sh ]]; then
         warn "scripts/docker-net-check.sh não encontrado — verificação de portas ignorada."
     elif ! COMPOSE_FILE="$COMPOSE_FILE" ./scripts/docker-net-check.sh --preflight; then
-        err "Há portas já ocupadas: o contentor correspondente arrancaria sem rede (ver acima)."
+        err "Há portas já ocupadas: o contentor correspondente arrancaria sem rede."
         err "Liberte a porta ou arranque com SKIP_PORT_CHECK=1 (não recomendado)."
         exit 1
     fi
 fi
 
-log "A fazer build das imagens..."
+backup_before_deploy
+capture_previous_images
+
+DEPLOY_ACTIVE=1
+log "A fazer build das imagens (${NSM_API_IMAGE} / ${NSM_FRONTEND_IMAGE})..."
 compose build --pull
 
-# A base (Supabase) e o Redis (Upstash) são geridos e externos ao compose:
-# não há serviços de estado locais para subir nem esperar por healthcheck.
-backup_before_deploy
+log "A validar configuração do nginx..."
+if ! compose run --rm --no-deps nginx nginx -t; then
+    err "Configuração do nginx inválida — deploy abortado antes de subir."
+    exit 1
+fi
 
 log "A subir API (aplica as migrações Flyway no arranque)..."
 compose up -d api
 
-# Liveness e não /actuator/health: a API é funcional mesmo com o Redis em baixo
-# (rate limit e idempotência falham abertos), e não faz sentido abortar o deploy
-# por causa de uma dependência que a aplicação tolera.
-wait_for "API saudável (liveness)" "$API_WAIT_SECONDS" \
-    bash -c 'curl -sf http://localhost:8080/actuator/health/liveness | grep -q "\"status\":\"UP\""'
-
-# Diagnóstico de dependências (não bloqueia o deploy, por desenho: a aplicação
-# degrada em vez de morrer sem Redis).
-#
-# Porque é preciso: um contentor pode ficar a correr SEM endpoint de rede quando o
-# Docker não consegue programar a porta publicada no arranque
-# ("failed to set up container networking ... address already in use"), e o
-# healthcheck — que corre DENTRO do contentor — continua "healthy". A loja fica
-# com o rate limit, o bloqueio de brute-force, o idle e a revogação de sessões
-# desligados, e só o /actuator/health/readiness sabe disso.
-if curl -sf --max-time 5 http://localhost:8080/actuator/health/readiness >/dev/null 2>&1; then
-    log "Dependências alcançáveis a partir da API (readiness UP)"
-else
-    warn "readiness DOWN: a API não alcança o Supabase (PostgreSQL) ou o Upstash (Redis)."
-    warn "Continue: rate limit, bloqueio de brute-force e revogação de sessões DESLIGADOS."
-    warn "Verifique DB_URL/DB_PASSWORD, REDIS_HOST/REDIS_PASSWORD e REDIS_SSL=true;"
-    warn "se um contentor estiver fora da rede: ./scripts/docker-net-check.sh -f $COMPOSE_FILE"
+if ! wait_for "API saudável (liveness)" "$API_WAIT_SECONDS" \
+        curl --noproxy '*' --max-time 5 -fsS http://127.0.0.1:8080/actuator/health/liveness; then
+    exit 1
 fi
 
-# Bloqueio de negócio silencioso — tem de estar no output do deploy, onde alguém
-# o vê. Com PAYMENTS_MODE=simulated (o valor por omissão) e o perfil `prod`, o
-# gateway simulado NÃO é registado (ver SimulatedPaymentGateway): todos os
-# métodos respondem 503. O checkout desativa-os no UI, pelo que a loja PARECE
-# normal mas não consegue fechar encomendas.
+# Gate de readiness real (readinessState + DB + Redis). Por omissão bloqueia o
+# deploy; ALLOW_DEGRADED_READINESS=1 permite continuar explicitamente.
+if ! wait_for "API readiness (DB/Redis)" "$API_WAIT_SECONDS" \
+        curl --noproxy '*' --max-time 5 -fsS http://127.0.0.1:8080/actuator/health/readiness; then
+    if [[ "${ALLOW_DEGRADED_READINESS:-0}" == "1" ]]; then
+        warn "Readiness DOWN (ALLOW_DEGRADED_READINESS=1): rate limit, bloqueio de brute-force e revogação de sessões podem estar DESLIGADOS."
+    else
+        err "Readiness DOWN: a API não alcança o Supabase (PostgreSQL) ou o Upstash (Redis)."
+        err "Verifique DB_URL/DB_PASSWORD, REDIS_HOST/REDIS_PASSWORD e REDIS_SSL=true."
+        err "Para forçar (NÃO recomendado): ALLOW_DEGRADED_READINESS=1 ./deploy.sh $ENV"
+        exit 1
+    fi
+fi
+
+log "A subir Frontend..."
+compose up -d frontend
+if ! wait_for "Frontend saudável" "$FRONTEND_WAIT_SECONDS" \
+        curl --noproxy '*' --max-time 5 -fsS http://127.0.0.1:3000/; then
+    exit 1
+fi
+
+log "A (re)criar Nginx para resolver os novos upstreams e aplicar a configuração..."
+compose up -d --no-deps --force-recreate nginx
+NGINX_UPDATED=1
+if ! wait_for "Nginx saudável (/healthz)" "$FRONTEND_WAIT_SECONDS" \
+        curl --noproxy '*' --max-time 5 -fsS http://127.0.0.1/healthz; then
+    exit 1
+fi
+
 if [[ "${PAYMENTS_MODE:-simulated}" != "live" ]]; then
     warn "PAYMENTS_MODE=${PAYMENTS_MODE:-simulated}: pagamentos online (M-Pesa/e-Mola/mKesh/cartão) DESATIVADOS (503)."
     warn "Sem métodos de pagamento, a loja NÃO consegue fechar encomendas. Configure a Debito Pay (PAYMENTS_API_KEY, PAYMENTS_MERCHANT_ID, PAYMENTS_WALLET_CODE) e use PAYMENTS_MODE=live."
 fi
 
-log "A subir Frontend + Nginx..."
-compose up -d frontend nginx
-
-# -----------------------------------------------------------------------------
-# Pós-deploy
-# -----------------------------------------------------------------------------
+DEPLOY_ACTIVE=0
 log "Deploy concluído! Verificando saúde dos serviços..."
-sleep 5
-
 compose ps
 
 echo
 log "Endpoints:"
 echo "  Frontend:  $APP_BASE_URL"
 echo "  API:       $NEXT_PUBLIC_API_URL"
-echo "  Health:    http://localhost:8080/actuator/health (interno)"
+echo "  Health:    http://127.0.0.1:8080/actuator/health (interno)"
 echo
 warn "Não esqueça de:"
 echo "  1. Configurar os backups automáticos COM destino off-site (scripts/install-backup-cron.sh + BACKUP_S3_BUCKET)"
-echo "  2. Monitorizar logs: docker compose -f $COMPOSE_FILE logs -f"
-echo "  3. Rever os avisos [PROD] do arranque da API: docker compose -f $COMPOSE_FILE logs api | grep '\[PROD\]'"
-echo "  4. Subir a monitorização COM alertas — sem destino, as regras disparam e ninguém é avisado:"
+echo "  2. Configurar a renovação TLS automática: scripts/install-certbot-renew.sh (deploy-hook incluído)"
+echo "  3. Monitorizar logs: docker compose -f $COMPOSE_FILE logs -f"
+echo "  4. Rever os avisos [PROD] do arranque da API: docker compose -f $COMPOSE_FILE logs api | grep '\[PROD\]'"
+echo "  5. Subir a monitorização COM alertas — sem destino, as regras disparam e ninguém é avisado:"
 echo "       GRAFANA_ADMIN_PASSWORD='<password>' ALERT_WEBHOOK_URL='<webhook>' docker compose --env-file .env.prod -f monitoring/docker-compose.monitoring.yml --profile alerting up -d"
 echo "     (a aplicação degrada em vez de cair: uma avaria parcial só se vê nos alertas)"
-echo "  5. Confirmar o travão do checkout (ORDERS_MAX_PER_CONTACT / ORDERS_MAX_GLOBAL_PER_HOUR) e a retenção"
+echo "  6. Confirmar o travão do checkout (ORDERS_MAX_PER_CONTACT / ORDERS_MAX_GLOBAL_PER_HOUR) e a retenção"
 echo "     de pedidos — ORDERS_RETENTION_DAYS (por omissão 730 dias; 0 = desligado, nunca apaga pedidos em curso)"

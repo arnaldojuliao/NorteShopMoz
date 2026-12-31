@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   Check,
@@ -32,8 +32,7 @@ import { useToast } from "@/context/ToastContext";
 import { useAsyncData, useLocalStorageState } from "@/lib/hooks";
 import { apiGet, apiPost, ApiError } from "@/lib/api";
 import {
-  fetchOrderTracking,
-  getStoredUser,
+  fetchOrderTrackingResult,
   retryOrderPayment,
   saveLocalOrder,
   submitOrder,
@@ -67,6 +66,17 @@ const methodLogos: Partial<Record<string, { src: string; alt: string }>> = {
 };
 
 type PaymentState = "idle" | "submitting" | "redirect" | "waiting" | "paid" | "timeout" | "failed";
+
+type AddressField = "fullName" | "phone" | "address" | "city" | "province";
+type AddressFieldErrors = Partial<Record<AddressField, string>>;
+
+const ADDRESS_FIELD_IDS: Record<AddressField, string> = {
+  fullName: "checkout-fullName",
+  phone: "checkout-phone",
+  address: "checkout-address",
+  city: "checkout-city",
+  province: "checkout-province",
+};
 
 const LAST_METHOD_KEY = "nsm:last-payment-method";
 
@@ -110,19 +120,20 @@ export function CheckoutFlow({
   const { openLogin } = useLoginModal();
   const { notify } = useToast();
   const { clear: clearCart } = useCart();
-  const [profile] = useLocalStorageState<UserProfile | null>("nsm:profile", null);
+  const [profile, , profileHydrated] = useLocalStorageState<UserProfile | null>("nsm:profile", null);
   const { data: shippingConfig } = useAsyncData(getShippingConfig, []);
   const provinces = shippingConfig?.provinces ?? localProvinces;
   const freeThreshold = shippingConfig?.freeShippingThreshold ?? LOCAL_FREE_SHIPPING_THRESHOLD;
 
-  const [localUser, setLocalUser] = useState<{ email: string; name: string } | null>(null);
   const [addresses, setAddresses] = useState<AddressBookEntry[]>([]);
   const [selectedAddressId, setSelectedAddressId] = useState<string | null>(null);
   const [editingAddress, setEditingAddress] = useState(false);
   const [showAddressForm, setShowAddressForm] = useState(false);
   const [editingAddressId, setEditingAddressId] = useState<string | null>(null);
   const [addressError, setAddressError] = useState("");
+  const [addressFieldErrors, setAddressFieldErrors] = useState<AddressFieldErrors>({});
   const [locating, setLocating] = useState(false);
+  const couponInputId = useId();
   const [newAddr, setNewAddr] = useState({
     fullName: "",
     phone: "",
@@ -149,14 +160,26 @@ export function CheckoutFlow({
   const [placedOrder, setPlacedOrder] = useState<Order | null>(null);
   const [retrying, setRetrying] = useState(false);
   const [idemKey, setIdemKey] = useState("");
+  const summaryTitleId = useId();
+  const summaryRef = useRef<HTMLDivElement>(null);
+  const [summaryFocusRequest, setSummaryFocusRequest] = useState(0);
 
   useEffect(() => {
-    queueMicrotask(() => setLocalUser(getStoredUser()));
-  }, []);
+    if (summaryFocusRequest > 0) summaryRef.current?.focus();
+  }, [summaryFocusRequest]);
 
-  const logged = Boolean(authUser || localUser);
-  const contactEmail = authUser?.email ?? localUser?.email ?? "";
+  const logged = Boolean(authUser);
+  const contactEmail = authUser?.email ?? "";
   const userId = authUser?.id ?? null;
+
+  // Refs para prefill estável sem re-executar o carregamento de endereços
+  // (e perder edições) quando o objeto authUser/profile muda de identidade.
+  const profileRef = useRef(profile);
+  const authUserRef = useRef(authUser);
+  useEffect(() => {
+    profileRef.current = profile;
+    authUserRef.current = authUser;
+  }, [profile, authUser]);
 
   const availableMethods = useMemo(
     () =>
@@ -196,28 +219,24 @@ export function CheckoutFlow({
 
   // Carrega endereços (local + servidor) e telefone de pagamento. Também em
   // modo convidado: o formulário fica visível e só o pagamento exige login.
+  // Depende apenas de userId: refresh/updateAvatar (novo objeto authUser) não
+  // pode re-executar isto e descartar edições em curso.
   useEffect(() => {
     let alive = true;
+    const prof = profileRef.current;
+    const currentUser = authUserRef.current;
     const local = readLocalAddresses(userId);
+    const def = local.find((a) => a.isDefault) ?? local[0] ?? null;
     queueMicrotask(() => {
       if (!alive) return;
       setAddresses(local);
-      const def = local.find((a) => a.isDefault) ?? local[0] ?? null;
       setSelectedAddressId(def?.id ?? null);
       setEditingAddress(local.length === 0);
       setShowAddressForm(local.length === 0);
-      setPaymentPhone((prev) => prev || def?.phone || profile?.phone || "");
-      if (!def) {
-        setNewAddr((prev) => ({
-          ...prev,
-          fullName: prev.fullName || profile?.fullName || authUser?.fullName || "",
-          phone: prev.phone || profile?.phone || "",
-          province: prev.province || localProvinces[0]?.name || "",
-        }));
-      }
+      setPaymentPhone((prev) => prev || def?.phone || prof?.phone || "");
     });
-    if (authUser) {
-      fetchMyAddresses().then((list) => {
+    if (currentUser) {
+      void fetchMyAddresses().then((list) => {
         if (!alive || !list || list.length === 0) return;
         writeLocalAddresses(userId, list);
         setAddresses(list);
@@ -234,7 +253,27 @@ export function CheckoutFlow({
     return () => {
       alive = false;
     };
-  }, [logged, userId, authUser, profile?.fullName, profile?.phone]);
+  }, [userId]);
+
+  // Preenche campos vazios quando o perfil localStorage hidrata (sem tocar no
+  // que o utilizador já escreveu).
+  useEffect(() => {
+    if (!profileHydrated) return;
+    queueMicrotask(() => {
+      setNewAddr((prev) => {
+        const next = {
+          ...prev,
+          fullName: prev.fullName || profile?.fullName || authUser?.fullName || "",
+          phone: prev.phone || profile?.phone || "",
+          province: prev.province || localProvinces[0]?.name || "",
+        };
+        return next.fullName === prev.fullName && next.phone === prev.phone && next.province === prev.province
+          ? prev
+          : next;
+      });
+      setPaymentPhone((prev) => prev || profile?.phone || "");
+    });
+  }, [profileHydrated, profile?.fullName, profile?.phone, authUser?.fullName]);
 
   // Métodos disponíveis no backend.
   useEffect(() => {
@@ -287,9 +326,15 @@ export function CheckoutFlow({
     const orderId = placedOrderId;
     const poll = async () => {
       attempts += 1;
-      const latest = await fetchOrderTracking(orderId, contactEmail);
+      const result = await fetchOrderTrackingResult(orderId, contactEmail);
       if (!alive) return;
-      if (latest) {
+      if (result.kind === "not-found") {
+        setPaymentState("failed");
+        setError("O pedido já não está disponível.");
+        return;
+      }
+      if (result.kind === "ok") {
+        const latest = result.order;
         setPlacedOrder(latest);
         if (latest.status === "Pagamento confirmado") {
           setPaymentState("paid");
@@ -318,6 +363,10 @@ export function CheckoutFlow({
     };
   }, [paymentState, placedOrderId, contactEmail]);
 
+  const requestSummaryFocus = () => {
+    setSummaryFocusRequest((n) => n + 1);
+  };
+
   const selectMethod = (id: string) => {
     setMethod(id);
     setError("");
@@ -342,11 +391,31 @@ export function CheckoutFlow({
     return next;
   };
 
+  const updateAddressField = (
+    field: "fullName" | "phone" | "address" | "city" | "province" | "neighborhood" | "reference",
+    value: string,
+  ) => {
+    setNewAddr((prev) => ({ ...prev, [field]: value }));
+    if (field in addressFieldErrors) {
+      setAddressFieldErrors((prev) => ({ ...prev, [field]: undefined }));
+    }
+    if (addressError) setAddressError("");
+  };
+
   const saveNewAddress = async () => {
-    if (!newAddr.fullName.trim() || !newAddr.phone.trim() || !newAddr.address.trim() || !newAddr.city.trim()) {
-      setAddressError("Preencha nome, telefone, endereço e cidade.");
+    const errors: AddressFieldErrors = {};
+    if (!newAddr.fullName.trim()) errors.fullName = "Indique o nome de quem recebe.";
+    if (!newAddr.phone.trim()) errors.phone = "Indique um telefone de contacto.";
+    if (!newAddr.address.trim()) errors.address = "Indique a rua, bairro e número.";
+    if (!newAddr.city.trim()) errors.city = "Indique a cidade.";
+    if (!newAddr.province.trim()) errors.province = "Escolha a província.";
+    if (Object.keys(errors).length > 0) {
+      setAddressFieldErrors(errors);
+      setAddressError("Preencha os campos assinalados para guardar o endereço.");
+      requestSummaryFocus();
       return;
     }
+    setAddressFieldErrors({});
     setAddressError("");
     const existing = editingAddressId ? addresses.find((a) => a.id === editingAddressId) : null;
     const entry: AddressBookEntry = {
@@ -380,6 +449,7 @@ export function CheckoutFlow({
   const startNewAddress = () => {
     setEditingAddressId(null);
     setAddressError("");
+    setAddressFieldErrors({});
     setNewAddr({
       fullName: profile?.fullName || authUser?.fullName || "",
       phone: profile?.phone || "",
@@ -396,6 +466,7 @@ export function CheckoutFlow({
   const startEditAddress = (a: AddressBookEntry) => {
     setEditingAddressId(a.id);
     setAddressError("");
+    setAddressFieldErrors({});
     setNewAddr({
       fullName: a.fullName,
       phone: a.phone,
@@ -485,10 +556,13 @@ export function CheckoutFlow({
     } catch (err) {
       setCoupon(null);
       setCouponError(err instanceof ApiError ? err.message : "Cupão inválido.");
+      requestSummaryFocus();
     } finally {
       setValidatingCoupon(false);
     }
   };
+
+  const addressFormOpen = editingAddress && showAddressForm;
 
   const handleSubmit = async () => {
     if (paymentState === "submitting") return;
@@ -497,21 +571,30 @@ export function CheckoutFlow({
       openLogin();
       return;
     }
+    if (addressFormOpen) {
+      setError("Guarde ou cancele as alterações do endereço antes de continuar.");
+      requestSummaryFocus();
+      return;
+    }
     if (!contactEmail.trim()) {
       setError("A sua conta não tem email associado. Entre novamente para atualizar a sessão.");
+      requestSummaryFocus();
       return;
     }
     if (!selectedAddress) {
       setEditingAddress(true);
       setError("Adicione um endereço de entrega para continuar.");
+      requestSummaryFocus();
       return;
     }
     if (!selectedMethod) {
       setError("Nenhum método de pagamento disponível neste momento.");
+      requestSummaryFocus();
       return;
     }
     if (selectedMethod.needsPhone && !effectivePaymentPhone.trim()) {
       setError("Indique o número de telemóvel para receber o pedido de pagamento.");
+      requestSummaryFocus();
       return;
     }
     setError("");
@@ -558,11 +641,13 @@ export function CheckoutFlow({
       if (clearCartOnSuccess) clearCart();
       setPlacedOrder(order);
       setPaymentState(
-        isProviderPaymentLink(order.checkoutUrl)
-          ? "redirect"
-          : selectedMethod.needsPhone
-            ? "waiting"
-            : "timeout",
+        order.status === "Pagamento confirmado"
+          ? "paid"
+          : isProviderPaymentLink(order.checkoutUrl)
+            ? "redirect"
+            : selectedMethod.needsPhone
+              ? "waiting"
+              : "timeout",
       );
     } catch (err) {
       setPaymentState("idle");
@@ -571,6 +656,7 @@ export function CheckoutFlow({
           ? err.message
           : "Não foi possível registar o pedido. Verifique a ligação e tente novamente.",
       );
+      requestSummaryFocus();
     }
   };
 
@@ -593,6 +679,7 @@ export function CheckoutFlow({
     const orderLink = `/pedido/${placedOrder.id}${contactEmail ? `?email=${encodeURIComponent(contactEmail)}` : ""}`;
     const successView = (
       <div className={cn("mx-auto w-full", mode === "page" ? "max-w-2xl" : "")}>
+        {mode === "page" && <h1 className="sr-only">Finalizar compra</h1>}
         <div className="rounded-2xl border border-primary-100 bg-primary-50/50 p-5 text-center">
           <span className="mx-auto flex size-12 items-center justify-center rounded-full bg-primary-100">
             {paymentState === "paid" ? (
@@ -715,11 +802,11 @@ export function CheckoutFlow({
   }
 
   const addressSection = (
-    <section aria-label="Entrega">
+    <section id="checkout-address-section" aria-label="Entrega">
       <div className="mb-2 flex items-center justify-between">
-        <h4 className="flex items-center gap-1.5 text-sm font-bold text-slate-900">
+        <h2 className="flex items-center gap-1.5 text-base font-bold text-slate-900">
           <MapPin className="size-4 text-primary-600" aria-hidden /> Entrega
-        </h4>
+        </h2>
         {selectedAddress && !editingAddress && (
           <button
             type="button"
@@ -727,9 +814,9 @@ export function CheckoutFlow({
               setEditingAddress(true);
               setShowAddressForm(false);
             }}
-            className="inline-flex items-center gap-1 rounded-lg px-1.5 py-1 text-xs font-semibold text-primary-700 hover:bg-primary-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-600"
+            className="inline-flex min-h-11 items-center gap-1 rounded-lg px-2 text-sm font-semibold text-primary-700 hover:bg-primary-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-600"
           >
-            <Pencil className="size-3.5" aria-hidden /> Alterar
+            <Pencil className="size-4" aria-hidden /> Alterar
           </button>
         )}
         {editingAddress && selectedAddress && (
@@ -740,7 +827,7 @@ export function CheckoutFlow({
               setShowAddressForm(false);
               setEditingAddressId(null);
             }}
-            className="rounded-lg px-1.5 py-1 text-xs font-semibold text-primary-700 hover:bg-primary-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-600"
+            className="rounded-lg px-2 min-h-11 text-sm font-semibold text-primary-700 hover:bg-primary-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-600"
           >
             Concluir
           </button>
@@ -775,7 +862,7 @@ export function CheckoutFlow({
                     <span className="flex flex-wrap items-center gap-1.5 font-semibold text-slate-900">
                       {a.fullName} · {a.phone}
                       {a.isDefault && (
-                        <span className="rounded-full bg-primary-50 px-1.5 py-0.5 text-[10px] font-bold text-primary-700">
+                        <span className="rounded-full bg-primary-50 px-1.5 py-0.5 text-xs font-bold text-primary-700">
                           Padrão
                         </span>
                       )}
@@ -784,12 +871,12 @@ export function CheckoutFlow({
                       {a.address}, {a.city} — {a.province}
                     </span>
                   </button>
-                  <div className="mt-2 flex flex-wrap items-center gap-3 border-t border-slate-100 pt-2 text-[11px] font-semibold">
+                  <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-slate-100 pt-1 text-xs font-semibold">
                     {!a.isDefault && (
                       <button
                         type="button"
                         onClick={() => void makeDefaultAddress(a)}
-                        className="text-primary-700 hover:underline"
+                        className="inline-flex min-h-11 items-center rounded-lg px-2 text-primary-700 hover:bg-primary-50 hover:underline"
                       >
                         Definir padrão
                       </button>
@@ -797,16 +884,16 @@ export function CheckoutFlow({
                     <button
                       type="button"
                       onClick={() => startEditAddress(a)}
-                      className="text-primary-700 hover:underline"
+                      className="inline-flex min-h-11 items-center rounded-lg px-2 text-primary-700 hover:bg-primary-50 hover:underline"
                     >
                       Editar
                     </button>
                     <button
                       type="button"
                       onClick={() => void deleteAddress(a)}
-                      className="inline-flex items-center gap-1 text-slate-400 hover:text-red-600"
+                      className="inline-flex min-h-11 items-center gap-1 rounded-lg px-2 text-slate-500 hover:bg-red-50 hover:text-red-700"
                     >
-                      <Trash2 className="size-3" aria-hidden /> Remover
+                      <Trash2 className="size-3.5" aria-hidden /> Remover
                     </button>
                   </div>
                 </div>
@@ -832,7 +919,7 @@ export function CheckoutFlow({
                       setEditingAddressId(null);
                       setAddressError("");
                     }}
-                    className="text-xs font-semibold text-slate-500 hover:text-slate-800"
+                    className="inline-flex min-h-11 items-center rounded-lg px-2 text-sm font-semibold text-slate-500 hover:bg-slate-100 hover:text-slate-800"
                   >
                     Cancelar
                   </button>
@@ -840,76 +927,87 @@ export function CheckoutFlow({
               </p>
               <div className="grid gap-3 sm:grid-cols-2">
                 <Input
+                  id="checkout-fullName"
                   label="Nome completo"
                   required
                   autoComplete="name"
                   value={newAddr.fullName}
-                  onChange={(e) => setNewAddr((f) => ({ ...f, fullName: e.target.value }))}
+                  onChange={(e) => updateAddressField("fullName", e.target.value)}
+                  error={addressFieldErrors.fullName}
                   maxLength={120}
                 />
                 <Input
+                  id="checkout-phone"
                   label="Telefone"
                   required
                   type="tel"
+                  inputMode="tel"
                   autoComplete="tel"
                   value={newAddr.phone}
-                  onChange={(e) => setNewAddr((f) => ({ ...f, phone: e.target.value }))}
+                  onChange={(e) => updateAddressField("phone", e.target.value)}
+                  error={addressFieldErrors.phone}
                   placeholder="+258 84 123 4567"
                   maxLength={40}
                 />
                 <Select
+                  id="checkout-province"
                   label="Província"
                   required
                   value={newAddr.province}
-                  onChange={(e) => setNewAddr((f) => ({ ...f, province: e.target.value }))}
+                  onChange={(e) => updateAddressField("province", e.target.value)}
+                  error={addressFieldErrors.province}
                 >
                   {provinces.map((p) => (
                     <option key={p.name} value={p.name}>{p.name}</option>
                   ))}
                 </Select>
                 <Input
+                  id="checkout-city"
                   label="Cidade"
                   required
                   autoComplete="address-level2"
                   value={newAddr.city}
-                  onChange={(e) => setNewAddr((f) => ({ ...f, city: e.target.value }))}
+                  onChange={(e) => updateAddressField("city", e.target.value)}
+                  error={addressFieldErrors.city}
                   maxLength={80}
                 />
                 <div className="sm:col-span-2">
                   <Input
+                    id="checkout-address"
                     label="Endereço"
                     required
                     autoComplete="street-address"
                     value={newAddr.address}
-                    onChange={(e) => setNewAddr((f) => ({ ...f, address: e.target.value }))}
+                    onChange={(e) => updateAddressField("address", e.target.value)}
+                    error={addressFieldErrors.address}
                     maxLength={300}
                   />
                 </div>
                 <Input
                   label="Bairro (opcional)"
                   value={newAddr.neighborhood}
-                  onChange={(e) => setNewAddr((f) => ({ ...f, neighborhood: e.target.value }))}
+                  onChange={(e) => updateAddressField("neighborhood", e.target.value)}
                   maxLength={120}
                 />
                 <Input
                   label="Referência (opcional)"
                   value={newAddr.reference}
-                  onChange={(e) => setNewAddr((f) => ({ ...f, reference: e.target.value }))}
+                  onChange={(e) => updateAddressField("reference", e.target.value)}
                   maxLength={300}
                 />
               </div>
 
-              <div className="flex flex-wrap items-center gap-2 text-[11px]">
+              <div className="flex flex-wrap items-center gap-2 text-xs">
                 {newAddr.coords ? (
                   <>
-                    <span className="inline-flex items-center gap-1 text-emerald-700">
+                    <span className="inline-flex min-h-11 items-center gap-1 text-emerald-700">
                       <MapPin className="size-3.5" aria-hidden />
                       {newAddr.coords.lat.toFixed(6)}, {newAddr.coords.lng.toFixed(6)}
                     </span>
                     <button
                       type="button"
                       onClick={() => setNewAddr((p) => ({ ...p, coords: undefined }))}
-                      className="font-semibold text-red-600 hover:underline"
+                      className="inline-flex min-h-11 items-center px-2 font-semibold text-red-700 hover:underline"
                     >
                       Remover localização
                     </button>
@@ -919,7 +1017,7 @@ export function CheckoutFlow({
                     type="button"
                     onClick={locateMe}
                     disabled={locating}
-                    className="inline-flex items-center gap-1 font-semibold text-primary-700 hover:underline disabled:opacity-50"
+                    className="inline-flex min-h-11 items-center gap-1 px-1 font-semibold text-primary-700 hover:underline disabled:opacity-50"
                   >
                     {locating ? (
                       <Loader2 className="size-3.5 animate-spin" aria-hidden />
@@ -932,7 +1030,7 @@ export function CheckoutFlow({
               </div>
 
               {addressError && (
-                <p role="alert" className="text-xs font-semibold text-red-600">{addressError}</p>
+                <p role="alert" className="text-[13px] font-semibold text-red-700">{addressError}</p>
               )}
               <Button type="button" size="sm" onClick={() => void saveNewAddress()}>
                 {editingAddressId ? "Guardar alterações" : "Guardar endereço"}
@@ -949,7 +1047,7 @@ export function CheckoutFlow({
             {selectedAddress.address}, {selectedAddress.city} — {selectedAddress.province}
           </p>
           {(selectedAddress.neighborhood || selectedAddress.reference) && (
-            <p className="mt-0.5 text-[11px] text-slate-400">
+            <p className="mt-0.5 text-xs text-slate-500">
               {[selectedAddress.neighborhood, selectedAddress.reference].filter(Boolean).join(" · ")}
             </p>
           )}
@@ -959,13 +1057,13 @@ export function CheckoutFlow({
   );
 
   const couponSection = (
-    <section aria-label="Cupão de desconto">
+    <section id="checkout-coupon-section" aria-label="Cupão de desconto">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <button
           type="button"
           onClick={() => setCouponOpen((v) => !v)}
           aria-expanded={couponOpen}
-          className="inline-flex items-center gap-1.5 rounded-lg text-sm font-bold text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-600"
+          className="inline-flex min-h-11 items-center gap-1.5 rounded-lg px-1 text-sm font-bold text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-600"
         >
           <Tag className="size-4 text-primary-600" aria-hidden /> Cupão de desconto
           <ChevronDown
@@ -974,7 +1072,7 @@ export function CheckoutFlow({
           />
         </button>
         {coupon && (
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700">
+          <span className="inline-flex min-h-11 items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-0.5 text-xs font-semibold text-emerald-700">
             {coupon.code} · -{format(couponDiscount)}
             <button
               type="button"
@@ -983,24 +1081,33 @@ export function CheckoutFlow({
                 setCouponError("");
                 setCouponCode("");
               }}
-              className="rounded-full p-0.5 text-emerald-700 hover:bg-emerald-100 focus-visible:outline-2 focus-visible:outline-emerald-700"
+              className="flex size-11 items-center justify-center rounded-full text-emerald-800 hover:bg-emerald-100 focus-visible:outline-2 focus-visible:outline-emerald-700"
               aria-label="Remover cupão"
             >
-              <Trash2 className="size-3" aria-hidden />
+              <Trash2 className="size-3.5" aria-hidden />
             </button>
           </span>
         )}
       </div>
       {couponOpen && (
         <div className="mt-2">
+          <label
+            htmlFor={couponInputId}
+            className="mb-1 block text-[13px] font-semibold text-slate-700"
+          >
+            Código do cupão de desconto
+          </label>
           <div className="flex gap-2">
             <input
+              id={couponInputId}
               type="text"
+              autoComplete="off"
               value={couponCode}
               onChange={(e) => setCouponCode(e.target.value.trim().toUpperCase())}
-              aria-label="Código do cupão de desconto"
               placeholder="EX: BEMVINDO10"
-              className="h-10 flex-1 rounded-xl border border-slate-200 bg-surface px-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-primary-500 focus:outline-none focus:ring-4 focus:ring-primary-500/15"
+              aria-invalid={couponError ? true : undefined}
+              aria-describedby={couponError ? `${couponInputId}-error` : undefined}
+              className="h-12 min-w-0 flex-1 rounded-xl border border-border-control bg-surface px-3 text-base text-slate-900 placeholder:text-slate-500 focus:border-primary-600 focus:outline-none focus:ring-4 focus:ring-primary-500/25 sm:h-11 sm:text-sm"
             />
             <Button
               type="button"
@@ -1012,79 +1119,121 @@ export function CheckoutFlow({
               Aplicar
             </Button>
           </div>
-          {couponError && <p className="mt-1.5 text-xs text-red-600">{couponError}</p>}
+          {couponError && (
+            <p id={`${couponInputId}-error`} role="alert" className="mt-1.5 text-[13px] font-medium text-red-700">
+              {couponError}
+            </p>
+          )}
         </div>
       )}
     </section>
   );
 
   const paymentSection = (
-    <section aria-label="Método de pagamento">
-      <h4 className="mb-2 flex items-center gap-1.5 text-sm font-bold text-slate-900">
+    <section id="checkout-payment-section" aria-label="Método de pagamento">
+      <h2 className="mb-2 flex items-center gap-1.5 text-base font-bold text-slate-900">
         <CreditCard className="size-4 text-primary-600" aria-hidden /> Pagamento
-      </h4>
+      </h2>
       {availableMethods.length === 0 ? (
-        <p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
-          Pagamentos online temporariamente indisponíveis.
+        <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-[13px] text-amber-900">
+          Pagamentos online temporariamente indisponíveis. Tente novamente mais
+          tarde ou contacte o suporte.
         </p>
       ) : (
-        <div className="grid grid-cols-2 gap-2">
-          {availableMethods.map((m) => {
-            const active = selectedMethod?.id === m.id;
-            const logo = methodLogos[m.id];
-            return (
-              <button
-                key={m.id}
-                type="button"
-                onClick={() => selectMethod(m.id)}
-                aria-pressed={active}
-                className={cn(
-                  "relative flex items-center gap-2 rounded-xl border-2 p-2.5 pr-6 text-left transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-600",
-                  active
-                    ? "border-primary-600 bg-primary-50"
-                    : "border-slate-200 hover:border-slate-300",
-                )}
-              >
-                {active && (
-                  <span className="absolute right-1.5 top-1.5 flex size-4 items-center justify-center rounded-full bg-primary-600 text-white">
-                    <Check className="size-2.5" aria-hidden />
-                  </span>
-                )}
-                <span
+        <fieldset>
+          <legend className="sr-only">Método de pagamento</legend>
+          <div
+            role="radiogroup"
+            aria-label="Método de pagamento"
+            className="grid gap-2 sm:grid-cols-2"
+          >
+            {availableMethods.map((m) => {
+              const active = selectedMethod?.id === m.id;
+              const logo = methodLogos[m.id];
+              return (
+                <button
+                  key={m.id}
+                  id={`checkout-payment-${m.id}`}
+                  type="button"
+                  role="radio"
+                  aria-checked={active}
+                  tabIndex={active ? 0 : -1}
+                  onClick={() => selectMethod(m.id)}
+                  onKeyDown={(e) => {
+                    const keys = ["ArrowRight", "ArrowDown", "ArrowLeft", "ArrowUp", "Home", "End"];
+                    if (!keys.includes(e.key)) return;
+                    e.preventDefault();
+                    const idx = availableMethods.findIndex((x) => x.id === m.id);
+                    let nextIdx = idx;
+                    if (e.key === "ArrowRight" || e.key === "ArrowDown") nextIdx = (idx + 1) % availableMethods.length;
+                    else if (e.key === "ArrowLeft" || e.key === "ArrowUp") nextIdx = (idx - 1 + availableMethods.length) % availableMethods.length;
+                    else if (e.key === "Home") nextIdx = 0;
+                    else if (e.key === "End") nextIdx = availableMethods.length - 1;
+                    const next = availableMethods[nextIdx];
+                    if (!next) return;
+                    selectMethod(next.id);
+                    requestAnimationFrame(() => document.getElementById(`checkout-payment-${next.id}`)?.focus());
+                  }}
                   className={cn(
-                    "relative block size-9 shrink-0 overflow-hidden rounded-lg border border-slate-100",
-                    methodBg[m.id] ?? "bg-white",
+                    "relative flex min-h-16 items-center gap-2.5 rounded-xl border-2 p-2.5 pr-7 text-left transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-600",
+                    active
+                      ? "border-primary-600 bg-primary-50"
+                      : "border-border-control/70 hover:border-slate-400",
                   )}
                 >
-                  {logo && (
-                    <ProductImage
-                      src={logo.src}
-                      alt={logo.alt}
-                      fill
-                      sizes="36px"
-                      imgClassName="object-contain p-0.5"
-                    />
+                  {active && (
+                    <span className="absolute right-2 top-2 flex size-5 items-center justify-center rounded-full bg-brand text-white">
+                      <Check className="size-3" aria-hidden />
+                    </span>
                   )}
-                </span>
-                <span className="min-w-0">
-                  <span className="block truncate text-xs font-semibold text-slate-900">{m.name}</span>
-                  <span className="block text-[11px] text-slate-500">
-                    {active ? "Selecionado" : m.id === "card" ? "Checkout seguro" : "Telemóvel"}
+                  <span
+                    className={cn(
+                      "relative block size-10 shrink-0 overflow-hidden rounded-lg border border-slate-200",
+                      methodBg[m.id] ?? "bg-white",
+                    )}
+                  >
+                    {logo && (
+                      <ProductImage
+                        src={logo.src}
+                        alt=""
+                        fill
+                        sizes="40px"
+                        imgClassName="object-contain p-0.5"
+                      />
+                    )}
                   </span>
-                </span>
-              </button>
-            );
-          })}
-        </div>
+                  <span className="min-w-0">
+                    <span className="block text-[13px] font-semibold leading-tight text-slate-900">
+                      {m.name}
+                    </span>
+                    <span className="mt-0.5 block text-xs text-slate-500">
+                      {active ? "Selecionado" : m.id === "card" ? "Checkout seguro" : "Telemóvel"}
+                    </span>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </fieldset>
       )}
       {selectedMethod?.needsPhone && (
         <div className="mt-3">
           <Input
+            id="checkout-payment-phone"
             label="Número para pagamento"
-            value={paymentPhone || effectivePaymentPhone}
+            type="tel"
+            inputMode="tel"
+            autoComplete="tel"
+            value={paymentPhone}
             onChange={(e) => setPaymentPhone(e.target.value)}
             placeholder="+258 84 123 4567"
-            hint="O pedido de pagamento será enviado para este número."
+            hint={
+              selectedMethod.id === "mpesa"
+                ? "Vai receber um pedido M-Pesa neste número; confirme com o PIN."
+                : selectedMethod.id === "emola"
+                  ? "Vai receber um pedido e-Mola neste número para confirmar."
+                  : "Vai receber um pedido mKesh neste número para confirmar."
+            }
             leadingIcon={<Smartphone className="size-4" aria-hidden />}
             maxLength={20}
           />
@@ -1117,8 +1266,8 @@ export function CheckoutFlow({
             </span>
           </span>
           <div className="min-w-0 flex-1">
-            <p className="line-clamp-2 text-xs font-medium text-slate-700">{i.name}</p>
-            {i.variant && <p className="text-[11px] text-slate-400">{i.variant}</p>}
+            <p className="line-clamp-2 text-[13px] font-medium text-slate-700">{i.name}</p>
+            {i.variant && <p className="text-xs text-slate-500">{i.variant}</p>}
           </div>
           <p className="text-sm font-semibold text-slate-800 tabular-nums">
             {format(i.price * i.qty)}
@@ -1150,7 +1299,7 @@ export function CheckoutFlow({
         </span>
       </div>
       {deliveryEstimate && (
-        <p className="mt-1 text-[11px] text-slate-500">
+        <p className="mt-1 text-xs text-slate-500">
           Entrega estimada: {deliveryEstimate}
         </p>
       )}
@@ -1175,25 +1324,27 @@ export function CheckoutFlow({
 
   const progress = (
     <ol
-      className="mb-5 flex items-center gap-2 text-[11px] font-semibold sm:text-xs"
+      className="mb-5 flex flex-wrap items-center gap-2 text-xs font-semibold"
       aria-label="Progresso do checkout"
     >
       <li className="flex items-center gap-1.5 text-emerald-700">
-        <span className="flex size-5 items-center justify-center rounded-full bg-emerald-600 text-white">
-          <Check className="size-3" aria-hidden />
+        <span className="flex size-6 items-center justify-center rounded-full bg-success text-white">
+          <Check className="size-3.5" aria-hidden />
         </span>
-        <Link href="/carrinho" className="hover:underline">Carrinho</Link>
+        <Link href="/carrinho" className="inline-flex min-h-11 items-center hover:underline">
+          Carrinho
+        </Link>
       </li>
-      <li className="h-px flex-1 bg-slate-200" aria-hidden />
+      <li className="h-px min-w-3 flex-1 bg-slate-200" aria-hidden />
       <li className="flex items-center gap-1.5 text-primary-700" aria-current="step">
-        <span className="flex size-5 items-center justify-center rounded-full bg-primary-600 text-white">
+        <span className="flex size-6 items-center justify-center rounded-full bg-brand text-white">
           2
         </span>
         Entrega e pagamento
       </li>
-      <li className="h-px flex-1 bg-slate-200" aria-hidden />
-      <li className="flex items-center gap-1.5 text-slate-400">
-        <span className="flex size-5 items-center justify-center rounded-full bg-slate-200 text-slate-600">
+      <li className="h-px min-w-3 flex-1 bg-slate-200" aria-hidden />
+      <li className="flex items-center gap-1.5 text-slate-500">
+        <span className="flex size-6 items-center justify-center rounded-full bg-slate-200 text-slate-700">
           3
         </span>
         Confirmação
@@ -1221,6 +1372,13 @@ export function CheckoutFlow({
             Política de devoluções
           </Link>
         </span>
+      </p>
+      <p className="border-t border-slate-100 pt-2 text-center text-xs text-slate-500">
+        Ao confirmar, concorda com os{" "}
+        <Link href="/termos" className="font-semibold text-primary-700 underline underline-offset-2">
+          Termos e condições
+        </Link>
+        .
       </p>
     </div>
   );
@@ -1250,8 +1408,9 @@ export function CheckoutFlow({
         <span className="flex min-w-0 items-center gap-2 text-sm font-bold text-slate-900">
           <PackageCheck className="size-4 shrink-0 text-primary-600" aria-hidden />
           <span className="truncate">Resumo do pedido</span>
-          <span className="shrink-0 rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600">
-            {items.reduce((sum, i) => sum + i.qty, 0)} item(ns)
+          <span className="shrink-0 rounded-full bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-700">
+            {items.reduce((sum, i) => sum + i.qty, 0)}{" "}
+            {items.reduce((sum, i) => sum + i.qty, 0) === 1 ? "artigo" : "artigos"}
           </span>
         </span>
         <span className="flex shrink-0 items-center gap-2">
@@ -1273,14 +1432,94 @@ export function CheckoutFlow({
     </div>
   );
 
+  const addressFieldErrorEntries: Array<[AddressField, string]> = [];
+  for (const field of Object.keys(addressFieldErrors) as AddressField[]) {
+    const message = addressFieldErrors[field];
+    if (message) addressFieldErrorEntries.push([field, message]);
+  }
+
+  const summaryErrors: Array<{ key: string; message: string; targetId: string }> = [];
+  for (const [field, message] of addressFieldErrorEntries) {
+    summaryErrors.push({
+      key: `address-${field}`,
+      message,
+      targetId:
+        editingAddress && showAddressForm
+          ? ADDRESS_FIELD_IDS[field]
+          : "checkout-address-section",
+    });
+  }
+  if (addressError && addressFieldErrorEntries.length === 0) {
+    summaryErrors.push({
+      key: "address",
+      message: addressError,
+      targetId: "checkout-address-section",
+    });
+  }
+  if (couponError) {
+    summaryErrors.push({
+      key: "coupon",
+      message: couponError,
+      targetId: "checkout-coupon-section",
+    });
+  }
+  if (error) {
+    const targetId = error.includes("endereço")
+      ? "checkout-address-section"
+      : error.includes("telemóvel")
+        ? "checkout-payment-phone"
+        : "checkout-payment-section";
+    summaryErrors.push({ key: "general", message: error, targetId });
+  }
+
+  const errorSummary =
+    summaryErrors.length > 0 ? (
+      <div
+        ref={summaryRef}
+        tabIndex={-1}
+        role="alert"
+        aria-labelledby={summaryTitleId}
+        className="scroll-mt-4 rounded-xl border border-red-200 bg-red-50 p-3 focus:outline-2 focus:outline-offset-2 focus:outline-red-700"
+      >
+        <h2 id={summaryTitleId} className="text-sm font-bold text-red-800">
+          Corrija os seguintes erros para continuar
+        </h2>
+        <ul className="mt-1 list-disc space-y-0.5 pl-5 text-[13px] font-medium text-red-700">
+          {summaryErrors.map((item) => (
+            <li key={item.key}>
+              <a
+                href={`#${item.targetId}`}
+                className="inline-flex min-h-11 items-center rounded-sm underline underline-offset-2 hover:text-red-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-700 sm:min-h-0 sm:py-0.5"
+              >
+                {item.message}
+              </a>
+            </li>
+          ))}
+        </ul>
+      </div>
+    ) : null;
+
   if (mode === "page") {
+    const itemCount = items.reduce((sum, i) => sum + i.qty, 0);
     return (
       <div className="py-4">
+        <h1 className="mb-3 font-display text-2xl font-extrabold tracking-tight text-slate-900 sm:text-3xl">
+          Finalizar compra
+        </h1>
         {progress}
         <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_380px] lg:gap-8">
           <div className="space-y-6">
+            {errorSummary}
             {authBar}
             {mobileSummary}
+            {error && (
+              <p
+                role="alert"
+                className="rounded-xl border border-red-200 bg-red-50 p-3 text-[13px] font-semibold text-red-700 lg:hidden"
+              >
+                {error}
+              </p>
+            )}
             {addressSection}
             {couponSection}
             {paymentSection}
@@ -1293,7 +1532,7 @@ export function CheckoutFlow({
               <div className="mt-4">{totalsSummary}</div>
             </div>
             {error && (
-              <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs font-semibold text-red-700">
+              <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-[13px] font-semibold text-red-700">
                 {error}
               </p>
             )}
@@ -1302,27 +1541,21 @@ export function CheckoutFlow({
               size="lg"
               fullWidth
               loading={paymentState === "submitting"}
-              disabled={!selectedMethod || paymentState === "submitting"}
+              disabled={!selectedMethod || paymentState === "submitting" || addressFormOpen}
               onClick={() => void handleSubmit()}
             >
               {payContent}
             </Button>
             {trustNote}
-            <p className="text-center text-xs text-slate-400">
-              Ao confirmar, concorda com os{" "}
-              <Link href="/termos" className="text-primary-600 underline underline-offset-2">
-                Termos e condições
-              </Link>.
-            </p>
           </aside>
         </div>
 
         {/* CTA fixo no mobile */}
-        <div className="fixed inset-x-0 bottom-[env(safe-area-inset-bottom)] z-40 border-t border-slate-200 bg-surface/95 px-3 py-2.5 shadow-[0_-6px_24px_rgba(15,23,42,0.12)] backdrop-blur lg:hidden">
+        <div className="fixed inset-x-0 bottom-0 z-40 border-t border-slate-200 bg-surface/95 px-3 pb-[calc(0.625rem+env(safe-area-inset-bottom))] pt-2.5 shadow-[0_-6px_24px_rgba(15,23,42,0.12)] backdrop-blur lg:hidden">
           <div className="mx-auto flex max-w-xl items-center gap-3">
             <div className="min-w-0 flex-1">
-              <p className="text-[11px] text-slate-500">
-                {items.reduce((sum, i) => sum + i.qty, 0)} artigo(s)
+              <p className="text-xs text-slate-500">
+                {itemCount} {itemCount === 1 ? "artigo" : "artigos"}
               </p>
               <p className="font-display text-lg font-extrabold text-slate-900 tabular-nums">
                 {format(total)}
@@ -1332,9 +1565,9 @@ export function CheckoutFlow({
               type="button"
               size="md"
               loading={paymentState === "submitting"}
-              disabled={!selectedMethod || paymentState === "submitting"}
+              disabled={!selectedMethod || paymentState === "submitting" || addressFormOpen}
               onClick={() => void handleSubmit()}
-              className="h-11 shrink-0 px-5"
+              className="min-h-12 shrink-0 px-5"
             >
               {!logged ? "Entrar para pagar" : "Pagar"}
             </Button>
@@ -1346,6 +1579,7 @@ export function CheckoutFlow({
 
   return (
     <div className="space-y-5">
+      {errorSummary}
       <div className="rounded-2xl border border-slate-100 p-3">
         {itemsSummary}
       </div>
@@ -1355,7 +1589,7 @@ export function CheckoutFlow({
       {paymentSection}
       {totalsSummary}
       {error && (
-        <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs font-semibold text-red-700">
+        <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-[13px] font-semibold text-red-700">
           {error}
         </p>
       )}
@@ -1364,7 +1598,7 @@ export function CheckoutFlow({
         size="lg"
         fullWidth
         loading={paymentState === "submitting"}
-        disabled={!selectedMethod || paymentState === "submitting"}
+        disabled={!selectedMethod || paymentState === "submitting" || addressFormOpen}
         onClick={() => void handleSubmit()}
         className="h-14 text-base"
       >

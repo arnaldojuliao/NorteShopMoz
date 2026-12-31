@@ -269,7 +269,7 @@ export function AdminCategoriesPanel() {
               <p className="flex flex-wrap items-center gap-1.5 font-display text-sm font-bold text-slate-900">
                 <span className="truncate">{node.name}</span>
                 {node.collection && (
-                  <span className="rounded-full bg-violet-50 px-2 py-0.5 text-[10px] font-bold text-violet-700">
+                  <span className="rounded-full bg-violet-50 px-2 py-0.5 text-xs font-bold text-violet-700">
                     Coleção dinâmica
                   </span>
                 )}
@@ -277,7 +277,7 @@ export function AdminCategoriesPanel() {
                   <Star className="size-3.5 fill-amber-400 text-amber-400" aria-label="Destaque" />
                 )}
                 {node.active === false && (
-                  <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-500">
+                  <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-bold text-slate-500">
                     Inativa
                   </span>
                 )}
@@ -354,7 +354,7 @@ export function AdminCategoriesPanel() {
           ["Inativas", stats.inactive],
         ].map(([label, value]) => (
           <div key={String(label)} className="rounded-2xl border border-slate-100 bg-surface p-3">
-            <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">{label}</p>
+            <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">{label}</p>
             <p className="mt-0.5 font-display text-xl font-extrabold text-slate-900">{value}</p>
           </div>
         ))}

@@ -155,20 +155,12 @@ public class SecurityConfig {
     }
 
     /**
-     * Acesso aos endpoints de métricas do Actuator: permitido a pedidos de rede
-     * interna (loopback/privados — o Prometheus corre no host/rede Docker) ou a
-     * qualquer cliente autenticado com role ADMIN.
+     * Acesso aos endpoints de métricas do Actuator: exige sempre role ADMIN.
+     * Não se confia apenas no IP de origem (um proxy mal configurado/SSRF
+     * interno não deve expor métricas).
      */
     private static AuthorizationManager<RequestAuthorizationContext> actuatorAccess() {
         return (authentication, context) -> {
-            HttpServletRequest request = context.getRequest();
-            String ip = ClientIpResolver.resolve(request);
-            // Com CLIENT_IP_HEADER configurado (proxy de plataforma), o peer direto é
-            // sempre o proxy privado da plataforma; o bypass por "rede interna"
-            // deixaria /actuator/prometheus público. Nesse caso exige-se admin.
-            if (ClientIpResolver.isPrivate(ip) && !ClientIpResolver.hasPlatformClientIpHeader()) {
-                return new AuthorizationDecision(true);
-            }
             var current = authentication == null ? null : authentication.get();
             boolean admin = current != null && current.getAuthorities().stream()
                     .anyMatch(a -> "ROLE_ADMIN".equals(a.getAuthority()));

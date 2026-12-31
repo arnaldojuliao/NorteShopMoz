@@ -26,6 +26,14 @@ public interface OrderRepository extends JpaRepository<Order, String> {
     java.util.Optional<Order> findByPaymentReference(String paymentReference);
 
     /**
+     * Lê o pedido com lock pessimista de escrita — usado no webhook e no
+     * cancelamento/retry para serializar transições de pagamento.
+     */
+    @jakarta.persistence.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @Query("select o from Order o where o.id = :id")
+    java.util.Optional<Order> findByIdForUpdate(@Param("id") String id);
+
+    /**
      * Histórico do utilizador com teto de linhas (mais recente primeiro).
      *
      * <p>{@code Order.items} é EAGER: devolver o histórico inteiro carregava cada

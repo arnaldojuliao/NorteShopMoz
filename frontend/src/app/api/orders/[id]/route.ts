@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import type { Order } from "@/lib/types";
-import { apiGet, forwardedAuthHeaders } from "@/lib/api";
+import { apiGet, ApiError, forwardedAuthHeaders } from "@/lib/api";
 
 interface RouteCtx {
   params: Promise<{ id: string }>;
@@ -29,7 +29,15 @@ export async function GET(request: Request, { params }: RouteCtx) {
       forwardedAuthHeaders(request),
     );
     return NextResponse.json({ data });
-  } catch {
-    return NextResponse.json({ error: "Pedido não encontrado" }, { status: 404 });
+  } catch (err) {
+    if (err instanceof ApiError) {
+      // 404 só quando o backend confirma que o pedido não existe; 401/403/5xx
+      // mantêm o status real para a UI distinguir falta de sessão/avaria.
+      return NextResponse.json({ error: err.message }, { status: err.status });
+    }
+    return NextResponse.json(
+      { error: "Serviço de pedidos indisponível. Tente novamente em instantes." },
+      { status: 503 },
+    );
   }
 }

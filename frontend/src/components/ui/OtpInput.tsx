@@ -250,7 +250,7 @@ export function OtpInput({
               boxBase,
               error
                 ? "border-red-400 focus:border-red-500 focus:ring-red-500/15"
-                : "border-slate-300 focus:border-primary-500 focus:ring-primary-500/15",
+                : "border-border-control focus:border-primary-500 focus:ring-primary-500/15",
             )}
           />
         ))}

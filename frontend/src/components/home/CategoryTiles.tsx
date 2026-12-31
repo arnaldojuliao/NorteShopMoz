@@ -21,7 +21,10 @@ export function CategoryTiles({ categories }: { categories: Category[] }) {
   if (list.length === 0) return null;
 
   return (
-    <section id="categorias-home" aria-label="Categorias" className="container-nsm scroll-mt-24">
+    <section id="categorias-home" aria-label="Categorias" className="container-nsm">
+      <h2 className="mb-2 font-display text-lg font-extrabold tracking-tight text-slate-900 sm:text-xl">
+        Categorias
+      </h2>
       <ul className="no-scrollbar flex gap-3 overflow-x-auto pb-1 sm:gap-4">
         {list.map((cat) => (
           <li key={cat.slug} className="shrink-0">
@@ -40,7 +43,7 @@ export function CategoryTiles({ categories }: { categories: Category[] }) {
                   imgClassName="object-cover transition-transform duration-300 group-hover:scale-105"
                 />
               </span>
-              <span className="line-clamp-2 w-full text-center text-[11px] font-semibold leading-tight text-slate-700 transition-colors group-hover:text-primary-700 sm:text-xs">
+              <span className="line-clamp-2 w-full text-center text-xs font-semibold leading-tight text-slate-700 transition-colors group-hover:text-primary-700">
                 {cat.name}
               </span>
             </Link>

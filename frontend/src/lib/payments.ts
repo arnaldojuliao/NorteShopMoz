@@ -61,19 +61,26 @@ export const paymentMethods: PaymentMethod[] = [
  * nunca uma página da própria loja — essa não é a página do provedor e não
  * recolhe pagamento nenhum.
  */
+const PROVIDER_PAYMENT_HOSTS = ["debitopay.com", "api.debitopay.com"] as const;
+
+function isAllowedProviderHost(hostname: string): boolean {
+  const host = hostname.toLowerCase();
+  return PROVIDER_PAYMENT_HOSTS.some((allowed) => host === allowed || host.endsWith(`.${allowed}`));
+}
+
 export function isProviderPaymentLink(url: string | null | undefined): boolean {
   if (!url) return false;
   let parsed: URL;
   try {
-    // Sem `window` (SSR/testes) valida-se só o protocolo.
+    // Sem `window` (SSR/testes) valida-se protocolo + allowlist do provedor.
     const base = typeof window === "undefined" ? undefined : window.location.origin;
     parsed = new URL(url, base);
   } catch {
     return false;
   }
-  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
-  if (typeof window === "undefined") return true;
-  return parsed.host !== window.location.host;
+  if (parsed.protocol !== "https:") return false;
+  if (typeof window !== "undefined" && parsed.host === window.location.host) return false;
+  return isAllowedProviderHost(parsed.hostname);
 }
 
 /** Só os métodos realmente disponíveis — o que a loja aceita hoje. */

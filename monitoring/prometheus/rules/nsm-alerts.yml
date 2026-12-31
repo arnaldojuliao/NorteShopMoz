@@ -1,24 +1,15 @@
 # NorteShopMoz — regras de alerta
 #
-# Porquê: toda a aplicação foi desenhada para DEGRADAR em vez de morrer (o rate
-# limit, a idempotência, o idle de sessão e a cache do catálogo falham abertos; a
-# liveness não vê o Redis; o frontend cai para os dados locais). Isso é a decisão
-# certa para uma loja, mas significa que uma avaria PARCIAL é invisível: sem
-# alertas, um Redis em baixo, um catálogo a servir o seed ou o pool de base de
-# dados saturado ficam só à espera de que alguém olhe para um dashboard.
-#
-# Estes alertas cobrem exactamente os estados em que a loja "parece viva mas não
-# vende". O `severity` e o `team` são usados no encaminhamento do Alertmanager.
-#
-# Carregadas por /etc/prometheus/prometheus.yml (rule_files) — ver o serviço
-# alertmanager em docker-compose.monitoring.yml para o destino das notificações.
+# A aplicação degrada em vez de cair (fail-open); estes alertas cobrem os
+# estados em que a loja "parece viva mas não vende", falhas de monitorização,
+# backups e TLS. Carregadas por /etc/prometheus/rules/*.yml.
 
 groups:
   # ── A API não responde ──────────────────────────────────────────────────────
   - name: nsm-disponibilidade
     rules:
       - alert: NsmApiDown
-        expr: up{job="norteshopmoz-api"} == 0
+        expr: up{job="norteshopmoz-api"} == 0 or absent(up{job="norteshopmoz-api"})
         for: 2m
         labels:
           severity: critical
@@ -26,19 +17,12 @@ groups:
         annotations:
           summary: "A API da NorteShopMoz não responde ao Prometheus"
           description: >
-            Nenhuma métrica é recolhida há 2 minutos. A loja não consegue servir
-            catálogo nem checkout. Verifique o contentor (`docker compose -f
-            docker-compose.prod.yml ps` e `logs api`) e, se o contentor estiver
-            "Up", o estado da rede (`./scripts/docker-net-check.sh`).
+            Nenhuma métrica é recolhida há 2 minutos. Verifique o contentor
+            (docker compose -f docker-compose.prod.yml ps e logs api) e, se
+            estiver "Up", o estado da rede (./scripts/docker-net-check.sh).
 
-      # O estado que mais custou a descobrir: a API está de pé, o contentor diz
-      # "healthy" (a liveness não vê dependências) e o rate limit, o bloqueio de
-      # brute-force, o idle e a revogação de sessões estão DESLIGADOS porque a
-      # API não alcança o Redis/BD (fail-open). A loja vende, mas sem as
-      # proteções — e é exactamente o sintoma de um contentor sem endpoint de
-      # rede ("healthy mas fora da rede").
       - alert: NsmApiDegradada
-        expr: probe_success{job="nsm-readiness"} == 0
+        expr: probe_success{job="nsm-readiness"} == 0 or absent(probe_success{job="nsm-readiness"})
         for: 2m
         labels:
           severity: critical
@@ -50,6 +34,113 @@ groups:
             rate limit, bloqueio de brute-force e revogação de sessões estão
             desligados. Verifique DB_URL/DB_PASSWORD (Supabase), REDIS_HOST/
             REDIS_PASSWORD/REDIS_SSL (Upstash) e a saída do VPS para ambos.
+
+  # ── Monitorização / exporters ───────────────────────────────────────────────
+  - name: nsm-monitorizacao
+    rules:
+      - alert: NsmExportersCriticosDown
+        expr: up{job=~"postgres-exporter|redis-exporter"} == 0
+        for: 2m
+        labels:
+          severity: critical
+          team: nsm
+        annotations:
+          summary: "Exporter crítico em baixo ({{ $labels.job }})"
+          description: >
+            O exporter PostgreSQL ou Redis não responde ao Prometheus; as
+            métricas de dependências e os alertas correspondentes ficam cegos.
+            Verifique os logs do contentor e a conectividade TLS/credenciais.
+
+      - alert: NsmAlvosAuxiliaresDown
+        expr: up{job=~"node-exporter|cadvisor|blackbox-exporter|prometheus|alertmanager"} == 0
+        for: 2m
+        labels:
+          severity: warning
+          team: nsm
+        annotations:
+          summary: "Alvo de monitorização em baixo ({{ $labels.job }})"
+          description: >
+            Um componente auxiliar da stack de monitorização não responde ao
+            Prometheus. Verifique o contentor e a rede ns-monitoring (e, para o
+            Alertmanager, se o perfil alerting está ativo).
+
+      - alert: NsmAlvosEmFalta
+        expr: >
+          absent(up{job="postgres-exporter"}) or
+          absent(up{job="redis-exporter"}) or
+          absent(up{job="node-exporter"}) or
+          absent(up{job="cadvisor"}) or
+          absent(up{job="blackbox-exporter"}) or
+          absent(up{job="norteshopmoz-api"}) or
+          absent(up{job="nsm-readiness"})
+        for: 10m
+        labels:
+          severity: warning
+          team: nsm
+        annotations:
+          summary: "Job de scrape ausente na configuração do Prometheus"
+          description: >
+            Um dos jobs essenciais não produziu nenhuma série up; confirme
+            prometheus.yml, as regras carregadas e os targets em /targets.
+
+  # ── Backups ─────────────────────────────────────────────────────────────────
+  - name: nsm-backups
+    rules:
+      - alert: NsmBackupEmFalta
+        expr: >
+          (time() - max(nsm_backup_last_success_timestamp_seconds) > 26 * 3600)
+          or absent(nsm_backup_last_success_timestamp_seconds)
+        for: 10m
+        labels:
+          severity: critical
+          team: nsm
+        annotations:
+          summary: "Sem backup completo (DB + uploads + off-site) nas últimas 26h"
+          description: >
+            O backup diário falhou ou não está a exportar métricas para o
+            node-exporter (textfile collector). Verifique
+            /var/log/norteshop-backup.log, ./scripts/backup_status.sh e o
+            destino off-site (BACKUP_S3_BUCKET / OFFSITE_BACKUP_CMD).
+
+  # ── TLS / certificados ──────────────────────────────────────────────────────
+  - name: nsm-tls
+    rules:
+      - alert: NsmTlsSondaFalhou
+        expr: probe_success{job="nsm-tls"} == 0
+        for: 5m
+        labels:
+          severity: warning
+          team: nsm
+        annotations:
+          summary: "Sonda HTTPS ao domínio público falhou ({{ $labels.instance }})"
+          description: >
+            O blackbox-exporter não conseguiu validar HTTPS/HTTP no domínio.
+            Verifique nginx, certificado, DNS e a regra de firewall.
+
+      - alert: NsmCertificadoTlsExpiraBrevemente
+        expr: probe_ssl_earliest_cert_expiry{job="nsm-tls"} - time() < 14 * 86400
+        for: 1h
+        labels:
+          severity: warning
+          team: nsm
+        annotations:
+          summary: "Certificado TLS expira em menos de 14 dias"
+          description: >
+            Renove o certificado (certbot renew) e confirme o reload do nginx.
+            Valor: {{ $value }} segundos até à expiração.
+
+      - alert: NsmCertificadoTlsCritico
+        expr: probe_ssl_earliest_cert_expiry{job="nsm-tls"} - time() < 3 * 86400
+        for: 15m
+        labels:
+          severity: critical
+          team: nsm
+        annotations:
+          summary: "Certificado TLS expira em menos de 3 dias"
+          description: >
+            Renovação urgente: o HTTPS/cookies Secure e o login falham quando o
+            certificado expirar. Execute ./scripts/certbot-renew.sh e confirme
+            o reload do nginx.
 
   # ── Erros e latência ────────────────────────────────────────────────────────
   - name: nsm-erros
@@ -67,9 +158,8 @@ groups:
         annotations:
           summary: "Mais de 5% dos pedidos devolvem 5xx há 5 minutos"
           description: >
-            Verifique os logs da API. Se coincidir com NsmDbPoolSaturated, a
-            causa é o esgotamento do pool JDBC (uma consulta lenta deixa as
-            restantes threads à espera).
+            Verifique os logs da API. Se coincidir com NsmPoolJdbcSaturado, a
+            causa é o esgotamento do pool JDBC.
 
       - alert: NsmLatenciaAlta
         expr: >
@@ -84,15 +174,11 @@ groups:
           summary: "95% dos pedidos acima de 2 s há 10 minutos"
           description: >
             A loja está lenta de forma sustentada. Causas típicas: Redis
-            "pendurado" (cada chamada custa o timeout antes de o circuit breaker
-            abrir) ou base de dados sem folga.
+            pendurado ou base de dados sem folga.
 
   # ── Base de dados ───────────────────────────────────────────────────────────
   - name: nsm-base-de-dados
     rules:
-      # Sintoma directo do risco de esgotamento do pool: há threads à espera de
-      # uma ligação. Poucas dezenas de segundos disto chegam para encher as 200
-      # threads do Tomcat e a API deixar de responder.
       - alert: NsmPoolJdbcSaturado
         expr: hikaricp_connections_pending{job="norteshopmoz-api"} > 5
         for: 5m
@@ -103,8 +189,8 @@ groups:
           summary: "Pedidos à espera de uma ligação à base de dados"
           description: >
             Existem {{ $value }} threads à espera no pool JDBC. Verifique
-            consultas lentas/locks e considere aumentar DB_POOL_SIZE (e o
-            max_connections do PostgreSQL) — ou reduzir o trabalho por pedido.
+            consultas lentas/locks e considere aumentar DB_POOL_SIZE (variável
+            já repassada pelo compose de produção).
 
       - alert: NsmPoolJdbcTimeouts
         expr: increase(hikaricp_connections_timeout_total{job="norteshopmoz-api"}[10m]) > 0
@@ -126,8 +212,8 @@ groups:
         annotations:
           summary: "O PostgreSQL (Supabase) não responde"
           description: >
-            A loja não consegue ler nem gravar. Verifique DB_URL/DB_PASSWORD e a
-            conectividade do VPS ao Session Pooler do Supabase (:5432, TLS).
+            Verifique DB_URL/DB_PASSWORD, conectividade ao Session Pooler do
+            Supabase (:5432, TLS) e o exporter PostgreSQL.
 
   # ── Redis ───────────────────────────────────────────────────────────────────
   - name: nsm-redis
@@ -141,10 +227,9 @@ groups:
         annotations:
           summary: "O Redis (Upstash) não responde"
           description: >
-            A aplicação degrada em vez de cair (rate limit, idempotência e idle
-            de sessão passam a falhar abertos) — ou seja, a loja continua a
-            vender SEM as proteções. Verifique REDIS_HOST/REDIS_PASSWORD e
-            REDIS_SSL=true; restaure o serviço no Upstash se necessário.
+            A aplicação degrada (rate limit, idempotência e idle de sessão
+            falham abertos). Verifique REDIS_HOST/REDIS_PASSWORD/REDIS_SSL e o
+            exporter Redis.
 
       - alert: NsmRedisSemMemoria
         expr: redis_memory_used_bytes{job="redis-exporter"} / clamp_min(redis_config_maxmemory{job="redis-exporter"}, 1) > 0.9
@@ -155,9 +240,8 @@ groups:
         annotations:
           summary: "O Redis de estado acima de 90% da memória (noeviction)"
           description: >
-            Com noeviction, ao esgotar a memória TODAS as escritas falham (OOM
-            command not allowed) e as proteções desligam-se em silêncio. As
-            chaves têm TTL, mas verifique se algo está a crescer sem limite.
+            Com noeviction, ao esgotar a memória todas as escritas falham.
+            Verifique chaves sem TTL ou aumento do plano Upstash.
 
   # ── JVM e servidor ──────────────────────────────────────────────────────────
   - name: nsm-recursos
@@ -174,8 +258,8 @@ groups:
         annotations:
           summary: "Heap da JVM acima de 90%"
           description: >
-            Perto do OutOfMemoryError (que derruba a API). Verifique o limite de
-            memória do contentor e o -XX:MaxRAMPercentage.
+            Perto do OutOfMemoryError. Verifique o limite de memória do
+            contentor e o -XX:MaxRAMPercentage.
 
       - alert: NsmDiscoACurtas
         expr: >
@@ -188,12 +272,9 @@ groups:
         annotations:
           summary: "Menos de 15% de espaço livre no disco do servidor"
           description: >
-            Sem espaço, a base de dados deixa de escrever (a loja perde pedidos)
-            e os contentores param. Verifique backups e logs antigos.
+            Verifique backups, logs antigos e imagens Docker. O disco cheio
+            impede o PostgreSQL/Supabase de escrever e derruba a loja.
 
-      # `changes()` e não `increase()`: `container_start_time_seconds` é um gauge
-      # (o carimbo do arranque), não um contador — `increase()` sobre um gauge
-      # devolve lixo.
       - alert: NsmContentorReinicia
         expr: changes(container_start_time_seconds{job="cadvisor"}[1h]) > 3
         for: 5m

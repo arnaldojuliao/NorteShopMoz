@@ -88,7 +88,7 @@ export function InstallPrompt() {
          `role="dialog"` fazia os leitores de ecrã entrarem em modo modal. */
       role="region"
       aria-label="Instalar o app NorteShopMoz"
-      className="fixed inset-x-4 bottom-20 z-[70] mx-auto max-w-sm sm:inset-x-auto sm:bottom-6 sm:right-6 lg:bottom-6"
+      className="fixed inset-x-4 bottom-[calc(5rem+env(safe-area-inset-bottom))] z-[70] mx-auto max-w-sm sm:inset-x-auto sm:right-6 sm:bottom-[calc(5rem+env(safe-area-inset-bottom))] lg:bottom-6"
     >
       <div className="overflow-hidden rounded-2xl border border-slate-200 bg-surface shadow-card-hover">
         <div className="flex items-start gap-3 p-4 pb-3">
@@ -102,7 +102,7 @@ export function InstallPrompt() {
           <button
             onClick={dismiss}
             aria-label="Dispensar notificação de instalação"
-            className="-mr-1 -mt-1 shrink-0 rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-600"
+            className="-mr-1 -mt-1 flex size-11 shrink-0 items-center justify-center rounded-lg text-slate-500 transition hover:bg-slate-100 hover:text-slate-700"
           >
             <X className="size-4" />
           </button>
@@ -111,7 +111,7 @@ export function InstallPrompt() {
         <div className="px-4 pb-4">
           <button
             onClick={install}
-            className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-brand px-3 py-2.5 text-sm font-semibold text-white shadow-sm shadow-brand/25 transition hover:bg-brand-strong active:scale-[0.98]"
+            className="flex min-h-11 w-full items-center justify-center gap-1.5 rounded-xl bg-brand px-3 py-2.5 text-sm font-semibold text-white shadow-sm shadow-brand/25 transition hover:bg-brand-strong active:scale-[0.98]"
           >
             <Download className="size-4" aria-hidden /> Instalar app
           </button>

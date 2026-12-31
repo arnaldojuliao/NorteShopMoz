@@ -18,9 +18,12 @@ const LOAD_MORE_COUNT = 12;
 export function ProductGrid({
   products,
   className,
+  heading,
 }: {
   products: Product[];
   className?: string;
+  /** Título visível da secção (ex.: home). Sem isto fica um h2 só para leitores de ecrã. */
+  heading?: string;
 }) {
   const [count, setCount] = useState(() => Math.min(INITIAL_COUNT, products.length));
   const loadMoreRef = useRef<HTMLDivElement>(null);
@@ -67,7 +70,13 @@ export function ProductGrid({
           para h3 nas páginas que só têm a grelha (procurar, favoritos,
           categoria). Fica fora do ecrã para não competir com o título da
           secção nas páginas que já têm um (a home). */}
-      <h2 className="sr-only">Produtos</h2>
+      {heading ? (
+        <h2 className="mb-3 font-display text-lg font-extrabold tracking-tight text-slate-900 sm:mb-4 sm:text-xl">
+          {heading}
+        </h2>
+      ) : (
+        <h2 className="sr-only">Produtos</h2>
+      )}
 
       <div
         className={cn(

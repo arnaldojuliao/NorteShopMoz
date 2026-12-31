@@ -45,7 +45,7 @@ import { AdminReturnsPanel } from "@/components/admin/AdminReturnsPanel";
 import { AdminStockPanel } from "@/components/admin/AdminStockPanel";
 import { Input, Select, Textarea } from "@/components/ui/Input";
 import { EmptyState } from "@/components/ui/EmptyState";
-import { API_BASE, ApiError } from "@/lib/api";
+import { apiGet, apiPostForm, ApiError } from "@/lib/api";
 import { useAuth } from "@/context/AuthContext";
 import { useLoginModal } from "@/context/LoginModalContext";
 import { formatDate, groupByISOWeek, type WeekGroup } from "@/lib/format";
@@ -55,6 +55,7 @@ import {
   ADMIN_ORDERS_PAGE_SIZE,
   advanceOrderStatus,
   cancelOrder,
+  downloadAdminOrdersExport,
   fetchSalesStats,
   listAdminOrders,
   updateOrderTracking,
@@ -75,7 +76,7 @@ import {
   type CreateProductPayload,
 } from "@/lib/products";
 import { createCoupon, deleteCoupon, listCoupons } from "@/lib/coupons";
-import { fetchSalesStatsPeriod, adminOrdersExportUrl } from "@/lib/admin";
+import { fetchSalesStatsPeriod } from "@/lib/admin";
 import type { Category, Coupon, Order, OrderStatus, Product } from "@/lib/types";
 import { flattenCategoryTree } from "@/lib/categories";
 import { cn } from "@/lib/utils";
@@ -167,6 +168,8 @@ export default function AdminPage() {
   const [stats, setStats] = useState<SalesStats | null>(null);
   const [statsLoading, setStatsLoading] = useState(false);
   const [statsError, setStatsError] = useState<string | null>(null);
+  const [exportingCsv, setExportingCsv] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
 
   // Produto cujos detalhes estão abertos (modal) e produto recém-publicado
   // (destacado no topo da lista de gestão).
@@ -188,8 +191,8 @@ export default function AdminPage() {
   const [refreshing, setRefreshing] = useState(false);
 
   // Árvore de categorias para o formulário de produto (seleção em cascata).
-  const { data: categoryTree } = useAsyncData(
-    () => fetch("/api/categories/tree").then((r) => r.json()).then((j) => j.data as Category[]),
+  const { data: categoryTree, error: categoryTreeError } = useAsyncData(
+    () => apiGet<{ data: Category[] }>("/api/categories/tree", 60_000).then((j) => j.data ?? []),
     [],
   );
 
@@ -318,7 +321,7 @@ export default function AdminPage() {
   };
 
   /** Envia as imagens selecionadas para o backend e adiciona as URLs ao produto.
-   *  Autenticação via cookies HttpOnly (credentials: "include") — sem header Authorization. */
+   *  Usa o cliente API comum: Bearer Supabase, cookies HttpOnly e CSRF. */
   const uploadImages = async (files: FileList | File[]) => {
     const list = Array.from(files).filter((f) => f.type.startsWith("image/"));
     if (list.length === 0) return;
@@ -329,16 +332,7 @@ export default function AdminPage() {
       for (const file of list) {
         const fd = new FormData();
         fd.append("file", file);
-        const res = await fetch(`${API_BASE}/api/upload`, {
-          method: "POST",
-          credentials: "include",
-          body: fd,
-        });
-        if (!res.ok) {
-          const body = (await res.json().catch(() => null)) as { error?: string } | null;
-          throw new ApiError(res.status, body?.error ?? `HTTP ${res.status}`);
-        }
-        const { data } = (await res.json()) as { data: { url: string } };
+        const { data } = await apiPostForm<{ data: { url: string } }>("/api/upload", fd);
         uploaded.push(data.url);
       }
       addImageUrls(uploaded);
@@ -554,6 +548,25 @@ export default function AdminPage() {
       setStatsError("Não foi possível carregar as estatísticas. Verifique a ligação e tente novamente.");
     } finally {
       setStatsLoading(false);
+    }
+  };
+
+  const exportCsv = async () => {
+    if (exportingCsv) return;
+    setExportingCsv(true);
+    setExportError(null);
+    try {
+      await downloadAdminOrdersExport(statsPeriod.from, statsPeriod.to);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        logout();
+        return;
+      }
+      setExportError(
+        err instanceof Error ? err.message : "Não foi possível exportar o CSV.",
+      );
+    } finally {
+      setExportingCsv(false);
     }
   };
 
@@ -818,6 +831,7 @@ export default function AdminPage() {
           .map((o) => (o.id === updated.id ? updated : o))
           .sort((a, b) => Date.parse(b.date) - Date.parse(a.date)),
       );
+      void reload();
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         logout();
@@ -846,6 +860,7 @@ export default function AdminPage() {
     try {
       const updated = await cancelOrder(order.id);
       setOrders((prev) => (prev ?? []).map((o) => (o.id === updated.id ? updated : o)));
+      void reload();
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         logout();
@@ -866,9 +881,10 @@ export default function AdminPage() {
    * "Entregue". Pedidos já entregues ficam de fora.
    */
   const advanceAllWeek = async (group: WeekGroup<Order>) => {
-    const pending = group.items.filter(
-      (o) => ORDER_STATUSES.indexOf(o.status) < ORDER_STATUSES.length - 1,
-    );
+    const pending = group.items.filter((o) => {
+      const idx = ORDER_STATUSES.indexOf(o.status);
+      return idx >= 0 && idx < ORDER_STATUSES.length - 1;
+    });
     if (pending.length === 0) return;
     // Estado mais avançado da pasta → destino comum = seguinte.
     const maxIndex = Math.max(
@@ -887,11 +903,17 @@ export default function AdminPage() {
         setOrders((prev) =>
           (prev ?? []).map((x) => (x.id === updated.id ? updated : x)),
         );
-      } catch {
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 401) {
+          setAdvancingWeek(null);
+          logout();
+          return;
+        }
         failures++;
       }
     }
     setAdvancingWeek(null);
+    void reload();
     if (failures > 0) {
       window.alert(
         `${pending.length - failures} pedido(s) avançado(s); ${failures} falharam (erro de rede ou sessão expirada).`,
@@ -1187,7 +1209,7 @@ export default function AdminPage() {
     stock: "Inventário",
   } as const;
   const SECTION_SUBTITLES = {
-    pedidos: `${(orders ?? []).length} pedido${(orders ?? []).length === 1 ? "" : "s"}`,
+    pedidos: `${ordersResult?.totalItems ?? (orders ?? []).length} pedido${(ordersResult?.totalItems ?? (orders ?? []).length) === 1 ? "" : "s"}`,
     estatisticas: stats
       ? `Receita confirmada de ${stats.totalOrders} pedido${stats.totalOrders === 1 ? "" : "s"}`
       : "Resumo agregado das vendas da loja",
@@ -1293,7 +1315,9 @@ export default function AdminPage() {
             setStatsPeriod(p);
             void loadStats(p);
           }}
-          exportHref={adminOrdersExportUrl(statsPeriod.from, statsPeriod.to)}
+          onExport={() => void exportCsv()}
+          exporting={exportingCsv}
+          exportError={exportError}
         />
       )}
 
@@ -1316,6 +1340,11 @@ export default function AdminPage() {
       {section === "produtos" && (
         <form onSubmit={publish} className="mt-6 grid gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
           <div className="space-y-6">
+            {categoryTreeError && (
+              <p role="alert" className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+                Não foi possível carregar as categorias: {categoryTreeError}
+              </p>
+            )}
             {/* Informação básica */}
             <section className="rounded-2xl border border-slate-100 bg-surface p-5 sm:p-6">
               <h2 className="flex items-center gap-2 font-display text-lg font-bold text-slate-900">
@@ -1532,7 +1561,7 @@ export default function AdminPage() {
                             type="button"
                             onClick={() => removeImage(url)}
                             aria-label={`Remover imagem ${url}`}
-                            className="absolute right-1 top-1 flex size-5 items-center justify-center rounded-full bg-navy-900/70 text-white opacity-0 transition hover:bg-danger group-hover:opacity-100"
+                            className="absolute right-1 top-1 flex size-11 items-center justify-center rounded-full bg-navy-900/70 text-white opacity-0 transition hover:bg-danger focus-visible:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100 no-hover:opacity-100"
                           >
                             <X className="size-3" aria-hidden />
                           </button>
@@ -1542,7 +1571,7 @@ export default function AdminPage() {
                               onClick={() => setCover(url)}
                               aria-label={`Definir ${url} como capa`}
                               title="Definir como capa"
-                              className="absolute bottom-1 right-1 flex size-5 items-center justify-center rounded-full bg-surface/90 text-slate-500 opacity-0 shadow transition hover:text-amber-500 group-hover:opacity-100"
+                              className="absolute bottom-1 right-1 flex size-11 items-center justify-center rounded-full bg-surface/90 text-slate-500 opacity-0 shadow transition hover:text-amber-500 focus-visible:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100 no-hover:opacity-100"
                             >
                               <Star className="size-3" aria-hidden />
                             </button>
@@ -1592,7 +1621,7 @@ export default function AdminPage() {
                         type="button"
                         onClick={() => removeSpec(i)}
                         aria-label="Remover especificação"
-                        className="flex size-9 shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-red-50 hover:text-red-600"
+                        className="flex size-11 shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-red-50 hover:text-red-600"
                       >
                         <Trash2 className="size-4" />
                       </button>
@@ -1631,7 +1660,7 @@ export default function AdminPage() {
                           type="button"
                           onClick={() => removeVariant(vi)}
                           aria-label="Remover variante"
-                          className="ml-auto flex size-9 items-center justify-center rounded-lg text-slate-400 transition hover:bg-red-50 hover:text-red-600"
+                          className="ml-auto flex size-11 items-center justify-center rounded-lg text-slate-400 transition hover:bg-red-50 hover:text-red-600"
                         >
                           <Trash2 className="size-4" />
                         </button>
@@ -1654,7 +1683,7 @@ export default function AdminPage() {
                                   value={/^#[0-9a-fA-F]{6}$/.test(o.hex) ? o.hex : "#000000"}
                                   onChange={(e) => updateOption(vi, oi, "hex", e.target.value)}
                                   aria-label="Cor da opção"
-                                  className="size-9 shrink-0 cursor-pointer rounded-lg border border-slate-200 bg-surface p-0.5"
+                                  className="size-11 shrink-0 cursor-pointer rounded-lg border border-border-control bg-surface p-0.5"
                                 />
                                 <Input
                                   value={o.hex}
@@ -1667,7 +1696,7 @@ export default function AdminPage() {
                               type="button"
                               onClick={() => removeOption(vi, oi)}
                               aria-label="Remover opção"
-                              className="flex size-9 shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-red-50 hover:text-red-600"
+                              className="flex size-11 shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-red-50 hover:text-red-600"
                             >
                               <X className="size-4" />
                             </button>
@@ -2052,6 +2081,30 @@ export default function AdminPage() {
         <>
       {/* Filtros por estado */}
       <div className="no-scrollbar mt-5 flex gap-1.5 overflow-x-auto pb-1">
+        <button
+          type="button"
+          onClick={() => {
+            setStatusFilter("");
+            goToPage(0);
+          }}
+          aria-pressed={statusFilter === ""}
+          className={cn(
+            "flex shrink-0 items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-bold transition",
+            statusFilter === ""
+              ? "border-navy-900 bg-navy-900 text-white"
+              : "border-slate-200 bg-surface text-slate-600 hover:border-slate-300",
+          )}
+        >
+          Todos
+          <span
+            className={cn(
+              "rounded-full px-1.5 text-xs",
+              statusFilter === "" ? "bg-white/20" : "bg-slate-100",
+            )}
+          >
+            {ordersResult?.totalItems ?? 0}
+          </span>
+        </button>
         {ORDER_FILTERS.map((s) => (
           <button
             key={s}
@@ -2103,8 +2156,12 @@ export default function AdminPage() {
         {!loading && !loadError && (orders ?? []).length === 0 && (
           <EmptyState
             icon={Package}
-            title={`Nenhum pedido em “${statusFilter}”`}
-            description="Mude o filtro para ver os pedidos nos outros estados."
+            title={statusFilter ? `Nenhum pedido em “${statusFilter}”` : "Nenhum pedido ainda"}
+            description={
+              statusFilter
+                ? "Mude o filtro para ver os pedidos nos outros estados."
+                : "Quando os clientes fizerem pedidos, aparecem aqui."
+            }
           />
         )}
 
@@ -2112,9 +2169,10 @@ export default function AdminPage() {
         {!loading && !loadError && (orders ?? []).length > 0 && !openGroup && (
           <>
             {groupOrders(orders ?? []).map((g) => {
-              const pending = g.items.filter(
-                (o) => ORDER_STATUSES.indexOf(o.status) < ORDER_STATUSES.length - 1,
-              ).length;
+              const pending = g.items.filter((o) => {
+                const idx = ORDER_STATUSES.indexOf(o.status);
+                return idx >= 0 && idx < ORDER_STATUSES.length - 1;
+              }).length;
               return (
                 <div
                   key={g.key}

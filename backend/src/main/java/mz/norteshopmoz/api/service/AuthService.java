@@ -73,6 +73,8 @@ public class AuthService {
     private final AuditService auditService;
     private final EmailThrottleService emailThrottle;
     private final CloudinaryService cloudinaryService;
+    /** Hash BCrypt usado para igualar o custo de login de utilizador inexistente. */
+    private final String dummyPasswordHash;
 
     public AuthService(UserRepository userRepository, PasswordEncoder passwordEncoder, JwtService jwtService,
             RefreshTokenService refreshTokenService,
@@ -94,6 +96,7 @@ public class AuthService {
         this.auditService = auditService;
         this.emailThrottle = emailThrottle;
         this.cloudinaryService = cloudinaryService;
+        this.dummyPasswordHash = passwordEncoder.encode(UUID.randomUUID().toString());
     }
 
     @Transactional
@@ -262,6 +265,11 @@ public class AuthService {
         // impede que a mesma caixa de correio (ou a loja inteira) seja bombardeada.
         emailThrottle.assertAllowed(email);
         userRepository.findByEmailIgnoreCase(email.trim().toLowerCase()).ifPresent(user -> {
+            // Contas geridas pelo Supabase Auth não têm password local: o reset
+            // local não pode criar uma password que contorne o Supabase/MFA.
+            if (user.getPasswordHash() == null || user.getPasswordHash().isBlank()) {
+                return;
+            }
             user.setResetToken(newVerificationToken());
             user.setResetTokenExpiry(Instant.now().plus(RESET_TTL));
             userRepository.save(user);
@@ -280,6 +288,9 @@ public class AuthService {
                 .orElseThrow(() -> ApiException.badRequest("Link de recuperação inválido ou já utilizado"));
         if (user.getResetTokenExpiry() == null || user.getResetTokenExpiry().isBefore(Instant.now())) {
             throw ApiException.badRequest("Link expirado — peça um novo link de recuperação");
+        }
+        if (user.getPasswordHash() == null || user.getPasswordHash().isBlank()) {
+            throw ApiException.badRequest("Link de recuperação inválido ou já utilizado");
         }
         user.setPasswordHash(passwordEncoder.encode(newPassword));
         user.setResetToken(null);
@@ -326,6 +337,9 @@ public class AuthService {
         
         UserAccount user = userRepository.findByEmailIgnoreCase(email)
                 .orElseThrow(() -> {
+                    // Custo BCrypt equivalente ao de uma conta existente: evita
+                    // enumeração de utilizadores por diferença de tempo.
+                    passwordEncoder.matches(request.password(), dummyPasswordHash);
                     loginAttemptService.recordFailure(clientIp, email);
                     auditService.logAuthEvent(AuditService.AuthEvent.LOGIN_FAILURE, email, clientIp, userAgent, false, "User not found");
                     return ApiException.unauthorized("Credenciais inválidas");
@@ -461,31 +475,37 @@ public class AuthService {
         if (!avatar.startsWith("data:image/")) {
             throw ApiException.badRequest("Foto inválida — deve ser uma imagem (data URL)");
         }
-        int comma = avatar.indexOf(',');
-        if (comma <= 0 || comma >= avatar.length() - 1) {
-            throw ApiException.badRequest("Foto inválida — dados da imagem em falta");
+        int semi = avatar.indexOf(';');
+        if (semi <= 5 || semi >= avatar.length() - 1
+                || !avatar.startsWith(";base64,", semi)) {
+            throw ApiException.badRequest("Foto inválida — formato data URL base64 inválido");
+        }
+        String declaredMime = avatar.substring(5, semi).trim().toLowerCase(java.util.Locale.ROOT);
+        if (!ImageValidation.ALLOWED_MIME.contains(declaredMime)) {
+            throw ApiException.badRequest("Foto inválida — tipo de imagem não permitido");
+        }
+        String base64 = avatar.substring(semi + ";base64,".length());
+        if (base64.chars().anyMatch(c -> Character.isWhitespace(c))) {
+            throw ApiException.badRequest("Foto inválida — dados base64 inválidos");
         }
         byte[] bytes;
         try {
-            bytes = Base64.getDecoder().decode(avatar.substring(comma + 1));
+            bytes = Base64.getDecoder().decode(base64);
         } catch (IllegalArgumentException e) {
             throw ApiException.badRequest("Foto inválida — base64 corrompido");
         }
         if (bytes.length > MAX_AVATAR_BYTES) {
             throw ApiException.badRequest("Imagem demasiado grande (máx. 1,5 MB)");
         }
+        ImageValidation.ValidatedImage image = ImageValidation.validate(bytes, ImageValidation.ALLOWED_MIME);
+        if (!image.mime().equals(declaredMime)) {
+            throw ApiException.badRequest("Foto inválida — conteúdo não corresponde ao tipo declarado");
+        }
         if (!cloudinaryService.isConfigured()) {
             throw ApiException.badRequest(
                     "Foto de perfil indisponível — o armazenamento Cloudinary não está configurado neste ambiente");
         }
-        return cloudinaryService.uploadAvatar(bytes, contentTypeOf(avatar));
-    }
-
-    /** Extrai o tipo MIME da data URL (ex.: data:image/webp;base64,... → image/webp). */
-    private static String contentTypeOf(String dataUrl) {
-        int semi = dataUrl.indexOf(';');
-        String mime = semi > 0 ? dataUrl.substring(5, semi) : "";
-        return mime.startsWith("image/") ? mime : "image/jpeg";
+        return cloudinaryService.uploadAvatar(image.bytes(), image.mime());
     }
 
     /**
@@ -524,11 +544,20 @@ public class AuthService {
         }
         UserAccount user = userRepository.findById(userId)
                 .orElseThrow(() -> ApiException.unauthorized("Utilizador não encontrado"));
+        if (user.isBanned()) {
+            refreshTokenService.revokeAll(userId);
+            sessionRevocationService.revokeAll(userId);
+            throw ApiException.forbidden("Esta conta está bloqueada. Contacte o suporte.");
+        }
         // Mantém o mesmo sid: a sessão (e a sua janela de inatividade) continua.
         String newAccessToken = jwtService.generateToken(user, sessionId);
         String newRefreshToken = jwtService.generateRefreshToken(user, sessionId);
         sessionIdleService.touch(sessionId);
-        refreshTokenService.rotate(userId, refreshToken, newRefreshToken);
+        if (!refreshTokenService.rotateIfValid(userId, refreshToken, newRefreshToken)) {
+            auditService.logAuthEvent(AuditService.AuthEvent.TOKEN_REFRESH, userId, clientIp, userAgent, false,
+                    "Refresh token já consumido/revogado");
+            throw ApiException.unauthorized("Refresh token revogado ou inexistente");
+        }
         // rememberMe=false para refresh — o cookie de sessão mantém o access token
         jwtCookieService.setAccessToken(response, newAccessToken, false);
         jwtCookieService.setRefreshToken(response, newRefreshToken);

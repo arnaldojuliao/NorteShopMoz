@@ -1,9 +1,20 @@
 /**
  * Validação do contrato REST da API NorteShopMoz.
  *
- * Uso:
+ * Uso (local/CI — são necessários API, Redis e um catálogo seed fresco):
  *   node backend/scripts/validate-api.mjs
- *   API_BASE=http://localhost:8081 node backend/scripts/validate-api.mjs
+ *   API_BASE=http://localhost:8080 node backend/scripts/validate-api.mjs
+ *
+ * ⚠️ AVISO — SCRIPT DESTRUTIVO: cria utilizadores, avaliações, favoritos,
+ * carrinhos, pedidos, subscrições de newsletter, endereços e cupões, e cancela
+ * pedidos. Por omissão só aceita API local (localhost/127.0.0.1/::1) e deve ser
+ * corrido contra BD local ou efémera de CI. Para outro host é obrigatório
+ * opt-in explícito:
+ *   API_BASE=https://... ALLOW_NON_LOCAL=1 ADMIN_EMAIL=... ADMIN_PASSWORD=... node backend/scripts/validate-api.mjs
+ *
+ * Credenciais admin (conta semeada pelo DataSeeder): em local usa por omissão
+ * admin@norteshopmoz.com / Admin@2026 (perfil dev); fora de local são obrigatórias
+ * ADMIN_EMAIL e ADMIN_PASSWORD (sem fallback para credenciais de desenvolvimento).
  *
  * Autenticação: por COOKIE de sessão. O login/registo entrega o access token
  * num cookie HttpOnly (`nsm_at`) e o token CSRF no corpo + cookie `nsm_csrf` —
@@ -23,7 +34,41 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const B = process.env.API_BASE ?? "http://localhost:8081";
+const RAW_API_BASE = process.env.API_BASE ?? "http://localhost:8080";
+let parsedBase;
+try {
+  parsedBase = new URL(RAW_API_BASE);
+} catch {
+  console.error(`❌ API_BASE inválido: ${RAW_API_BASE}`);
+  process.exit(1);
+}
+const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
+const IS_LOCAL = LOCAL_HOSTS.has(parsedBase.hostname);
+if (!IS_LOCAL && process.env.ALLOW_NON_LOCAL !== "1") {
+  console.error(
+    `❌ Recusado: API_BASE=${RAW_API_BASE} não é local e este script MUTA DADOS ` +
+      "(cria utilizadores/pedidos/cupões e cancela pedidos).\n" +
+      "   Use uma API/BD local ou efémera. Para forçar explicitamente outro host: " +
+      "ALLOW_NON_LOCAL=1 ADMIN_EMAIL=... ADMIN_PASSWORD=... API_BASE=... node backend/scripts/validate-api.mjs",
+  );
+  process.exit(1);
+}
+if (!IS_LOCAL && (!process.env.ADMIN_EMAIL || !process.env.ADMIN_PASSWORD)) {
+  console.error(
+    "❌ Com ALLOW_NON_LOCAL=1 são obrigatórias as credenciais seed ADMIN_EMAIL e ADMIN_PASSWORD " +
+      "(não é usado o fallback de desenvolvimento).",
+  );
+  process.exit(1);
+}
+if (!process.env.ADMIN_EMAIL || !process.env.ADMIN_PASSWORD) {
+  console.warn(
+    "⚠️  Aviso: script DESTRUTIVO (cria/remove dados). A usar credenciais admin de desenvolvimento " +
+      "por omissão; defina ADMIN_EMAIL/ADMIN_PASSWORD para as substituir.",
+  );
+}
+const B = parsedBase.toString().replace(/\/+$/, "");
+const ADMIN_EMAIL = process.env.ADMIN_EMAIL ?? "admin@norteshopmoz.com";
+const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD ?? "Admin@2026";
 
 /**
  * Catálogo semeado — a fonte de verdade da contagem de categorias.
@@ -103,6 +148,15 @@ async function api(path, opts = {}) {
     .filter(Boolean);
   const body = await res.json().catch(() => null);
   return { status: res.status, body, cookies, csrf: body?.data?.csrfToken ?? null };
+}
+
+/** Login da conta ADMIN semeada, com credenciais configuráveis por ambiente. */
+async function loginAdmin() {
+  return api("/api/auth/login", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email: ADMIN_EMAIL, password: ADMIN_PASSWORD }),
+  });
 }
 
 // ── 1. Catálogo ────────────────────────────────────────────────────
@@ -437,10 +491,7 @@ console.log("\n💳 Pagamentos online");
 // ── 6. Admin — transições de estado do pedido ─────────────────────
 console.log("\n🛡️ Admin — estado dos pedidos");
 {
-  const admin = await api("/api/auth/login", {
-    method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ email: "admin@norteshopmoz.com", password: "Admin@2026" }),
-  });
+  const admin = await loginAdmin();
   const adminToken = newSession(admin);
   check("login admin → token (role ADMIN)",
         admin.status === 200 && admin.body?.data?.user?.role === "ADMIN", `status=${admin.status}`);
@@ -542,10 +593,7 @@ console.log("\n🛡️ Admin — estado dos pedidos");
 // ── 6b. Admin — moderação de avaliações ───────────────────────────
 console.log("\n🧹 Admin — moderação de avaliações");
 {
-  const admin = await api("/api/auth/login", {
-    method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ email: "admin@norteshopmoz.com", password: "Admin@2026" }),
-  });
+  const admin = await loginAdmin();
   const at = newSession(admin);
   const authJson = { "Content-Type": "application/json", Authorization: `Bearer ${at}` };
 
@@ -656,10 +704,7 @@ console.log("\n📍 Endereços");
 // ── 9. Cupões ─────────────────────────────────────────────────────
 console.log("\n🎟️  Cupões");
 {
-  const admin = await api("/api/auth/login", {
-    method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ email: "admin@norteshopmoz.com", password: "Admin@2026" }),
-  });
+  const admin = await loginAdmin();
   const at = newSession(admin);
   const authJson = { "Content-Type": "application/json", Authorization: `Bearer ${at}` };
   // Código único por execução (a base é reutilizada entre corridas).
@@ -772,10 +817,7 @@ console.log("\n🎟️  Cupões");
 // ── 10. Cancelamento de pedidos ───────────────────────────────────
 console.log("\n🚫 Cancelamento de pedidos");
 {
-  const admin = await api("/api/auth/login", {
-    method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ email: "admin@norteshopmoz.com", password: "Admin@2026" }),
-  });
+  const admin = await loginAdmin();
   const at = newSession(admin);
 
   const orderBody = {

@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
-import { sanitizeNextPath } from "@/lib/supabase/auth";
+import { resolveInternalRedirect } from "@/lib/supabase/auth";
 
 /**
  * Callback único do Supabase Auth.
@@ -15,10 +15,13 @@ import { sanitizeNextPath } from "@/lib/supabase/auth";
 export async function GET(request: NextRequest) {
   const { nextUrl } = request;
   const origin = nextUrl.origin;
-  const next = sanitizeNextPath(nextUrl.searchParams.get("next"), "/");
+  const rawNext = nextUrl.searchParams.get("next");
+  // Revalida sempre com origem explícita: mesmo que sanitizeNextPath regrida,
+  // o callback nunca redireciona para fora da loja.
+  const internalTarget = () => resolveInternalRedirect(origin, rawNext);
 
   const redirectWithError = (message: string) => {
-    const target = new URL(next, origin);
+    const target = internalTarget();
     target.searchParams.set("auth_error", message);
     return NextResponse.redirect(target);
   };
@@ -31,7 +34,7 @@ export async function GET(request: NextRequest) {
 
   const supabase = await createSupabaseServerClient();
   if (!supabase) {
-    return NextResponse.redirect(new URL(next, origin));
+    return NextResponse.redirect(internalTarget());
   }
 
   const code = nextUrl.searchParams.get("code");
@@ -55,7 +58,7 @@ export async function GET(request: NextRequest) {
     return redirectWithError("Ligação de autenticação inválida ou incompleta.");
   }
 
-  const target = new URL(next, origin);
+  const target = internalTarget();
   // Após a confirmação do email o ecrã /verificar-email mostra o estado de
   // sucesso sem ter de esperar pelo /me (que pode ter de provisionar a linha).
   if (target.pathname === "/verificar-email") {

@@ -260,6 +260,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [sessionExpired, setSessionExpired] = useState(false);
   const [, setProfile] = useLocalStorageState<UserProfile | null>("nsm:profile", null);
   const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const bootRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastActiveWriteRef = useRef(0);
+  const [bootRetryKey, setBootRetryKey] = useState(0);
 
   const clearRefreshTimer = useCallback(() => {
     if (refreshTimerRef.current) {
@@ -351,21 +354,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const logout = useCallback(async () => {
-    // Remove a subscrição push deste dispositivo enquanto a sessão ainda é
-    // válida — para não continuar a receber avisos da conta que saiu.
-    try {
-      await unsubscribeFromPush(true);
-    } catch {
-      /* best-effort — o logout não pode falhar por causa do push */
-    }
+    // Inicia a limpeza push sem bloquear o logout local (rede lenta não pode
+    // deixar a sessão visível no browser). Corre em paralelo com o resto.
+    const pushCleanup = unsubscribeFromPush(true).catch(() => {});
+    if (user?.id) clearUserOrders(user.id);
     if (SUPABASE_ENABLED) {
       const supabase = getSupabaseBrowserClient();
       if (supabase) {
-        try {
-          await supabase.auth.signOut();
-        } catch {
+        void supabase.auth.signOut().catch(() => {
           /* ignora — limpamos o estado local de qualquer forma */
-        }
+        });
       }
     }
     try {
@@ -373,8 +371,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } catch {
       // Ignora erros — backend limpa cookies de qualquer forma
     }
-    if (user?.id) clearUserOrders(user.id);
     expireSession();
+    await pushCleanup;
   }, [expireSession, user]);
 
   useEffect(() => {
@@ -384,24 +382,35 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [router, sessionExpired]);
 
   useEffect(() => {
-    const touch = () => writeLastActive();
-    const onReturn = () => {
+    // Escrita de last-active com throttle (30s): cliques/teclas não podem fazer
+    // I/O síncrono ao localStorage a cada evento.
+    const touch = () => {
+      const now = Date.now();
+      if (now - lastActiveWriteRef.current < 30_000) return;
+      lastActiveWriteRef.current = now;
+      writeLastActive();
+    };
+    const checkIdle = (writeWhenFresh = false) => {
       if (document.visibilityState !== "visible") return;
       // Verifica expiração por inatividade — só com sessão para expirar
       // (visitante anónimo não é expulso da página ao voltar ao separador).
       const hasActiveSession = SUPABASE_ENABLED ? Boolean(userRef.current) : hadSession();
       if (Date.now() - readLastActive() > getSessionTimeout() && hasActiveSession) {
         expireSession();
-      } else {
+      } else if (writeWhenFresh) {
+        lastActiveWriteRef.current = Date.now();
         writeLastActive();
       }
     };
+    const onReturn = () => checkIdle(true);
+    const interval = window.setInterval(() => checkIdle(false), 30_000);
     window.addEventListener("click", touch);
     window.addEventListener("keydown", touch);
     window.addEventListener("touchstart", touch, { passive: true });
     document.addEventListener("visibilitychange", onReturn);
     window.addEventListener("pageshow", onReturn);
     return () => {
+      window.clearInterval(interval);
       window.removeEventListener("click", touch);
       window.removeEventListener("keydown", touch);
       window.removeEventListener("touchstart", touch);
@@ -565,8 +574,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           if (!alive) return;
           expireSession();
         } else if (err instanceof ApiError && err.status === 503) {
-          // API indisponível: mantém a sessão Supabase para tentar de novo.
+          // API indisponível: mantém a sessão Supabase e tenta novamente em
+          // breve (não apaga a sessão nem força novo login).
           setUser(null);
+          if (bootRetryTimerRef.current) clearTimeout(bootRetryTimerRef.current);
+          bootRetryTimerRef.current = setTimeout(() => {
+            bootRetryTimerRef.current = null;
+            setBootRetryKey((k) => k + 1);
+          }, 8_000);
         } else {
           expireSession();
         }
@@ -583,10 +598,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => {
       alive = false;
       clearRefreshTimer();
+      if (bootRetryTimerRef.current) {
+        clearTimeout(bootRetryTimerRef.current);
+        bootRetryTimerRef.current = null;
+      }
     };
     // `setProfile`/`applyUserProfile`/`fetchMeProfile` são estáveis; incluídos
     // para satisfazer o exhaustive-deps sem recriar o boot em cada render.
-  }, [expireSession, setProfile, scheduleTokenRefresh, clearRefreshTimer, applyUserProfile, fetchMeProfile]);
+  }, [expireSession, setProfile, scheduleTokenRefresh, clearRefreshTimer, applyUserProfile, fetchMeProfile, bootRetryKey]);
 
   const login = useCallback(
     async (email: string, password: string, rememberMe = false) => {

@@ -59,7 +59,7 @@ export function MobileStoreHeader({ className }: { className?: string }) {
       className={cn(
         "sticky top-0 z-50 text-white transition-[background-color,box-shadow] duration-300 ease-out md:hidden",
         transparent
-          ? "bg-transparent shadow-none"
+          ? "bg-navy-950/85 shadow-sm backdrop-blur-md"
           : "bg-gradient-to-r from-header to-header-strong shadow-md shadow-header/20",
         className,
       )}
@@ -84,7 +84,7 @@ export function MobileStoreHeader({ className }: { className?: string }) {
               }
             }}
             aria-label="Voltar"
-            className="flex size-10 shrink-0 items-center justify-center rounded-full text-white transition hover:bg-white/15 active:scale-95"
+            className="flex size-11 shrink-0 items-center justify-center rounded-full text-white transition hover:bg-white/15 active:scale-95"
           >
             <ChevronLeft className="size-7" strokeWidth={3} aria-hidden />
           </button>
@@ -96,7 +96,7 @@ export function MobileStoreHeader({ className }: { className?: string }) {
               aria-label="Meus pedidos"
               title="Meus pedidos"
               className={cn(
-                "flex size-10 shrink-0 items-center justify-center rounded-full text-white transition hover:bg-white/15 active:scale-95",
+                "flex size-11 shrink-0 items-center justify-center rounded-full text-white transition hover:bg-white/15 active:scale-95",
                 transparent && "drop-shadow-[0_1px_2px_rgba(0,0,0,0.55)]",
               )}
             >
@@ -108,7 +108,7 @@ export function MobileStoreHeader({ className }: { className?: string }) {
         <SearchCombobox
           className="min-w-0 flex-1"
           withSubmitButton
-          submitButtonClassName="border border-slate-300 bg-transparent text-header-strong hover:bg-black/5"
+          submitButtonClassName="border border-border-control bg-transparent text-header-strong hover:bg-black/5"
         />
 
         {isProduct ? (

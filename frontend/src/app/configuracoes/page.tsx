@@ -43,13 +43,14 @@ import { useLoginModal } from "@/context/LoginModalContext";
 import { useTheme, type Theme } from "@/context/ThemeContext";
 import { useToast } from "@/context/ToastContext";
 import { apiPatch, clearApiCache } from "@/lib/api";
-import { useLocalStorageState } from "@/lib/hooks";
+import { useAsyncData, useLocalStorageState } from "@/lib/hooks";
 import { CODE_LENGTH, useEmailVerificationCode } from "@/lib/useEmailVerificationCode";
 import { isSupabaseAuthEnabled } from "@/lib/supabase/env";
 import { addressStorageKey, fetchMyAddresses, saveMyAddresses } from "@/lib/addresses";
 import { getOrdersKey, ORDERS_KEY } from "@/lib/orders";
 import { accountPaymentMethods } from "@/lib/payments";
-import { provinces } from "@/lib/data/provinces";
+import { provinces as localProvinces } from "@/lib/data/provinces";
+import { getShippingConfig } from "@/lib/shipping";
 import { Button } from "@/components/ui/Button";
 import { Input, Select, Textarea } from "@/components/ui/Input";
 import type { AddressBookEntry, Order, UserProfile } from "@/lib/types";
@@ -156,7 +157,7 @@ function Section({
   return (
     <section
       id={id}
-      className="scroll-mt-24 overflow-hidden rounded-2xl border border-slate-100 bg-surface shadow-card"
+      className="overflow-hidden rounded-2xl border border-slate-100 bg-surface shadow-card"
     >
       <h2 className="flex items-center gap-2.5 border-b border-slate-100 px-4 py-3.5 font-display text-sm font-extrabold text-slate-900 sm:px-5">
         <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary-50 text-primary-700">
@@ -267,9 +268,11 @@ export default function SettingsPage() {
   const router = useRouter();
   const { setCurrency } = useCurrency();
   const { notify } = useToast();
-  const { clear: clearCart } = useCart();
-  const { clear: clearFavorites } = useFavorites();
+  const { clearLocalOnly: clearCartLocalOnly } = useCart();
+  const { clearLocalOnly: clearFavoritesLocalOnly } = useFavorites();
   const { openLogin } = useLoginModal();
+  const { data: shippingConfig } = useAsyncData(getShippingConfig, []);
+  const provinces = shippingConfig?.provinces ?? localProvinces;
 
   const [sheet, setSheet] = useState<SheetId>(null);
   const [rating, setRating] = useState(0);
@@ -312,13 +315,16 @@ export default function SettingsPage() {
   // uma conta nova apagava os endereços que já existiam no servidor.
   const addressReadyForRef = useRef<string | null>(null);
   const lastAddressesRef = useRef(addresses);
+  const suppressAddressSyncRef = useRef(false);
+  const [addressRetryKey, setAddressRetryKey] = useState(0);
+  const authUserId = authUser?.id ?? null;
   const [newAddr, setNewAddr] = useState({
     label: "",
     fullName: "",
     phone: "",
     address: "",
     city: "",
-    province: provinces[0].name,
+    province: localProvinces[0]?.name ?? "",
     neighborhood: "",
     reference: "",
     coords: undefined as { lat: number; lng: number } | undefined,
@@ -348,45 +354,71 @@ export default function SettingsPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [authUser]);
 
+  // Retry do GET de endereços quando a rede volta a estar disponível.
+  useEffect(() => {
+    if (!authUserId) return;
+    const onOnline = () => {
+      addressSyncedForRef.current = null;
+      setAddressRetryKey((k) => k + 1);
+    };
+    window.addEventListener("online", onOnline);
+    return () => window.removeEventListener("online", onOnline);
+  }, [authUserId]);
+
   // Sincronização do livro de endereços com o servidor (só com sessão real).
   useEffect(() => {
-    if (!authUser) {
+    if (!authUserId) {
       // Logout: a próxima conta tem de voltar a ler o servidor (e nunca herdar
       // a lista local da conta anterior).
       addressSyncedForRef.current = null;
       addressReadyForRef.current = null;
       return;
     }
-    if (addressSyncedForRef.current === authUser.id) return;
-    addressSyncedForRef.current = authUser.id;
+    if (addressSyncedForRef.current === authUserId) return;
+    addressSyncedForRef.current = authUserId;
     let alive = true;
     const boot = async () => {
       const server = await fetchMyAddresses();
       if (!alive) return;
-      if (server && server.length > 0) {
+      if (server === null) {
+        // API indisponível: não marcar como pronto nem permitir PUTs que
+        // apagariam endereços guardados no servidor.
+        addressSyncedForRef.current = null;
+        addressReadyForRef.current = null;
+        return;
+      }
+      if (server.length > 0) {
         // Servidor tem endereços → são a fonte da verdade (valem em qualquer dispositivo).
         setAddresses(server);
-      } else if (server && server.length === 0 && addressesRef.current.length > 0) {
+        lastAddressesRef.current = server;
+      } else if (addressesRef.current.length > 0) {
         // Servidor vazio mas endereços locais existem → envia-os (primeiro acesso nesta conta).
         void saveMyAddresses(addressesRef.current);
+        lastAddressesRef.current = addressesRef.current;
+      } else {
+        lastAddressesRef.current = [];
       }
-      addressReadyForRef.current = authUser.id;
-      lastAddressesRef.current = addressesRef.current;
+      addressReadyForRef.current = authUserId;
     };
     void boot();
     return () => {
       alive = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [authUser]);
+  }, [authUserId, addressRetryKey]);
 
   // Persiste no servidor cada alteração (fire-and-forget; evita eco com a ref).
   useEffect(() => {
-    if (!authUser || addressReadyForRef.current !== authUser.id) return;
+    if (suppressAddressSyncRef.current) {
+      suppressAddressSyncRef.current = false;
+      lastAddressesRef.current = addresses;
+      return;
+    }
+    if (!authUserId || addressReadyForRef.current !== authUserId) return;
     if (lastAddressesRef.current === addresses) return;
     lastAddressesRef.current = addresses;
     void saveMyAddresses(addresses);
-  }, [addresses, authUser]);
+  }, [addresses, authUserId]);
   const [user, setUser] = useLocalStorageState("nsm:user", EMPTY_USER);
   const [profile, setProfile] = useLocalStorageState<UserProfile | null>("nsm:profile", null);
   const [editorOpen, setEditorOpen] = useState(false);
@@ -405,7 +437,7 @@ export default function SettingsPage() {
     expiresLabel: verifyExpiresLabel,
     codeExpired: verifyCodeExpired,
     reset: resetVerifyCode,
-  } = useEmailVerificationCode({ notifyOnSuccess: false });
+  } = useEmailVerificationCode({ notifyOnSuccess: false, active: verifyOpen });
 
   /** Abre o modal e arranca a validade de 15 min do código (espelho do backend). */
   const openVerifyModal = () => {
@@ -521,28 +553,53 @@ export default function SettingsPage() {
     setConfirmClearAll(false);
   };
 
-  /** Apaga os dados locais (nsm:*) — a sessão (cookies/nsm:user) é preservada. */
+  /** Apaga os dados locais (nsm:*) — a sessão (cookies/nsm:user) é preservada.
+   *  Nunca envia PUTs para o servidor: carrinho/favoritos/endereços da conta
+   *  ficam intactos noutros dispositivos. */
   const clearAllLocalData = () => {
-    for (const key of [
-      "nsm:cart",
-      "nsm:favorites",
-      "nsm:profile",
-      "nsm:notif-prefs",
-      "nsm:prefs",
-      "nsm:theme",
-    ]) {
-      window.localStorage.removeItem(key);
+    try {
+      for (const key of [
+        "nsm:cart",
+        "enc:nsm:cart",
+        "nsm:favorites",
+        "enc:nsm:favorites",
+        "nsm:profile",
+        "nsm:notif-prefs",
+        "nsm:prefs",
+        "nsm:theme",
+        "nsm:search-history",
+        "nsm:preloader",
+        "nsm:install-prompt-dismissed",
+        "nsm:guest-id",
+        "nsm:api-probe",
+      ]) {
+        window.localStorage.removeItem(key);
+      }
+      // Endereços vivem em chaves por utilizador (nsm:addresses:<id>/guest).
+      Object.keys(window.localStorage)
+        .filter((k) => k === "nsm:addresses" || k.startsWith("nsm:addresses:"))
+        .forEach((k) => window.localStorage.removeItem(k));
+      // Pedidos: chave global de convidado + todas as chaves isoladas por utilizador.
+      Object.keys(window.localStorage)
+        .filter((k) => k === "nsm:orders" || k.startsWith("nsm:orders:"))
+        .forEach((k) => window.localStorage.removeItem(k));
+      // Notificações por utilizador/global.
+      Object.keys(window.localStorage)
+        .filter((k) => k === "nsm:notifications" || k.startsWith("nsm:notifications:"))
+        .forEach((k) => window.localStorage.removeItem(k));
+      window.sessionStorage.removeItem("nsm:csrf");
+    } catch {
+      /* armazenamento indisponível */
     }
-    // Endereços vivem em chaves por utilizador (nsm:addresses:<id>/guest).
-    Object.keys(window.localStorage)
-      .filter((k) => k === "nsm:addresses" || k.startsWith("nsm:addresses:"))
-      .forEach((k) => window.localStorage.removeItem(k));
-    // Pedidos: chave global de convidado + todas as chaves isoladas por utilizador.
-    Object.keys(window.localStorage)
-      .filter((k) => k === "nsm:orders" || k.startsWith("nsm:orders:"))
-      .forEach((k) => window.localStorage.removeItem(k));
-    clearCart();
-    clearFavorites();
+    suppressAddressSyncRef.current = true;
+    lastAddressesRef.current = [];
+    setAddresses([]);
+    setLocalOrders([]);
+    setProfile(null);
+    setNotifPrefs(DEFAULT_NOTIF_PREFS);
+    setPrefs(DEFAULT_PREFS);
+    clearCartLocalOnly();
+    clearFavoritesLocalOnly();
     setTheme("system");
   };
 
@@ -631,7 +688,7 @@ export default function SettingsPage() {
           {/* Perfil — âncora «#perfil». No telemóvel o bloco assenta direto na
               página (sem caixa nem fundo); a partir de sm volta ao cartão navy
               com gradiente. */}
-          <div id="perfil" className="mt-5 scroll-mt-24">
+          <div id="perfil" className="mt-5">
         {/* Mobile (<640px): compacto, centrado e sem fundo — foto, saudação,
             email e, no fim da linha do email, o estado de verificação: linha e
             ícone em vermelho quando não verificado (toque abre a verificação),
@@ -650,7 +707,7 @@ export default function SettingsPage() {
               type="button"
               onClick={() => setEditorOpen(true)}
               aria-label="Alterar foto de perfil"
-              className="absolute bottom-3 right-3 flex size-10 items-center justify-center rounded-full bg-surface text-primary-700 shadow-md ring-2 ring-white transition active:scale-95"
+              className="absolute bottom-2 right-2 flex size-11 items-center justify-center rounded-full bg-surface text-primary-700 shadow-md ring-2 ring-white transition hover:bg-primary-50 active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-600"
             >
               <Camera className="size-8" />
             </button>
@@ -677,7 +734,7 @@ export default function SettingsPage() {
                     onClick={openVerifyModal}
                     aria-label="Email não verificado — toque para verificar"
                     title="Email não verificado"
-                    className="shrink-0 transition active:scale-90"
+                    className="-my-3 -mr-3 flex size-11 shrink-0 items-center justify-center rounded-full transition hover:bg-slate-100 active:scale-90"
                   >
                     <Info className="size-4" aria-hidden />
                   </button>
@@ -697,7 +754,7 @@ export default function SettingsPage() {
             <button
               type="button"
               onClick={openLogin}
-              className="shrink-0 rounded-xl border border-slate-300 bg-surface px-3 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 active:scale-95"
+              className="inline-flex min-h-11 shrink-0 items-center rounded-xl border border-border-control bg-surface px-4 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-600 active:scale-95"
             >
               Entrar
             </button>
@@ -729,7 +786,7 @@ export default function SettingsPage() {
                 type="button"
                 onClick={() => setEditorOpen(true)}
                 aria-label="Alterar foto de perfil"
-                className="absolute -bottom-1 -right-1 flex size-8 items-center justify-center rounded-full bg-surface text-primary-700 shadow-md ring-2 ring-navy-900 transition hover:bg-primary-50 active:scale-95"
+                className="absolute -bottom-2 -right-2 flex size-11 items-center justify-center rounded-full bg-surface text-primary-700 shadow-md ring-2 ring-navy-900 transition hover:bg-primary-50 active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
               >
                 <Camera className="size-4" />
               </button>
@@ -1043,7 +1100,7 @@ export default function SettingsPage() {
                     phone: "",
                     address: "",
                     city: "",
-                    province: provinces[0].name,
+                    province: localProvinces[0]?.name ?? "",
                     neighborhood: "",
                     reference: "",
                     coords: undefined,
@@ -1358,8 +1415,8 @@ export default function SettingsPage() {
             <button
               type="button"
               onClick={() => {
-                clearCart();
-                notify("Carrinho esvaziado.");
+                clearCartLocalOnly();
+                notify("Carrinho esvaziado neste dispositivo.");
               }}
               className="flex w-full items-center gap-3 py-3.5 text-left text-sm font-semibold text-slate-700 transition hover:text-red-600"
             >
@@ -1368,8 +1425,8 @@ export default function SettingsPage() {
             <button
               type="button"
               onClick={() => {
-                clearFavorites();
-                notify("Favoritos removidos.");
+                clearFavoritesLocalOnly();
+                notify("Favoritos removidos deste dispositivo.");
               }}
               className="flex w-full items-center gap-3 py-3.5 text-left text-sm font-semibold text-slate-700 transition hover:text-red-600"
             >
@@ -1392,11 +1449,17 @@ export default function SettingsPage() {
             <button
               type="button"
               onClick={() => {
-                Object.keys(window.localStorage)
-                  .filter((k) => k === "nsm:addresses" || k.startsWith("nsm:addresses:"))
-                  .forEach((k) => window.localStorage.removeItem(k));
+                try {
+                  Object.keys(window.localStorage)
+                    .filter((k) => k === "nsm:addresses" || k.startsWith("nsm:addresses:"))
+                    .forEach((k) => window.localStorage.removeItem(k));
+                } catch {
+                  /* armazenamento indisponível */
+                }
+                suppressAddressSyncRef.current = true;
+                lastAddressesRef.current = [];
                 setAddresses([]);
-                notify("Endereços guardados removidos.");
+                notify("Endereços guardados removidos deste dispositivo.");
               }}
               className="flex w-full items-center gap-3 py-3.5 text-left text-sm font-semibold text-slate-700 transition hover:text-red-600"
             >

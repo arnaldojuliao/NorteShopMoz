@@ -45,10 +45,8 @@ export function WishlistButton({
         // só o coração (círculo de 40px) para o preço respirar; o rótulo volta
         // a partir de `sm`.
         label
-          ? "h-10 gap-1.5 px-3.5 max-sm:w-10 max-sm:gap-0 max-sm:px-0"
-          : size === "md"
-            ? "size-10"
-            : "size-9",
+          ? "h-11 gap-1.5 px-3.5 max-sm:w-11 max-sm:gap-0 max-sm:px-0"
+          : "size-11",
         active && "text-pink",
         className,
       )}

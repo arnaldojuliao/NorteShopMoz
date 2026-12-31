@@ -8,6 +8,7 @@ import mz.norteshopmoz.api.exception.ApiException;
 import mz.norteshopmoz.api.repository.UserRepository;
 import mz.norteshopmoz.api.security.AuditService;
 import mz.norteshopmoz.api.security.RefreshTokenService;
+import mz.norteshopmoz.api.security.RoleCache;
 import mz.norteshopmoz.api.security.SessionRevocationService;
 import mz.norteshopmoz.api.security.SupabaseUserService;
 import mz.norteshopmoz.api.security.UserPrincipal;
@@ -44,17 +45,20 @@ public class AdminUserService {
     private final RefreshTokenService refreshTokenService;
     private final AuditService auditService;
     private final SupabaseUserService supabaseUserService;
+    private final RoleCache roleCache;
 
     public AdminUserService(UserRepository userRepository,
             SessionRevocationService sessionRevocationService,
             RefreshTokenService refreshTokenService,
             AuditService auditService,
-            SupabaseUserService supabaseUserService) {
+            SupabaseUserService supabaseUserService,
+            RoleCache roleCache) {
         this.userRepository = userRepository;
         this.sessionRevocationService = sessionRevocationService;
         this.refreshTokenService = refreshTokenService;
         this.auditService = auditService;
         this.supabaseUserService = supabaseUserService;
+        this.roleCache = roleCache;
     }
 
     /** Lista paginada de contas, com pesquisa opcional por email ou nome. */
@@ -134,6 +138,8 @@ public class AdminUserService {
         user.setBanned(false);
         user.setBannedReason(null);
         userRepository.save(user);
+        // Invalida caches para o desbloqueio valer no pedido seguinte.
+        revokeCachesOnly(user);
         auditService.logAdminEvent("USER_UNBANNED", admin == null ? null : admin.id(),
                 AuditService.getClientIp(request), id, "");
         return toDto(user);
@@ -143,9 +149,12 @@ public class AdminUserService {
     private void revokeSessions(UserAccount user) {
         refreshTokenService.revokeAll(user.getId());
         sessionRevocationService.revokeAll(user.getId());
-        // Tokens Supabase são validados por JWKS (stateless); a role/ban vive
-        // na cache local do SupabaseUserService. Invalidar aqui garante que a
-        // promoção ou o bloqueio se aplicam logo no pedido seguinte.
+        revokeCachesOnly(user);
+    }
+
+    /** Invalida as caches locais de role/identidade (o ban/role muda logo). */
+    private void revokeCachesOnly(UserAccount user) {
+        roleCache.invalidate(user.getId());
         supabaseUserService.invalidate(user.getId());
     }
 

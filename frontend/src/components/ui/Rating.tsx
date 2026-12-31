@@ -76,7 +76,7 @@ export function Rating({
         <span
           className={cn(
             "whitespace-nowrap text-slate-400",
-            size === "xxs" ? "text-[11px]" : "text-xs",
+            "text-xs",
           )}
         >
           ({count})

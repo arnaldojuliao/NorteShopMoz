@@ -136,7 +136,7 @@ export default function CategoriesPageClient({
                         <span className="truncate">{cat.name}</span>
                       </span>
                       {cat.children && cat.children.length > 0 && (
-                        <span className="mt-0.5 line-clamp-1 block text-[11px] text-slate-500">
+                        <span className="mt-0.5 line-clamp-1 block text-xs text-slate-500">
                           {cat.children.slice(0, 4).map((c) => c.name).join(" · ")}
                         </span>
                       )}
@@ -155,7 +155,7 @@ export default function CategoriesPageClient({
         <aside className="w-56 shrink-0">
           <nav
             aria-label="Categorias"
-            className="sticky top-6 max-h-[calc(100dvh_-_6rem)] overflow-y-auto rounded-2xl border border-slate-100 bg-slate-50/70 p-3"
+            className="sticky top-[calc(var(--scroll-padding-top)+1rem)] max-h-[calc(100dvh_-_var(--scroll-padding-top)_-_2rem)] overflow-y-auto rounded-2xl border border-slate-100 bg-slate-50/70 p-3"
           >
             <button
               type="button"
@@ -229,7 +229,7 @@ function SubcategoryGrid({ tiles }: { tiles: Tile[] }) {
         <Link
           key={tile.key}
           href={tile.href}
-          className="group flex flex-col items-center gap-2 text-center focus-visible:outline-none"
+          className="group flex flex-col items-center gap-2 text-center"
         >
           <div className="relative w-full max-w-[7rem]">
             <div className="relative aspect-square overflow-hidden rounded-full bg-slate-100 ring-1 ring-slate-100 transition group-hover:ring-primary-200">
@@ -249,7 +249,7 @@ function SubcategoryGrid({ tiles }: { tiles: Tile[] }) {
               </span>
             )}
           </div>
-          <p className="line-clamp-2 px-0.5 text-[11px] font-medium leading-snug text-slate-700 transition-colors group-hover:text-primary-700 sm:text-xs">
+          <p className="line-clamp-2 px-0.5 text-xs font-medium leading-snug text-slate-700 transition-colors group-hover:text-primary-700 sm:text-xs">
             {tile.name}
           </p>
         </Link>

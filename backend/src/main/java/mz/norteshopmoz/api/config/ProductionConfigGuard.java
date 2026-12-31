@@ -137,26 +137,18 @@ public class ProductionConfigGuard implements ApplicationRunner {
                     + "na conta Debito Pay. Confirme que aponta para {}/api/payments/webhook.", baseUrl);
         }
 
-        // Coerência cookies ↔ esquema. Este caso é fail-fast (e não aviso) porque
-        // falha em silêncio no browser: com `Secure` e a loja a servir HTTP, o
-        // browser descarta os cookies de sessão e o login "não funciona" sem
-        // erro nenhum no servidor — difícil de diagnosticar em produção.
+        // Em produção HTTPS/Secure é obrigatório (fail-closed): um cookie de
+        // sessão sem Secure em HTTP expõe credenciais/tokens em claro.
         boolean https = baseUrl != null && baseUrl.toLowerCase().startsWith("https://");
         if (cookieSecure && !https) {
             throw new IllegalStateException("APP_COOKIE_SECURE=true mas APP_BASE_URL ('" + baseUrl
-                    + "') não é https://. Os cookies de sessão (flag Secure) são descartados pelo browser "
-                    + "em HTTP e o login falha em silêncio. Configure HTTPS (ver NGINX_CONF no "
-                    + "docker-compose.prod.yml) ou, temporariamente em HTTP, defina APP_COOKIE_SECURE=false.");
+                    + "') não é https://. Configure HTTPS ou, apenas em desenvolvimento, "
+                    + "mude de perfil/ambiente.");
         }
         if (!cookieSecure) {
-            if (https) {
-                log.warn("[PROD] APP_COOKIE_SECURE=false com APP_BASE_URL https:// — os cookies de sessão "
-                        + "vão SEM a flag Secure e podem ser intercetados numa ligação http. Ative "
-                        + "APP_COOKIE_SECURE=true (é o valor por omissão).");
-            } else {
-                log.warn("[PROD] APP_COOKIE_SECURE=false e a loja serve HTTP — os cookies de sessão viajam "
-                        + "em claro. Configure HTTPS e mude para true assim que possível.");
-            }
+            throw new IllegalStateException("[PROD] APP_COOKIE_SECURE=false é proibido em produção: "
+                    + "os cookies de sessão seriam transmitidos sem Secure. Ative HTTPS e "
+                    + "APP_COOKIE_SECURE=true.");
         }
 
         if ((trustedProxies == null || trustedProxies.isBlank())

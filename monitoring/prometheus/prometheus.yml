@@ -2,42 +2,55 @@ global:
   scrape_interval: 15s
   evaluation_interval: 15s
   external_labels:
-    environment: 'development'
+    environment: 'production'
     application: 'norteshopmoz-api'
 
-# Regras de alerta (ver o porquê de existirem em rules/nsm-alerts.yml).
 rule_files:
   - /etc/prometheus/rules/*.yml
 
-# Para onde vão os alertas quando disparam. O Alertmanager é o componente que
-# decide o destino (webhook/email/Slack/Telegram) — sem ele as regras disparam
-# mas ninguém é avisado, que é o mesmo que não existirem.
 alerting:
   alertmanagers:
     - static_configs:
         - targets: ['alertmanager:9093']
 
 scrape_configs:
+  # API na rede nsm-prod-network (não usar host.docker.internal/loopback).
   - job_name: 'norteshopmoz-api'
     metrics_path: '/actuator/prometheus'
     static_configs:
-      - targets: ['host.docker.internal:8080']
+      - targets: ['api:8080']
         labels:
           application: 'norteshopmoz-api'
-          environment: 'development'
+          environment: 'production'
 
-  # Sonda da API do lado de fora: é a ÚNICA que vê o /actuator/health/readiness
-  # (o scrape acima só lê /actuator/prometheus, que não expõe a saúde das
-  # dependências). `probe_success == 0` = a API está de pé mas não alcança o
-  # Redis/BD, ou seja, a loja está a vender com as proteções desligadas.
+  # Sonda de readiness do lado de fora (blackbox na nsm-prod-network).
   - job_name: 'nsm-readiness'
     metrics_path: /probe
     params:
       module: [http_2xx]
     static_configs:
-      - targets: ['http://host.docker.internal:8080/actuator/health/readiness']
+      - targets: ['http://api:8080/actuator/health/readiness']
         labels:
           application: 'norteshopmoz-api'
+          environment: 'production'
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: blackbox-exporter:9115
+
+  # Sonda TLS/HTTP ao domínio público. Os alvos são geridos por deploy.sh em
+  # monitoring/prometheus/targets/tls-targets.json (vazio em modo HTTP).
+  - job_name: 'nsm-tls'
+    metrics_path: /probe
+    params:
+      module: [http_2xx]
+    file_sd_configs:
+      - files:
+          - /etc/prometheus/targets/tls-targets.json
+        refresh_interval: 1m
     relabel_configs:
       - source_labels: [__address__]
         target_label: __param_target
@@ -50,18 +63,26 @@ scrape_configs:
     static_configs:
       - targets: ['localhost:9090']
 
+  - job_name: 'alertmanager'
+    static_configs:
+      - targets: ['alertmanager:9093']
+
+  - job_name: 'blackbox-exporter'
+    static_configs:
+      - targets: ['blackbox-exporter:9115']
+
   - job_name: 'node-exporter'
     static_configs:
-      - targets: ['host.docker.internal:9100']
+      - targets: ['node-exporter:9100']
 
   - job_name: 'postgres-exporter'
     static_configs:
-      - targets: ['host.docker.internal:9187']
+      - targets: ['postgres-exporter:9187']
 
   - job_name: 'redis-exporter'
     static_configs:
-      - targets: ['host.docker.internal:9121']
+      - targets: ['redis-exporter:9121']
 
   - job_name: 'cadvisor'
     static_configs:
-      - targets: ['host.docker.internal:8081']
+      - targets: ['cadvisor:8080']

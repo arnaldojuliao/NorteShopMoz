@@ -47,19 +47,22 @@
      token, cartão branco sobre página branca apagava toda a elevação. */
   --color-page: #eef2f7;
 
-  /* Fundo do cabeçalho — vermelho vivo da marca (rose-600). Token separado
-     para se poder reajustar o tom do header sem tocar na paleta da marca. */
-  --color-header: #e11d48;
+  /* Fundo do cabeçalho — azul-marinho da marca. O vermelho anterior competia
+     com o azul de ação (`brand`) e fazia o CTA perder destaque. */
+  --color-header: #141f42;
   /* Tom mais profundo do cabeçalho — usado no gradiente para dar volume. */
-  --color-header-strong: #be123c;
+  --color-header-strong: #0e1730;
 
   /* ── Acentos vibrantes ────────────────────────────────────────
      Servem badges, destaques e estados, para o site ficar mais "chamativo"
      sem mexer na marca. `accent`/`teal`/`pink` são *superfícies* (tom médio,
      constante nos dois temas, para levar texto branco); os `-strong` são
      para *texto* sobre fundo claro e clareiam no tema escuro. */
-  --color-accent: #f97316;
-  --color-accent-strong: #c2410c;
+  /* Laranja de urgência: `accent` é superfície com texto branco (5,18:1);
+     `accent-bright` só pode levar texto escuro (6,37:1). */
+  --color-accent: #c2410c;
+  --color-accent-strong: #9a3412;
+  --color-accent-bright: #f97316;
   --color-teal: #14b8a6;
   --color-teal-strong: #0f766e;
   --color-pink: #ec4899;
@@ -80,11 +83,22 @@
   --color-danger: #dc2626;
   --color-danger-strong: #b91c1c;
 
+  /* ── Tokens semânticos do Design System ────────────────────── */
+  --color-ink: #0f172a;
+  --color-ink-secondary: #475569;
+  /* Texto mutado: 5,29:1 sobre `page` (#eef2f7) e 5,95:1 sobre branco. */
+  --color-ink-muted: #55657a;
+  --color-border: #e2e8f0;
+  /* Limite de controlo (WCAG 1.4.11): 3,52:1 sobre branco. */
+  --color-border-control: #7b8a9e;
+  --color-action-soft: #eef5ff;
+
   /* Neutros de texto. O `slate-400` do Tailwind (#94a3b8) só dá 2,6:1 sobre
      branco — e é usado em texto secundário (marca do produto, preço antigo,
-     breadcrumbs, rodapé dos cartões). Este tom escurecido dá 4,6:1 (AA) e
-     mantém-se visivelmente mais claro que o `slate-500`. */
-  --color-slate-400: #66768c;
+     breadcrumbs, rodapé dos cartões). `#55657a` dá 5,29:1 sobre `page` e
+     5,95:1 sobre branco (AA); `slate-500` sobe para `#526176` (5,61:1). */
+  --color-slate-400: #55657a;
+  --color-slate-500: #526176;
 
   /* ── Escala de forma e ritmo ─────────────────────────────────
      Raios (usar só estes; `rounded-3xl` foi retirado para não competir com o
@@ -207,8 +221,20 @@
 
 @layer base {
   html {
+    /* Altura reservada aos cabeçalhos sticky (loja + faixa de categorias).
+       Fica no scrollport para âncoras e foco de teclado (scrollIntoView) não
+       aterrarem por baixo do cabeçalho. Em vez de somar `scroll-margin-top`
+       aos alvos, usamos só `scroll-padding-top` para não duplicar o offset. */
+    --scroll-padding-top: 7.5rem; /* 120px: MobileStoreHeader 60 + CategoryStrip 57 */
     scroll-behavior: smooth;
+    scroll-padding-top: var(--scroll-padding-top);
     -webkit-text-size-adjust: 100%;
+  }
+
+  @media (min-width: 768px) {
+    html {
+      --scroll-padding-top: 10rem; /* 160px: cabeçalho desktop + categorias */
+    }
   }
 
   body {
@@ -261,24 +287,6 @@
   :focus-visible {
     outline: 2px solid var(--color-primary-600);
     outline-offset: 2px;
-  }
-
-  /* O cabeçalho é sticky (160px no telemóvel, 112 a partir de 768, 157 em lg),
-     por isso um alvo de âncora — incluindo o `#conteudo` do link "Saltar para o
-     conteúdo" — ficaria por baixo dele. `:where()` mantém especificidade 0,
-     para qualquer `scroll-mt-*` de componente continuar a ganhar. */
-  :where([id]) {
-    scroll-margin-top: 10rem;
-  }
-  @media (min-width: 768px) {
-    :where([id]) {
-      scroll-margin-top: 7rem;
-    }
-  }
-  @media (min-width: 1024px) {
-    :where([id]) {
-      scroll-margin-top: 10rem;
-    }
   }
 
   /* Respect users who prefer reduced motion */
@@ -391,10 +399,18 @@ html.dark {
      (página mais escura que a superfície), que é como a elevação se lê. */
   --color-page: #0a101f;
 
-  /* Cabeçalho: vermelho vivo em ambos os temas — o texto branco por cima
-     mantém-se legível e a identidade da marca não se perde no escuro. */
-  --color-header: #e11d48;
-  --color-header-strong: #9f1239;
+  /* Cabeçalho: navy em ambos os temas — o texto branco mantém >16:1 e a
+     identidade azul da marca não se perde no escuro. */
+  --color-header: #141f42;
+  --color-header-strong: #0a101f;
+
+  /* Tokens semânticos no escuro */
+  --color-ink: #f1f5f9;
+  --color-ink-secondary: #cbd5e1;
+  --color-ink-muted: #a8b6cf;
+  --color-border: #23304f;
+  --color-border-control: #586b96;
+  --color-action-soft: #16224a;
 
   /* Neutros: os tons claros viram superfícies e os escuros, texto. O slate-300
      fica como bordo/track — como texto nunca teria contraste suficiente. */

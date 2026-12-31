@@ -9,6 +9,8 @@ export function FlashDeals({ products }: { products: Product[] }) {
   return (
     <DealSection
       id="ofertas-relampago"
+      title="Ofertas"
+      subtitle="Descontos por tempo limitado"
       products={products}
       eager
     />

@@ -22,6 +22,7 @@ import {
   removeSearchTerm,
 } from "@/lib/searchHistory";
 import { cn } from "@/lib/utils";
+import { useDialog } from "@/lib/useDialog";
 
 /** Termos populares do painel de estado vazio. Curados, não aprendidos. */
 const POPULAR_TERMS = [
@@ -84,6 +85,7 @@ export function SearchCombobox({
   const [history, setHistory] = useState<string[]>([]);
 
   const rootRef = useRef<HTMLDivElement>(null);
+  const mobilePanelRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
 
@@ -99,15 +101,12 @@ export function SearchCombobox({
     return () => mq.removeEventListener("change", update);
   }, []);
 
-  // Overlay aberto: a página deixa de rolar por baixo (o painel é que rola).
-  useEffect(() => {
-    if (!open || !isMobile) return;
-    const previous = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    return () => {
-      document.body.style.overflow = previous;
-    };
-  }, [open, isMobile]);
+  // Overlay mobile: trap de foco, Escape, scroll lock e restauro do foco.
+  const closeMobileDialog = useCallback(() => {
+    setOpen(false);
+    setActiveIndex(-1);
+  }, []);
+  useDialog(open && isMobile, mobilePanelRef, { onClose: closeMobileDialog });
 
   // Sugestões do catálogo REAL (API) com debounce — o seed local continua como
   // fallback imediato quando a API está em baixo ou o termo ainda não chegou.
@@ -375,7 +374,7 @@ query.trim() === "" ? (
                 >
                   <button
                     type="button"
-                    className="flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2 py-2 text-left text-sm hover:bg-slate-100"
+                    className="flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-lg px-2 py-2 text-left text-sm hover:bg-slate-100"
                     onMouseDown={(event) => {
                       // mousedown para correr antes do blur do input.
                       event.preventDefault();
@@ -391,7 +390,7 @@ query.trim() === "" ? (
                   <button
                     type="button"
                     aria-label={`Remover ${term} do histórico`}
-                    className="h-8 w-8 rounded-md p-1 text-slate-400 opacity-0 transition-opacity hover:bg-slate-100 hover:text-slate-700 focus-visible:opacity-100 group-hover:opacity-100"
+                    className="flex size-11 shrink-0 items-center justify-center rounded-lg text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-600"
                     onMouseDown={(event) => event.preventDefault()}
                     onClick={() => removeHistoryEntry(term)}
                   >
@@ -411,7 +410,7 @@ query.trim() === "" ? (
               <li key={term}>
                 <button
                   type="button"
-                  className="flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-3 py-1.5 text-sm transition-colors hover:border-primary-500/40 hover:bg-primary-50"
+                  className="flex min-h-11 items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-3 text-sm transition-colors hover:border-primary-500/40 hover:bg-primary-50"
                   onMouseDown={(event) => {
                     event.preventDefault();
                     goToResults(term);
@@ -419,7 +418,7 @@ query.trim() === "" ? (
                 >
                   <TrendingUpIcon
                     aria-hidden="true"
-                    className="size-3.5 text-primary"
+                    className="size-3.5 text-primary-600"
                   />
                   {term}
                 </button>
@@ -511,7 +510,7 @@ query.trim() === "" ? (
               <span className="min-w-0 flex-1">
                 <span className="block truncate">{category.name}</span>
                 {category.pathLabel && (
-                  <span className="block truncate text-[11px] text-slate-400">{category.pathLabel}</span>
+                  <span className="block truncate text-xs text-slate-400">{category.pathLabel}</span>
                 )}
               </span>
               <span className="shrink-0 text-xs uppercase tracking-wide text-slate-500">
@@ -542,7 +541,7 @@ query.trim() === "" ? (
       /* -------- Sem sugestões: atalho direto para resultados -------- */
       <div className="px-4 py-3 text-sm text-slate-500">
         Sem sugestões para{" "}
-        <span className="font-medium text-foreground">
+        <span className="font-medium text-slate-900">
           &ldquo;{query.trim()}&rdquo;
         </span>
         .{" "}
@@ -578,7 +577,7 @@ query.trim() === "" ? (
           enterKeyHint="search"
           placeholder="Pesquisar produtos, marcas…"
           className={cn(
-            "h-10 w-full rounded-xl bg-white text-sm text-slate-900 placeholder:text-slate-400 transition focus:bg-white focus:ring-4 focus:ring-primary-500/15 focus:outline-none sm:h-11",
+            "h-11 w-full rounded-xl border border-border-control bg-surface text-base text-slate-900 placeholder:text-slate-500 transition focus:border-primary-600 focus:bg-surface focus:ring-4 focus:ring-primary-500/25 focus:outline-none sm:text-sm",
             // Com o botão de lupa à direita, o ícone decorativo à esquerda sai e o
             // campo recua só o suficiente para o botão não o tapar.
             withSubmitButton ? "pl-3.5 pr-12" : "pl-10 pr-9",
@@ -597,8 +596,8 @@ query.trim() === "" ? (
             type="submit"
             aria-label="Pesquisar"
             className={cn(
-              "absolute right-0.5 top-1/2 flex size-9 -translate-y-1/2 items-center justify-center rounded-lg transition after:absolute after:-inset-1 after:content-[''] active:scale-95",
-              submitButtonClassName ?? "bg-primary-600 text-white hover:bg-primary-700",
+              "absolute right-0 top-1/2 flex size-11 -translate-y-1/2 items-center justify-center rounded-xl transition active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-600",
+              submitButtonClassName ?? "bg-brand text-white hover:bg-brand-strong",
             )}
           >
             <SearchIcon className="size-4" aria-hidden />
@@ -616,14 +615,21 @@ query.trim() === "" ? (
           /* -------- Mobile: ecrã inteiro ao tocar no campo --------
               Portal para o body: dentro do cabeçalho (z-50) ficava abaixo do
               BottomNav (z-[60]); fora dele, z-[80] cobre tudo, rodapé incluído. */
-          <div className="fixed inset-0 z-[80] flex flex-col bg-surface animate-fade-in">
+          <div
+            ref={mobilePanelRef}
+            tabIndex={-1}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Pesquisar produtos"
+            className="fixed inset-0 z-[80] flex flex-col bg-surface outline-none animate-fade-in"
+          >
             <div className="border-b border-slate-100 px-3 py-2.5">
               <form onSubmit={handleSubmit} role="search" className="flex items-center gap-1.5">
                 <button
                   type="button"
                   onClick={() => setOpen(false)}
                   aria-label="Voltar"
-                  className="flex size-10 shrink-0 items-center justify-center rounded-full text-slate-700 transition hover:bg-slate-100 active:scale-95"
+                  className="flex size-11 shrink-0 items-center justify-center rounded-full text-slate-700 transition hover:bg-slate-100 active:scale-95"
                 >
                   <ChevronLeft className="size-7" strokeWidth={3} aria-hidden />
                 </button>
@@ -643,7 +649,7 @@ query.trim() === "" ? (
                     autoComplete="off"
                     enterKeyHint="search"
                     placeholder="Pesquisar produtos, marcas…"
-                    className="h-10 w-full rounded-xl bg-white pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:bg-white focus:ring-4 focus:ring-primary-500/15 focus:outline-none"
+                    className="h-12 w-full rounded-xl border border-border-control bg-surface pl-9 pr-3 text-base text-slate-900 placeholder:text-slate-500 focus:border-primary-600 focus:bg-surface focus:ring-4 focus:ring-primary-500/25 focus:outline-none"
                     value={query}
                     onChange={(event) => {
                       setQuery(event.target.value);

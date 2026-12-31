@@ -23,18 +23,29 @@
 # misc
 .DS_Store
 *.pem
+*.key
+*.jks
+*.p12
+*.pfx
+*.p8
+*.ppk
 
 # debug
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 .pnpm-debug.log*
+__pycache__/
+*.pyc
 
 # env files — NUNCA commitar secrets; apenas os *.example podem ser commitados
 .env
 .env.*
+.dev.vars
+.dev.vars.*
 !.env.example
 !.env.prod.example
+!.dev.vars.example
 
 # typescript
 *.tsbuildinfo
@@ -57,3 +68,8 @@ nginx/.generated/
 
 # Configuração local do opencode (chave de API do utilizador)
 config.json
+service.json
+
+# OpenCode Orchestrator (estado local de agentes/memória)
+.claude-flow/
+.swarm/

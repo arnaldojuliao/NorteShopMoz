@@ -5,6 +5,8 @@ import {
   CheckCircle2,
   Shield,
   Lock,
+  Pause,
+  Play,
   Truck,
   RotateCcw,
   MessageSquare,
@@ -37,6 +39,7 @@ export function AnimatedPromotion({
   className,
 }: AnimatedPromotionProps) {
   const [currentIndex, setCurrentIndex] = useState(0);
+  const [paused, setPaused] = useState(false);
   const intervalRef = useRef<number | null>(null);
   const prefersReducedMotion = useRef(false);
 
@@ -45,7 +48,7 @@ export function AnimatedPromotion({
       "(prefers-reduced-motion: reduce)"
     ).matches;
 
-    if (prefersReducedMotion.current) return;
+    if (prefersReducedMotion.current || paused) return;
 
     intervalRef.current = window.setInterval(() => {
       setCurrentIndex((prev) => (prev + 1) % messages.length);
@@ -56,7 +59,7 @@ export function AnimatedPromotion({
         window.clearInterval(intervalRef.current);
       }
     };
-  }, [messages.length, intervalMs]);
+  }, [messages.length, intervalMs, paused]);
 
   const currentMessage = messages[currentIndex];
   const IconComponent = iconMap[currentMessage.icon];
@@ -68,7 +71,6 @@ export function AnimatedPromotion({
         className
       )}
       role="region"
-      aria-live="polite"
       aria-label="Mensagens promocionais"
     >
       {/* Animação CSS (não Framer Motion): o conteúdo já vem visível no SSR,
@@ -94,6 +96,19 @@ export function AnimatedPromotion({
               {currentMessage.subtitle}
             </p>
           </div>
+          <button
+            type="button"
+            onClick={() => setPaused((value) => !value)}
+            aria-label={paused ? "Retomar mensagens" : "Pausar mensagens"}
+            aria-pressed={paused}
+            className="flex size-11 shrink-0 items-center justify-center rounded-full text-slate-600 transition hover:bg-primary-100 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-600"
+          >
+            {paused ? (
+              <Play className="size-4" aria-hidden />
+            ) : (
+              <Pause className="size-4" aria-hidden />
+            )}
+          </button>
       </div>
     </div>
   );

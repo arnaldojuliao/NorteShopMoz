@@ -309,6 +309,7 @@ async function fetchApi(
   path: string,
   init: Omit<NextFetchInit, "signal">,
   allowFallback = false,
+  externalSignal?: AbortSignal,
 ): Promise<Response> {
   const attempt = async (base: string): Promise<Response> => {
     const controller = new AbortController();
@@ -317,10 +318,16 @@ async function fetchApi(
     // móveis lentas e mostrar um erro falso de «não foi possível carregar».
     const timeoutMs = path === "/api/orders" ? Math.max(REQUEST_TIMEOUT_MS, 12_000) : REQUEST_TIMEOUT_MS;
     const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const onExternalAbort = () => controller.abort();
+    if (externalSignal) {
+      if (externalSignal.aborted) controller.abort();
+      else externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+    }
     try {
       return await fetch(`${base}${path}`, { ...init, signal: controller.signal });
     } finally {
       clearTimeout(timer);
+      externalSignal?.removeEventListener("abort", onExternalAbort);
     }
   };
 
@@ -455,8 +462,13 @@ export async function apiPost<T>(
 }
 
 /** PUT JSON (sem cache) — ex.: favoritos (substituição completa) e foto de perfil. */
-export async function apiPut<T>(path: string, body: unknown, headers?: Record<string, string>): Promise<T> {
-  return apiSend<T>("PUT", path, body, headers);
+export async function apiPut<T>(
+  path: string,
+  body: unknown,
+  headers?: Record<string, string>,
+  signal?: AbortSignal,
+): Promise<T> {
+  return apiSend<T>("PUT", path, body, headers, signal);
 }
 
 /** PATCH JSON (sem cache) — ex.: transição de estado do pedido (admin). */
@@ -469,11 +481,86 @@ export async function apiDelete<T>(path: string, headers?: Record<string, string
   return apiSend<T>("DELETE", path, undefined, headers);
 }
 
+/**
+ * POST multipart/form-data (upload de imagens admin) com o mesmo pipeline de
+ * autenticação do resto do cliente: Bearer Supabase quando configurado,
+ * cookies HttpOnly no modo legado e CSRF double-submit.
+ */
+export async function apiPostForm<T>(
+  path: string,
+  formData: FormData,
+  headers?: Record<string, string>,
+): Promise<T> {
+  if (Date.now() < apiDownUntil && !isDownWindowExempt(path)) {
+    throw new Error("API indisponível (janela de espera)");
+  }
+  const withDefaults: Record<string, string> = { ...headers };
+  if (typeof document !== "undefined" && !CSRF_FREE_PATHS.has(path)) {
+    const csrf = await ensureCsrfToken();
+    if (csrf) withDefaults["X-CSRF-Token"] = csrf;
+  }
+  const requestHeaders = (await withSupabaseAuthHeaders(withDefaults)) ?? withDefaults;
+  let httpStatus: number | null = null;
+  try {
+    const res = await fetchApi(path, {
+      method: "POST",
+      headers: requestHeaders,
+      body: formData,
+      credentials: "include",
+    });
+    httpStatus = res.status;
+    if (!res.ok) throw new ApiError(res.status, await safeErrorText(res));
+    const json = (await res.json()) as T;
+    captureCsrfToken(json);
+    apiDownUntil = 0;
+    setApiDown(false);
+    return json;
+  } catch (err) {
+    if (httpStatus === null) {
+      markApiDown();
+      throw new ApiError(503, API_UNREACHABLE_MESSAGE);
+    }
+    if (httpStatus >= 500) markApiDown();
+    throw err;
+  }
+}
+
+/**
+ * GET binário autenticado (ex.: export CSV do admin). Usa cookies HttpOnly +
+ * Bearer Supabase, timeout e tratamento de erro consistentes com apiGet.
+ */
+export async function apiDownload(path: string, headers?: Record<string, string>): Promise<Blob> {
+  if (Date.now() < apiDownUntil && !isDownWindowExempt(path)) {
+    throw new Error("API indisponível (janela de espera)");
+  }
+  const requestHeaders = await withSupabaseAuthHeaders(headers);
+  let httpStatus: number | null = null;
+  try {
+    const res = await fetchApi(path, {
+      headers: requestHeaders,
+      credentials: "include",
+    });
+    httpStatus = res.status;
+    if (!res.ok) throw new ApiError(res.status, await safeErrorText(res));
+    apiDownUntil = 0;
+    setApiDown(false);
+    return await res.blob();
+  } catch (err) {
+    if (httpStatus === null) {
+      markApiDown();
+      throw new ApiError(503, API_UNREACHABLE_MESSAGE);
+    }
+    if (httpStatus >= 500) markApiDown();
+    throw err;
+  }
+}
+
 async function apiSend<T>(
   method: "POST" | "PUT" | "PATCH" | "DELETE",
   path: string,
   body?: unknown,
   headers?: Record<string, string>,
+  signal?: AbortSignal,
 ): Promise<T> {
   if (Date.now() < apiDownUntil && !isDownWindowExempt(path)) {
     throw new Error("API indisponível (janela de espera)");
@@ -491,12 +578,17 @@ async function apiSend<T>(
 
   let httpStatus: number | null = null;
   try {
-    const res = await fetchApi(path, {
-      method,
-      headers: { ...requestHeaders, ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
-      body: body === undefined ? undefined : JSON.stringify(body),
-      credentials: "include", // Essencial para cookies HttpOnly + CSRF
-    });
+    const res = await fetchApi(
+      path,
+      {
+        method,
+        headers: { ...requestHeaders, ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
+        body: body === undefined ? undefined : JSON.stringify(body),
+        credentials: "include", // Essencial para cookies HttpOnly + CSRF
+      },
+      false,
+      signal,
+    );
     httpStatus = res.status;
     if (!res.ok) {
       throw new ApiError(res.status, await safeErrorText(res));

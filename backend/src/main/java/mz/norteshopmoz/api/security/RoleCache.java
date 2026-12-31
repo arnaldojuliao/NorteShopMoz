@@ -60,6 +60,13 @@ public class RoleCache {
         cache.put(userId, new Entry(role, System.currentTimeMillis() + TTL_MS));
     }
 
+    /** Remove imediatamente a entrada (mudança de role, ban, delete). */
+    public void invalidate(String userId) {
+        if (userId != null) {
+            cache.remove(userId);
+        }
+    }
+
     /** TTL da cache (para logs/documentação). */
     public long ttlMillis() {
         return TTL_MS;

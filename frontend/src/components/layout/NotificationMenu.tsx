@@ -7,6 +7,7 @@ import { Bell, BellOff, BellRing, BrushCleaning, ChevronLeft, Settings2 } from "
 import { useAuth } from "@/context/AuthContext";
 import { useToast } from "@/context/ToastContext";
 import { cn } from "@/lib/utils";
+import { useDialog } from "@/lib/useDialog";
 import { getPushStatus, subscribeToPush } from "@/lib/push";
 import {
   clearNotifications,
@@ -54,7 +55,7 @@ function NotificationItem({ notification }: { notification: AppNotification }) {
             {notification.message}
           </p>
         )}
-        <p className="mt-1 text-[11px] font-medium text-slate-400">
+        <p className="mt-1 text-xs font-medium text-slate-400">
           {formatWhen(notification.createdAt)}
         </p>
       </div>
@@ -83,6 +84,7 @@ export function NotificationMenu({ transparent = false }: { transparent?: boolea
   const [activatingPush, setActivatingPush] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const backRef = useRef<HTMLButtonElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
 
   const close = () => {
@@ -90,23 +92,7 @@ export function NotificationMenu({ transparent = false }: { transparent?: boolea
     triggerRef.current?.focus();
   };
 
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setOpen(false);
-        triggerRef.current?.focus();
-      }
-    };
-    document.addEventListener("keydown", onKeyDown);
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    backRef.current?.focus();
-    return () => {
-      document.removeEventListener("keydown", onKeyDown);
-      document.body.style.overflow = previousOverflow;
-    };
-  }, [open]);
+  useDialog(open, panelRef, { onClose: close, initialFocusRef: backRef });
 
   const openPanel = () => {
     markNotificationsRead(userId);
@@ -157,7 +143,7 @@ export function NotificationMenu({ transparent = false }: { transparent?: boolea
         aria-expanded={open}
         title="Notificações"
         className={cn(
-          "relative flex size-10 shrink-0 items-center justify-center rounded-full text-white transition hover:bg-white/15 active:scale-95",
+          "relative flex size-11 shrink-0 items-center justify-center rounded-full text-white transition hover:bg-white/15 active:scale-95",
           transparent && "drop-shadow-[0_1px_2px_rgba(0,0,0,0.55)]",
         )}
       >
@@ -175,12 +161,14 @@ export function NotificationMenu({ transparent = false }: { transparent?: boolea
         typeof document !== "undefined" &&
         createPortal(
           <div
+            ref={panelRef}
+            tabIndex={-1}
             role="dialog"
             aria-modal="true"
             aria-labelledby={titleId}
-            className="fixed inset-0 z-[100] flex flex-col bg-slate-50 text-left text-slate-900"
+            className="fixed inset-0 z-[100] flex flex-col bg-slate-50 text-left text-slate-900 outline-none"
           >
-            <div className="grid shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-2 border-b border-slate-200 bg-white px-3 py-2.5">
+            <div className="grid shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-2 border-b border-slate-200 bg-surface px-3 py-2.5">
               <div className="flex justify-start">
                 <button
                   ref={backRef}
@@ -188,7 +176,7 @@ export function NotificationMenu({ transparent = false }: { transparent?: boolea
                   onClick={close}
                   aria-label="Voltar"
                   title="Voltar"
-                  className="flex size-10 items-center justify-center rounded-full text-slate-700 transition hover:bg-slate-100 active:scale-95"
+                  className="flex size-11 items-center justify-center rounded-full text-slate-700 transition hover:bg-slate-100 active:scale-95"
                 >
                   <ChevronLeft className="size-6" strokeWidth={2.5} aria-hidden />
                 </button>
@@ -205,7 +193,7 @@ export function NotificationMenu({ transparent = false }: { transparent?: boolea
                   disabled={notifications.length === 0}
                   aria-label="Limpar notificações"
                   title="Limpar notificações"
-                  className="flex size-10 items-center justify-center rounded-full text-slate-700 transition hover:bg-slate-100 active:scale-95 disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:bg-transparent"
+                  className="flex size-11 items-center justify-center rounded-full text-slate-700 transition hover:bg-slate-100 active:scale-95 disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:bg-transparent"
                 >
                   <BrushCleaning className="size-5" aria-hidden />
                 </button>
@@ -225,7 +213,7 @@ export function NotificationMenu({ transparent = false }: { transparent?: boolea
                   type="button"
                   onClick={() => void activatePush()}
                   disabled={activatingPush}
-                  className="shrink-0 rounded-lg bg-brand px-3 py-2 text-xs font-semibold text-white transition hover:bg-brand-strong active:scale-95 disabled:opacity-60"
+                  className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-lg bg-brand px-3 text-xs font-semibold text-white transition hover:bg-brand-strong active:scale-95 disabled:opacity-60"
                 >
                   {activatingPush ? "A ativar…" : "Ativar"}
                 </button>
@@ -242,7 +230,7 @@ export function NotificationMenu({ transparent = false }: { transparent?: boolea
                   </p>
                 </div>
               ) : (
-                <ul className="divide-y divide-slate-200 bg-white">
+                <ul className="divide-y divide-slate-200 bg-surface">
                   {notifications.map((notification) => (
                     <NotificationItem key={notification.id} notification={notification} />
                   ))}
@@ -253,7 +241,7 @@ export function NotificationMenu({ transparent = false }: { transparent?: boolea
             <Link
               href="/configuracoes#notificacoes"
               onClick={() => setOpen(false)}
-              className="flex shrink-0 items-center justify-center gap-2 border-t border-slate-200 bg-white px-4 py-3 text-xs font-semibold text-header-strong transition hover:bg-slate-50"
+              className="flex min-h-11 shrink-0 items-center justify-center gap-2 border-t border-slate-200 bg-surface px-4 py-3 text-xs font-semibold text-primary-700 transition hover:bg-slate-50"
             >
               <Settings2 className="size-4" aria-hidden />
               Preferências de notificações

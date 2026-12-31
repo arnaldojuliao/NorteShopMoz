@@ -2,6 +2,9 @@ package mz.norteshopmoz.api.web.dto;
 
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.Email;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.NotBlank;
@@ -48,6 +51,8 @@ public record OrderRequest(
             @Size(max = 200, message = "Nome demasiado longo") String name,
             @Size(max = 500, message = "URL de imagem demasiado longo") String image,
             @DecimalMin(value = "0", message = "Preço inválido") BigDecimal price,
+            @Min(value = 1, message = "Quantidade mínima é 1")
+            @Max(value = 99, message = "Quantidade máxima é 99")
             int qty,
             @Size(max = 60, message = "Variante demasiado longa") String variant) {}
 
@@ -56,6 +61,7 @@ public record OrderRequest(
             @Size(max = 120, message = "Nome completo demasiado longo") String fullName,
             @NotBlank(message = "Telefone é obrigatório")
             @Size(max = 40, message = "Telefone demasiado longo") String phone,
+            @Email(message = "Email inválido")
             @Size(max = 150, message = "Email demasiado longo") String email,
             @Size(max = 300, message = "Morada demasiado longa") String address,
             @Size(max = 80, message = "Cidade demasiado longa") String city,

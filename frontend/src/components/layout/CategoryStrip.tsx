@@ -91,10 +91,10 @@ export function CategoryStrip({ hiddenOn }: { hiddenOn?: string[] }) {
               <Link
                 href="/categorias"
                 className={cn(
-                  "flex items-center whitespace-nowrap rounded-lg px-2.5 py-1.5 text-[13px] font-semibold transition sm:px-3 sm:text-sm",
+                  "flex min-h-11 items-center whitespace-nowrap rounded-lg px-2.5 text-[13px] font-semibold transition sm:px-3 sm:text-sm",
                   pathname === "/categorias"
                     ? "bg-white/20 text-white"
-                    : "text-white/95 hover:bg-white/15 hover:text-white",
+                    : "text-white hover:bg-white/15",
                 )}
               >
                 Categorias
@@ -113,7 +113,7 @@ export function CategoryStrip({ hiddenOn }: { hiddenOn?: string[] }) {
                     }}
                     onFocus={() => setOpenSlug(hasChildren ? cat.slug : null)}
                     aria-expanded={hasChildren ? openSlug === cat.slug : undefined}
-                    className="flex items-center gap-1 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-[13px] font-medium text-white/90 transition hover:bg-white/15 hover:text-white sm:px-3 sm:text-sm"
+                    className="flex min-h-11 items-center gap-1 whitespace-nowrap rounded-lg px-2.5 text-[13px] font-medium text-white transition hover:bg-white/15 sm:px-3 sm:text-sm"
                   >
                     {cat.name}
                     {hasChildren && (

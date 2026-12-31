@@ -10,7 +10,7 @@ import {
   type ReactNode,
 } from "react";
 import Link from "next/link";
-import { ArrowRight, TrendingUp } from "lucide-react";
+import { ArrowRight, Pause, Play, TrendingUp } from "lucide-react";
 import { ProductImage } from "@/components/product/ProductImage";
 import { useCurrency } from "@/context/CurrencyContext";
 import { discountPct } from "@/lib/format";
@@ -186,6 +186,8 @@ export function MobileFeaturedCarousel({ products }: { products: Product[] }) {
   const smoothTimerRef = useRef<number | undefined>(undefined);
   const [index, setIndex] = useState(0);
   const [paused, setPaused] = useState(false);
+  /** Pausa explícita do utilizador (WCAG 2.2.2), separada do toque. */
+  const [userPaused, setUserPaused] = useState(false);
 
   const items: SlideItem[] =
     count < 2 || !mounted
@@ -324,7 +326,7 @@ export function MobileFeaturedCarousel({ products }: { products: Product[] }) {
   );
 
   useEffect(() => {
-    if (count < 2 || paused || !mounted) return;
+    if (count < 2 || paused || userPaused || !mounted) return;
     if (
       typeof window.matchMedia === "function" &&
       window.matchMedia("(prefers-reduced-motion: reduce)").matches
@@ -341,7 +343,7 @@ export function MobileFeaturedCarousel({ products }: { products: Product[] }) {
       scrollToVirtual(next, "smooth");
     }, AUTO_SLIDE_MS);
     return () => window.clearInterval(id);
-  }, [count, mounted, paused, scrollToVirtual]);
+  }, [count, mounted, paused, userPaused, scrollToVirtual]);
 
   const handleScroll = () => {
     if (programmaticRef.current) return;
@@ -457,7 +459,7 @@ export function MobileFeaturedCarousel({ products }: { products: Product[] }) {
                     {copy.subtitle}
                   </p>
                   {item.clone ? (
-                    <span className="mt-0.5 inline-flex w-fit items-center gap-1 rounded-full bg-white px-3 py-1.5 text-xs font-extrabold text-slate-900 shadow-sm">
+                    <span className="mt-0.5 inline-flex min-h-11 w-fit items-center gap-1 rounded-full bg-white px-4 text-xs font-extrabold text-navy-950 shadow-sm">
                       {copy.trendIcon ? (
                         <TrendingUp className="size-3.5" aria-hidden />
                       ) : null}
@@ -467,7 +469,7 @@ export function MobileFeaturedCarousel({ products }: { products: Product[] }) {
                   ) : (
                     <Link
                       href="/explore"
-                      className="mt-0.5 inline-flex w-fit items-center gap-1 rounded-full bg-white px-3 py-1.5 text-xs font-extrabold text-slate-900 shadow-sm transition active:scale-95"
+                      className="mt-0.5 inline-flex min-h-11 w-fit items-center gap-1 rounded-full bg-white px-4 text-xs font-extrabold text-navy-950 shadow-sm transition active:scale-95"
                     >
                       {copy.trendIcon ? (
                         <TrendingUp className="size-3.5" aria-hidden />
@@ -494,7 +496,7 @@ export function MobileFeaturedCarousel({ products }: { products: Product[] }) {
                           label=""
                           imgClassName="object-cover"
                         />
-                        <span className="absolute inset-x-1 bottom-1 truncate rounded-md bg-white/95 px-1 py-1 text-center text-[11px] font-extrabold leading-none text-slate-900 shadow-sm tabular-nums">
+                        <span className="absolute inset-x-1 bottom-1 truncate rounded-md bg-white/95 px-1 py-1 text-center text-xs font-extrabold leading-none text-navy-950 shadow-sm tabular-nums">
                           {format(product.price)}
                         </span>
                       </>
@@ -539,7 +541,7 @@ export function MobileFeaturedCarousel({ products }: { products: Product[] }) {
                 onClick={() => scrollToVirtual(i + 1)}
                 aria-label={`Ir para destaque ${i + 1}`}
                 aria-current={i === index ? "true" : undefined}
-                className="pointer-events-auto flex h-11 w-4 items-center justify-center"
+                className="pointer-events-auto flex h-11 w-11 items-center justify-center"
               >
                 <span
                   className={cn(
@@ -549,6 +551,19 @@ export function MobileFeaturedCarousel({ products }: { products: Product[] }) {
                 />
               </button>
             ))}
+            <button
+              type="button"
+              onClick={() => setUserPaused((value) => !value)}
+              aria-label={userPaused ? "Retomar destaques" : "Pausar destaques"}
+              aria-pressed={userPaused}
+              className="pointer-events-auto absolute right-2 flex size-11 items-center justify-center rounded-full bg-black/40 text-white backdrop-blur transition hover:bg-black/55 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+            >
+              {userPaused ? (
+                <Play className="size-4" aria-hidden />
+              ) : (
+                <Pause className="size-4" aria-hidden />
+              )}
+            </button>
           </div>
         </div>
       )}

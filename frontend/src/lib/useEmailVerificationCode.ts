@@ -40,10 +40,17 @@ export function useEmailVerificationCode(options?: {
   email?: string;
   /** Notificar por toast no sucesso (desligar quando o ecrã já mostra o estado). */
   notifyOnSuccess?: boolean;
+  /**
+   * Só corre o countdown quando o ecrã/modal do código está realmente ativo.
+   * Evita re-renders por segundo em páginas grandes (ex.: Configurações) com
+   * o modal fechado e no LoginModal no separador de login.
+   */
+  active?: boolean;
 }) {
   const { user, refresh, resendVerification } = useAuth();
   const { notify } = useToast();
   const notifyOnSuccess = options?.notifyOnSuccess ?? true;
+  const active = options?.active ?? true;
   const email = (options?.email ?? user?.email ?? "").trim();
   const [code, setCodeState] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -73,10 +80,10 @@ export function useEmailVerificationCode(options?: {
   }, []);
 
   useEffect(() => {
-    if (secondsLeft <= 0) return;
+    if (!active || secondsLeft <= 0) return;
     const timer = setTimeout(() => setSecondsLeft((s) => s - 1), 1000);
     return () => clearTimeout(timer);
-  }, [secondsLeft]);
+  }, [active, secondsLeft]);
 
   useEffect(() => {
     if (resendCooldown <= 0) return;

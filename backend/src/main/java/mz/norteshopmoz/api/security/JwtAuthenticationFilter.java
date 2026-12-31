@@ -130,8 +130,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             boolean sessionExpired = !sessionIdleService.isActiveAndTouch(
                     claims.get("sid", String.class));
             if (!revoked && !sessionExpired) {
-                authenticateLegacy(request, claims);
-                return true;
+                return authenticateLegacy(request, claims);
             }
         } catch (JwtException | IllegalArgumentException ignored) {
             // token inválido/expirado (ou token Supabase, assinatura diferente)
@@ -161,6 +160,18 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             writeBannedResponse(response);
             return SupabaseOutcome.REJECTED;
         }
+        // Sessões Supabase também estão sujeitas a revogação local (logout,
+        // reset de password, ban) e ao idle timeout do servidor.
+        long issuedAtMillis = identity.issuedAt() == null
+                ? System.currentTimeMillis() : identity.issuedAt().toEpochMilli();
+        if (sessionRevocationService.isRevoked(local.id(), issuedAtMillis)) {
+            return SupabaseOutcome.NOT_AUTHENTICATED;
+        }
+        String sessionKey = identity.sessionId() == null || identity.sessionId().isBlank()
+                ? "sub:" + identity.sub() : identity.sessionId();
+        if (!sessionIdleService.isActiveAndTouchOrStart(sessionKey, issuedAtMillis)) {
+            return SupabaseOutcome.NOT_AUTHENTICATED;
+        }
         String role = local.role() == null || local.role().isBlank() ? "CUSTOMER" : local.role();
         UserPrincipal principal = new UserPrincipal(local.id(), local.email(), local.fullName(), role,
                 identity.sessionId());
@@ -189,11 +200,14 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         response.getWriter().write("{\"error\":\"Esta conta está bloqueada. Contacte o suporte.\"}");
     }
 
-    private void authenticateLegacy(HttpServletRequest request, Claims claims) {
+    private boolean authenticateLegacy(HttpServletRequest request, Claims claims) {
         String email = claims.getSubject();
         String uid = claims.get("uid", String.class);
         String name = claims.get("name", String.class);
         String role = claims.get("role", String.class);
+        if (uid == null || uid.isBlank()) {
+            return false;
+        }
         if (role == null || role.isBlank()) {
             role = "CUSTOMER";
         }
@@ -201,20 +215,21 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         // RoleCache): promoções/rebaixamentos aplicam-se sem esperar um novo
         // login, SEM uma query de DB por pedido — antes, cada request
         // autenticado ia à base de dados só para ler o role.
-        if (uid != null) {
-            String cached = roleCache.get(uid);
-            if (cached == null) {
-                var current = userRepository.findById(uid).orElse(null);
-                cached = current != null && current.getRole() != null && !current.getRole().isBlank()
-                        ? current.getRole()
-                        // Utilizador inexistente (ex.: apagado): fallback ao claim —
-                        // a expulsão real continua a cargo da revogação de sessão.
-                        : role;
-                roleCache.put(uid, cached);
+        String cached = roleCache.get(uid);
+        if (cached == null) {
+            var current = userRepository.findById(uid).orElse(null);
+            if (current == null) {
+                // Utilizador apagado/inexistente: não confiar no claim antigo
+                // (um token ADMIN órfão não pode continuar autenticado).
+                roleCache.invalidate(uid);
+                return false;
             }
-            if (!cached.isBlank()) {
-                role = cached;
-            }
+            cached = current.getRole() != null && !current.getRole().isBlank()
+                    ? current.getRole() : "CUSTOMER";
+            roleCache.put(uid, cached);
+        }
+        if (!cached.isBlank()) {
+            role = cached;
         }
         UserPrincipal principal = new UserPrincipal(uid, email, name, role,
                 claims.get("sid", String.class));
@@ -222,5 +237,6 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                 principal, null, List.of(new SimpleGrantedAuthority("ROLE_" + role)));
         authentication.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
         SecurityContextHolder.getContext().setAuthentication(authentication);
+        return true;
     }
 }

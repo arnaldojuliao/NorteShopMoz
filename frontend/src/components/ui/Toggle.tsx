@@ -30,7 +30,7 @@ export function Toggle({
         <span
           aria-hidden
           className={cn(
-            "block h-6 w-11 rounded-full transition-colors duration-200",
+            "block h-6 w-11 rounded-full transition-colors duration-200 peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-primary-600",
             checked ? "bg-brand" : "bg-slate-300",
           )}
         />

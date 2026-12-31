@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { Truck } from "lucide-react";
 import { repo } from "@/lib/repo";
 import { FlashDeals } from "@/components/home/FlashDeals";
 import { CategoryTiles } from "@/components/home/CategoryTiles";
@@ -54,6 +55,14 @@ export default async function HomePage() {
       </div>
       <MobileFeaturedCarousel products={featuredSlides} />
 
+      {/* Faixa de confiança mobile: o banner animado grande fica só no desktop. */}
+      <div className="container-nsm mt-3 md:hidden">
+        <p className="flex items-center justify-center gap-2 rounded-xl border border-primary-100 bg-primary-50 px-3 py-2 text-center text-xs font-semibold text-primary-800">
+          <Truck className="size-4 shrink-0" aria-hidden />
+          Entrega em todo Moçambique · Envio grátis acima de 5.000 MT
+        </p>
+      </div>
+
       {/* Vitrine de marketplace: ofertas e depois o catálogo. Secções compactas
           (`space-y`) para haver mais produtos visíveis sem perder legibilidade. */}
       <div className="mt-4 space-y-6 pb-2 sm:mt-7 sm:space-y-10">
@@ -67,7 +76,7 @@ export default async function HomePage() {
 
         {/* Do nosso catálogo */}
         <Reveal className="container-nsm">
-          <ProductGrid products={catalog} />
+          <ProductGrid products={catalog} heading="Catálogo" />
         </Reveal>
       </div>
     </>

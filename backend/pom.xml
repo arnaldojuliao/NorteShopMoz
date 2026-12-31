@@ -127,7 +127,6 @@
 		</dependency>
 
 		<!-- JWT (autenticação) -->
-		<!-- JWT (autenticação) -->
 		<dependency>
 			<groupId>io.jsonwebtoken</groupId>
 			<artifactId>jjwt-api</artifactId>
@@ -239,12 +238,6 @@
 			<scope>test</scope>
 		</dependency>
 		<dependency>
-			<groupId>org.testcontainers</groupId>
-			<artifactId>junit-jupiter</artifactId>
-			<version>${testcontainers.version}</version>
-			<scope>test</scope>
-		</dependency>
-		<dependency>
 			<groupId>org.springframework.boot</groupId>
 			<artifactId>spring-boot-testcontainers</artifactId>
 			<scope>test</scope>
@@ -330,7 +323,7 @@
 					<failOnCVSS>7</failOnCVSS>
 					<format>HTML</format>
 					<outputDirectory>${project.build.directory}/dependency-check-report</outputDirectory>
-					<suppressionFile>${project.basedir}/.github/dependency-check-suppressions.xml</suppressionFile>
+					<suppressionFile>${project.basedir}/../.github/dependency-check-suppressions.xml</suppressionFile>
 				</configuration>
 				<executions>
 					<execution>

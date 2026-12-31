@@ -37,6 +37,15 @@ describe("isProviderPaymentLink", () => {
     expect(isProviderPaymentLink("/carrinho")).toBe(false);
   });
 
+  it("recusa domínios externos fora da allowlist do provedor", () => {
+    vi.stubGlobal("window", { location: { host: "loja.mz", origin: "https://loja.mz" } });
+
+    expect(isProviderPaymentLink("https://evil.example/checkout/abc")).toBe(false);
+    expect(isProviderPaymentLink("https://debitopay.com.evil.example/checkout/abc")).toBe(false);
+    expect(isProviderPaymentLink("https://api.debitopay.com/functions/v1/pay/abc")).toBe(true);
+    expect(isProviderPaymentLink("http://debitopay.com/checkout/abc")).toBe(false);
+  });
+
   it("recusa vazio, lixo e protocolos que não são http(s)", () => {
     vi.stubGlobal("window", { location: { host: "loja.mz", origin: "https://loja.mz" } });
 

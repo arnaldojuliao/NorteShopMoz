@@ -118,6 +118,15 @@ public class CloudinaryService {
     private String uploadBytes(byte[] fileBytes, String contentType, String filename,
             String folder, String transformations) {
         try {
+            // Defesa em profundidade: valida assinatura mágica e reencoda quando
+            // possível, ignorando o Content-Type declarado pelo cliente.
+            ImageValidation.ValidatedImage image = ImageValidation.validate(fileBytes, ImageValidation.ALLOWED_MIME);
+            String detectedMime = image.mime();
+            String safeFilename = sanitizeFilename(filename);
+            if (safeFilename == null || safeFilename.isBlank() || !safeFilename.contains(".")) {
+                safeFilename = "imagem" + ImageValidation.extensionFor(detectedMime);
+            }
+            fileBytes = image.bytes();
             String timestamp = String.valueOf(System.currentTimeMillis() / 1000);
             // Assinatura: parâmetros ordenados por nome (sem file/api_key/cloud_name/signature)
             // concatenados + api_secret, com hash SHA-1.
@@ -125,7 +134,7 @@ public class CloudinaryService {
             String signature = sha1(params + apiSecret);
 
             String boundary = "----NSM" + UUID.randomUUID();
-            byte[] body = multipartBody(boundary, fileBytes, contentType, filename, folder, timestamp, signature);
+            byte[] body = multipartBody(boundary, fileBytes, detectedMime, safeFilename, folder, timestamp, signature);
 
             HttpRequest request = HttpRequest.newBuilder()
                     .uri(URI.create(API_BASE + cloudName + "/image/upload"))
@@ -142,6 +151,12 @@ public class CloudinaryService {
             String url = objectMapper.readTree(response.body()).path("secure_url").asText(null);
             if (url == null || url.isBlank()) {
                 throw ApiException.badRequest("A Cloudinary não devolveu uma URL válida");
+            }
+            URI parsed = URI.create(url);
+            if (!"https".equalsIgnoreCase(parsed.getScheme())
+                    || parsed.getHost() == null
+                    || !parsed.getHost().toLowerCase(java.util.Locale.ROOT).endsWith("res.cloudinary.com")) {
+                throw ApiException.badRequest("A Cloudinary devolveu uma URL inválida");
             }
             return withTransformations(url, transformations);
         } catch (IOException e) {
@@ -187,7 +202,7 @@ public class CloudinaryService {
         sb.append("Content-Disposition: form-data; name=\"file\"; filename=\"")
                 .append(sanitizeFilename(filename)).append("\"\r\n");
         sb.append("Content-Type: ")
-                .append(contentType != null ? contentType : "application/octet-stream")
+                .append(safeContentType(contentType))
                 .append("\r\n\r\n");
 
         ByteArrayOutputStream out = new ByteArrayOutputStream();
@@ -206,6 +221,17 @@ public class CloudinaryService {
     private static String sanitizeFilename(String name) {
         String base = name == null ? "imagem.jpg" : name.replaceAll("[^\\w.\\-]", "_");
         return base.isBlank() ? "imagem.jpg" : base;
+    }
+
+    private static String safeContentType(String contentType) {
+        if (contentType == null) {
+            return "application/octet-stream";
+        }
+        String normalized = contentType.trim().toLowerCase(java.util.Locale.ROOT);
+        if (!ImageValidation.ALLOWED_MIME.contains(normalized)) {
+            throw ApiException.badRequest("Tipo de imagem inválido");
+        }
+        return normalized;
     }
 
     private static String sha1(String input) {

@@ -104,7 +104,11 @@ public class JwtCookieService {
         if (headerToken == null || headerToken.isBlank()) {
             return false;
         }
-        return getCsrfToken(request).map(headerToken::equals).orElse(false);
+        return getCsrfToken(request)
+                .map(cookieToken -> !cookieToken.isBlank() && java.security.MessageDigest.isEqual(
+                        cookieToken.getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                        headerToken.getBytes(java.nio.charset.StandardCharsets.UTF_8)))
+                .orElse(false);
     }
 
     private Cookie createCookie(String name, String value, int maxAge, String path) {

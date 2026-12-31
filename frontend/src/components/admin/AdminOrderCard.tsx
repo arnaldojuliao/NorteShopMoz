@@ -150,7 +150,7 @@ export function AdminOrderCard({
             onChange={(e) => setTrackingDraft(e.target.value)}
             placeholder={o.trackingCode || "nº da transportadora"}
             maxLength={80}
-            className="w-48 rounded-lg border border-slate-200 bg-surface px-2.5 py-1.5 text-sm text-slate-900 shadow-sm focus:border-primary-400 focus:outline-none"
+            className="w-48 rounded-lg border border-border-control bg-surface px-2.5 py-1.5 text-sm text-slate-900 shadow-sm focus:border-primary-600 focus:ring-4 focus:ring-primary-500/20 focus:outline-none"
           />
           {trackingChanged && (
             <Button

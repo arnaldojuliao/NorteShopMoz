@@ -59,37 +59,52 @@ function apiOrigins(): string[] {
   return [...origins];
 }
 
+type ProxyEnv = Record<string, string | undefined>;
+
+/**
+ * Constrói os headers encaminhados para a API a partir dos headers recebidos.
+ *
+ * Os headers de confiança do proxy são SEMPRE descartados do que veio do
+ * cliente e só os valores fidedignos (segredo do proxy e, quando configurado,
+ * CF-Connecting-IP) são acrescentados. Sem isto, um cliente podia enviar
+ * X-Real-IP/X-Forwarded-For com um token de proxy válido e forjar o IP usado
+ * pelo backend para rate limit/lockout/auditoria.
+ */
+export function buildApiProxyHeaders(
+  incoming: Headers,
+  env: ProxyEnv = process.env,
+): Headers {
+  const headers = new Headers(incoming);
+  // O browser envia `Origin` no POST/PUT/PATCH mesmo em pedidos same-origin;
+  // o pedido reescrito é server-to-server e não deve chegar com Origin ao
+  // Spring (CORS recusaria domínios alternativos da loja).
+  headers.delete("origin");
+  headers.delete("x-proxy-token");
+  headers.delete("x-real-ip");
+  headers.delete("x-forwarded-for");
+  headers.delete("cf-connecting-ip");
+  const secret = env.API_PROXY_SECRET?.trim();
+  if (secret) headers.set("x-proxy-token", secret);
+  // Na Cloudflare o IP real do visitante chega em CF-Connecting-IP, que o
+  // browser não consegue forjar. Só se confia neste header no runtime
+  // Cloudflare (TRUST_CF_CONNECTING_IP=true, definido no wrangler.jsonc).
+  if (env.TRUST_CF_CONNECTING_IP === "true") {
+    const cfIp = incoming.get("cf-connecting-ip")?.trim();
+    if (cfIp) {
+      headers.set("x-real-ip", cfIp);
+      headers.set("x-forwarded-for", cfIp);
+    }
+  }
+  return headers;
+}
+
 export function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
   // Rewrites same-origin para a API: autentica o proxy com um segredo
-  // partilhado. Sem ele, a API ignora o X-Real-IP (que um cliente direto podia
-  // forjar) e o rate limit passa a usar o IP do proxy. O header é sobrescrito
-  // aqui, por isso um valor enviado pelo browser nunca chega à API.
+  // partilhado e reaplica apenas headers de confiança fidedignos.
   if (pathname.startsWith("/api") || pathname.startsWith("/uploads")) {
-    const headers = new Headers(request.headers);
-    // O browser envia `Origin` no POST/PUT/PATCH mesmo em pedidos same-origin.
-    // O backend valida CORS contra CORS_ALLOWED_ORIGINS (domínio principal) e
-    // recusava com 403 "Invalid CORS request" quando a loja era servida no
-    // domínio *.workers.dev. Aqui o pedido é do próprio Worker (server-to-server,
-    // já autenticado pelo browser na mesma origem), por isso o Origin do browser
-    // não deve chegar ao backend — sem Origin o Spring não aplica CORS.
-    headers.delete("origin");
-    const secret = process.env.API_PROXY_SECRET;
-    if (secret) headers.set("x-proxy-token", secret);
-    // Na Cloudflare o IP real do visitante chega em CF-Connecting-IP (o browser
-    // não o consegue forjar). Encaminha-se como X-Real-IP/X-Forwarded-For para
-    // o backend aplicar rate limit/lockout por cliente também atrás do Worker.
-    // Só se confia neste header no runtime Cloudflare (TRUST_CF_CONNECTING_IP,
-    // definido no wrangler.jsonc): no VPS/nginx público um cliente podia enviar
-    // CF-Connecting-IP forjado e, com o token do proxy, escolher o próprio IP.
-    if (process.env.TRUST_CF_CONNECTING_IP === "true") {
-      const cfIp = request.headers.get("cf-connecting-ip")?.trim();
-      if (cfIp) {
-        headers.set("x-real-ip", cfIp);
-        headers.set("x-forwarded-for", cfIp);
-      }
-    }
+    const headers = buildApiProxyHeaders(request.headers);
     // Rewrite em runtime para o backend: mesmo que o build não tenha gerado os
     // rewrites de next.config (ex.: Workers Builds sem API_PROXY_TARGET), /api e
     // /uploads continuam a funcionar em same-origin. Usa a var de runtime do

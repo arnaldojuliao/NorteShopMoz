@@ -2,9 +2,6 @@ package mz.norteshopmoz.api.security;
 
 import java.time.Instant;
 import java.util.Map;
-import java.util.Optional;
-import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
 import mz.norteshopmoz.api.domain.UserAccount;
 import mz.norteshopmoz.api.repository.UserRepository;
 import org.slf4j.Logger;
@@ -15,20 +12,15 @@ import org.springframework.stereotype.Service;
 /**
  * Resolve um {@code sub} do Supabase para a linha local {@code public.users}.
  *
- * <p>Ordem de resolução:</p>
- * <ol>
- *   <li>procura por {@code id} = {@code sub} (contas criadas/provisionadas a partir
- *       do Supabase; o trigger de sincronização em V15 usa o mesmo UUID);</li>
- *   <li>fallback por email (contas legadas que já existiam só na tabela local,
- *       ex.: admin semeado pelo DataSeeder — mantêm o id local e todas as FKs);</li>
- *   <li>se não existir, provisiona uma conta CUSTOMER com {@code id = sub} e
- *       {@code password_hash = NULL} (fallback caso o trigger não exista).</li>
- * </ol>
- *
- * <p>O estado local é lido com uma cache TTL curta (30 s) para evitar uma query
- * por pedido; o painel admin invalida-a ao mudar role/bloquear, pelo que uma
- * promoção ou ban aplica-se logo no pedido seguinte. A line local é a fonte de
- * verdade para role e {@code banned}.</p>
+ * <p>Regras de segurança:</p>
+ * <ul>
+ *   <li>a resolução é feita <strong>apenas por {@code id = sub}</strong>; nunca
+ *       se liga uma identidade externa a uma conta local existente por email
+ *       (isso permitiria takeover de contas locais, incluindo ADMIN);</li>
+ *   <li>só se autentica/provisiona com email confirmado pelo emissor;</li>
+ *   <li>se existir uma conta local com o mesmo email mas outro id, a autenticação
+ *       é recusada (não se faz fusão silenciosa de identidades).</li>
+ * </ul>
  */
 @Service
 public class SupabaseUserService {
@@ -43,7 +35,7 @@ public class SupabaseUserService {
     private record CacheEntry(LocalUser user, long expiresAt) {}
 
     private final UserRepository userRepository;
-    private final Map<String, CacheEntry> cache = new ConcurrentHashMap<>();
+    private final Map<String, CacheEntry> cache = new java.util.concurrent.ConcurrentHashMap<>();
 
     public SupabaseUserService(UserRepository userRepository) {
         this.userRepository = userRepository;
@@ -52,22 +44,37 @@ public class SupabaseUserService {
     /**
      * Resolve (ou provisiona) o utilizador local para a identidade Supabase.
      * Nunca devolve {@code null}; o chamador verifica {@link LocalUser#banned()}.
+     *
+     * @throws IllegalStateException se o email não estiver verificado pelo
+     *         emissor, ou se existir colisão de email com outra conta local
      */
     public LocalUser resolveOrProvision(SupabaseIdentity identity) {
         String sub = identity.sub();
         if (sub == null || sub.isBlank()) {
             throw new IllegalArgumentException("Token Supabase sem claim sub");
         }
+        if (!identity.emailVerified()) {
+            throw new IllegalStateException("Email Supabase não confirmado — autenticação recusada");
+        }
         LocalUser cached = cached(sub);
         if (cached != null) {
             return cached;
         }
-        Optional<UserAccount> existing = userRepository.findById(sub);
-        if (existing.isEmpty() && identity.email() != null && !identity.email().isBlank()) {
-            existing = userRepository.findByEmailIgnoreCase(identity.email().trim());
+        var existing = userRepository.findById(sub);
+        if (existing.isEmpty()) {
+            String email = identity.email() == null ? null : identity.email().trim().toLowerCase();
+            if (email == null || email.isBlank()) {
+                throw new IllegalStateException("Token Supabase sem email para provisionamento");
+            }
+            // Nunca associar a uma conta local existente por email: se o email já
+            // pertence a outro id, recusar (evita takeover de contas legadas/ADMIN).
+            if (userRepository.findByEmailIgnoreCase(email).isPresent()) {
+                throw new IllegalStateException(
+                        "Email Supabase já pertence a outra conta local — ligação automática recusada");
+            }
+            existing = java.util.Optional.of(provision(identity));
         }
-        UserAccount user = existing.orElseGet(() -> provision(identity));
-        LocalUser resolved = toLocal(user);
+        LocalUser resolved = toLocal(existing.get());
         cacheUser(sub, resolved);
         return resolved;
     }
@@ -120,7 +127,7 @@ public class SupabaseUserService {
                 .fullName(fullName)
                 .phone(truncate(identity.phone(), 30))
                 .avatar(identity.avatar())
-                .emailVerified(identity.emailVerified())
+                .emailVerified(true)
                 .createdAt(Instant.now())
                 .role("CUSTOMER")
                 .authProvider(normalizeProvider(identity.provider()))
@@ -128,11 +135,12 @@ public class SupabaseUserService {
         try {
             return userRepository.save(user);
         } catch (DataIntegrityViolationException ex) {
-            // Corrida: trigger/outro pedido criou a linha entretanto. Relê.
-            log.debug("Provisionamento local concorrente para {}: {}", sub, ex.getMessage());
-            return userRepository.findById(sub)
-                    .or(() -> userRepository.findByEmailIgnoreCase(email))
-                    .orElseThrow(() -> ex);
+            // Corrida: outro pedido criou a linha do MESMO sub entretanto. Relê
+            // apenas por id; nunca cai para busca por email.
+            return userRepository.findById(sub).orElseThrow(() -> {
+                log.warn("Provisionamento local recusado para sub {}: {}", sub, ex.getMessage());
+                return ex;
+            });
         }
     }
 
@@ -171,6 +179,6 @@ public class SupabaseUserService {
 
     /** Utilidade para testes/provisionamento manual: UUID alinhado com auth.users. */
     public static String newSupabaseId() {
-        return UUID.randomUUID().toString();
+        return java.util.UUID.randomUUID().toString();
     }
 }

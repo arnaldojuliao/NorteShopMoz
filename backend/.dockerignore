@@ -1,0 +1,21 @@
+# Segredos e ficheiros locais (nunca enviar para o contexto de build)
+.env
+.env.*
+*.pem
+*.key
+.git
+.gitignore
+.vscode
+.idea
+uploads
+logs
+*.log
+
+# Artefactos de build: manter apenas o JAR usado pelos Dockerfile.local/prebuilt;
+# o Dockerfile de produção faz o seu próprio build multi-stage.
+target/*
+!target/norteshopmoz-api-*.jar
+
+# Documentação e scripts auxiliares
+README.md
+scripts

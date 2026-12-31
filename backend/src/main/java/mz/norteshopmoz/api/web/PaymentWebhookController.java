@@ -46,11 +46,10 @@ public class PaymentWebhookController {
     public ResponseEntity<?> webhook(
             @RequestBody(required = false) String rawBody,
             @RequestHeader(value = "X-DebitoPay-Signature", required = false) String signature,
-            @RequestHeader(value = "X-DebitoPay-Timestamp", required = false) String timestamp,
-            @RequestHeader(value = "X-Signature", required = false) String legacySignature) {
-        String effectiveSignature = signature != null ? signature : legacySignature;
-        String orderId = webhookService.handle(rawBody, effectiveSignature,
-                signature != null ? timestamp : null);
+            @RequestHeader(value = "X-DebitoPay-Timestamp", required = false) String timestamp) {
+        // A assinatura legada X-Signature (sem timestamp) foi removida: era
+        // replayable indefinidamente e permitia saltar a validação de frescura.
+        String orderId = webhookService.handle(rawBody, signature, timestamp);
         return ResponseEntity.ok(ApiResponse.data(Map.of("orderId", orderId)));
     }
 }

@@ -29,6 +29,10 @@ interface SalesStatsPanelProps {
   period?: { from: string; to: string };
   onPeriodChange?: (period: { from: string; to: string }) => void;
   exportHref?: string;
+  /** Exportação autenticada (fetch com Bearer); preferida ao link simples. */
+  onExport?: () => void;
+  exporting?: boolean;
+  exportError?: string | null;
 }
 
 function Kpi({
@@ -88,7 +92,7 @@ function shortDate(iso: string): string {
   return month && day ? `${day}/${month}` : iso;
 }
 
-export function SalesStatsPanel({ stats, loading, error, onRetry, period, onPeriodChange, exportHref }: SalesStatsPanelProps) {
+export function SalesStatsPanel({ stats, loading, error, onRetry, period, onPeriodChange, exportHref, onExport, exporting = false, exportError }: SalesStatsPanelProps) {
   const { format } = useCurrency();
 
   if (loading && !stats) {
@@ -126,7 +130,7 @@ export function SalesStatsPanel({ stats, loading, error, onRetry, period, onPeri
   return (
     <div className="mt-6 space-y-6">
       {/* Filtro de período + export CSV */}
-      {(onPeriodChange || exportHref) && (
+      {(onPeriodChange || exportHref || onExport) && (
         <section className="flex flex-wrap items-end gap-2 rounded-2xl border border-slate-100 bg-surface p-4">
           {period && onPeriodChange && (
             <>
@@ -137,7 +141,7 @@ export function SalesStatsPanel({ stats, loading, error, onRetry, period, onPeri
                   value={period.from}
                   max={period.to || undefined}
                   onChange={(e) => onPeriodChange({ ...period, from: e.target.value })}
-                  className="mt-1 block rounded-xl border border-slate-200 bg-surface px-3 py-2 text-sm text-slate-900 shadow-sm focus:border-primary-400 focus:outline-none"
+                  className="mt-1 block rounded-xl border border-border-control bg-surface px-3 py-2 text-sm text-slate-900 shadow-sm focus:border-primary-600 focus:ring-4 focus:ring-primary-500/20 focus:outline-none"
                 />
               </label>
               <label className="text-sm">
@@ -147,12 +151,21 @@ export function SalesStatsPanel({ stats, loading, error, onRetry, period, onPeri
                   value={period.to}
                   min={period.from || undefined}
                   onChange={(e) => onPeriodChange({ ...period, to: e.target.value })}
-                  className="mt-1 block rounded-xl border border-slate-200 bg-surface px-3 py-2 text-sm text-slate-900 shadow-sm focus:border-primary-400 focus:outline-none"
+                  className="mt-1 block rounded-xl border border-border-control bg-surface px-3 py-2 text-sm text-slate-900 shadow-sm focus:border-primary-600 focus:ring-4 focus:ring-primary-500/20 focus:outline-none"
                 />
               </label>
             </>
           )}
-          {exportHref && (
+          {onExport ? (
+            <button
+              type="button"
+              onClick={onExport}
+              disabled={exporting}
+              className="ml-auto inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-surface px-3.5 py-2 text-sm font-semibold text-slate-700 transition hover:border-slate-300 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              <Download className="size-3.5" /> {exporting ? "A exportar…" : "Exportar CSV"}
+            </button>
+          ) : exportHref ? (
             <a
               href={exportHref}
               download
@@ -160,6 +173,11 @@ export function SalesStatsPanel({ stats, loading, error, onRetry, period, onPeri
             >
               <Download className="size-3.5" /> Exportar CSV
             </a>
+          ) : null}
+          {exportError && (
+            <p role="alert" className="w-full text-xs font-semibold text-red-600">
+              {exportError}
+            </p>
           )}
         </section>
       )}

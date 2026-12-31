@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   authCallbackUrl,
   mapSupabaseAuthError,
+  resolveInternalRedirect,
   sanitizeNextPath,
   validateStrongPassword,
 } from "@/lib/supabase/auth";
@@ -34,8 +35,27 @@ describe("sanitização do parâmetro next", () => {
     expect(sanitizeNextPath("//malicioso.example")).toBe("/");
     expect(sanitizeNextPath("/\\malicioso.example")).toBe("/");
     expect(sanitizeNextPath("/ok\r\nLocation: https://malicioso.example")).toBe("/");
+    expect(sanitizeNextPath("/\t/evil.example")).toBe("/");
+    expect(sanitizeNextPath("/\t\\evil.example")).toBe("/");
+    expect(sanitizeNextPath("/ok\u0000evil")).toBe("/");
+    expect(sanitizeNextPath("/ok\u007fevil")).toBe("/");
     expect(sanitizeNextPath(null)).toBe("/");
     expect(sanitizeNextPath("", "/entrar")).toBe("/entrar");
+  });
+});
+
+describe("resolução interna do redirect do callback", () => {
+  it("mantém caminhos internos na origem da loja", () => {
+    const target = resolveInternalRedirect("https://loja.mz", "/pedido/NSM-1?email=a%40b.mz");
+    expect(target.origin).toBe("https://loja.mz");
+    expect(target.pathname).toBe("/pedido/NSM-1");
+  });
+
+  it("nunca resolve para domínio externo mesmo com %09/controlos/barras", () => {
+    for (const candidate of ["/\t/evil.example", "/%09/evil.example", "/\t\\evil.example", "//evil.example", "https://evil.example"]) {
+      const target = resolveInternalRedirect("https://loja.mz", candidate);
+      expect(target.origin).toBe("https://loja.mz");
+    }
   });
 });
 

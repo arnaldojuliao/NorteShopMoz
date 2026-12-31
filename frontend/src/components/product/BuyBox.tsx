@@ -171,7 +171,7 @@ export function BuyBox({ product, categoryName, categoryUrl }: BuyBoxProps) {
             <button
               type="button"
               onClick={openReviews}
-              className="rounded-lg text-left transition hover:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-600"
+              className="inline-flex min-h-11 items-center rounded-lg text-left transition hover:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-600"
               aria-label="Ver avaliações do produto"
             >
               {ratingSummary.count > 0 ? (
@@ -268,7 +268,7 @@ export function BuyBox({ product, categoryName, categoryUrl }: BuyBoxProps) {
               tabIndex={-1}
               aria-invalid={error || undefined}
               aria-describedby={error ? errorId : undefined}
-              className="outline-none"
+              className="rounded-lg focus:outline-2 focus:outline-offset-4 focus:outline-primary-600"
             >
               <p className="mb-2 text-sm font-semibold text-slate-700">
                 {group.type}{" "}
@@ -369,7 +369,7 @@ export function BuyBox({ product, categoryName, categoryUrl }: BuyBoxProps) {
                   <ShoppingBag className="hidden size-5 shrink-0 lg:block" aria-hidden />
                   <span className="flex min-w-0 flex-col items-center leading-tight lg:flex-row lg:items-center lg:gap-2">
                     <span className="whitespace-nowrap">Comprar agora</span>
-                    <span className="whitespace-nowrap text-[11px] font-semibold text-white/85 lg:hidden">
+                    <span className="whitespace-nowrap text-xs font-semibold text-white lg:hidden">
                       {format(product.price * qty)}
                     </span>
                   </span>

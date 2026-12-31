@@ -24,6 +24,8 @@ interface CartContextValue {
   removeItem: (productId: string, variant?: string) => void;
   updateQty: (productId: string, qty: number, variant?: string) => void;
   clear: () => void;
+  /** Limpa apenas a cópia local (sem PUT para o servidor). */
+  clearLocalOnly: () => void;
   bump: number; // dispara a animação do carrinho
 }
 
@@ -74,6 +76,9 @@ export function CartProvider({ children }: { children: ReactNode }) {
   // Usa armazenamento encriptado para o carrinho (dados sensíveis: preços, itens)
   const [items, setItems, clearItems, hydrated] = useEncryptedStorageState<CartItem[]>(CART_KEY, []);
   const [bump, setBump] = useState(0);
+  const [bootRetry, setBootRetry] = useState(0);
+  // Evita que uma limpeza explicitamente local dispare PUT vazio ao servidor.
+  const suppressNextSync = useRef(false);
 
   // Itens atuais acessíveis fora do render (efeitos de sincronização).
   const itemsRef = useRef<CartItem[]>(items);
@@ -103,10 +108,17 @@ export function CartProvider({ children }: { children: ReactNode }) {
           (i) => i.productId === product.id && (i.variant ?? "") === (variant ?? ""),
         );
         if (existing) {
+          const maxStock = Math.max(0, product.stock);
+          const nextQty = Math.min(existing.qty + qty, maxStock);
+          if (nextQty <= 0) {
+            return prev.filter((i) => i !== existing);
+          }
           return prev.map((i) =>
-            i === existing ? { ...i, qty: Math.min(i.qty + qty, product.stock) } : i,
+            i === existing ? { ...i, qty: nextQty } : i,
           );
         }
+        // Produto esgotado nunca entra no carrinho com qty 0.
+        if (product.stock <= 0) return prev;
         return [
           ...prev,
           {
@@ -116,10 +128,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
             image: product.images[0],
             price: product.price,
             oldPrice: product.oldPrice,
-            // Item novo também é clampado ao stock (como o ramo de item já
-            // existente) — sem isto o carrinho local podia mostrar mais unidades
-            // do que as disponíveis até sincronizar com o servidor.
-            qty: product.stock > 0 ? Math.min(qty, product.stock) : qty,
+            qty: Math.max(1, Math.min(qty, product.stock)),
             variant,
             freeShipping: product.freeShipping,
             stock: product.stock,
@@ -161,6 +170,16 @@ export function CartProvider({ children }: { children: ReactNode }) {
   );
 
   const clear = useCallback(() => {
+    clearItems();
+    setBump((b) => b + 1);
+  }, [clearItems]);
+
+  const clearLocalOnly = useCallback(() => {
+    if (syncTimer.current) {
+      clearTimeout(syncTimer.current);
+      syncTimer.current = null;
+    }
+    suppressNextSync.current = true;
     clearItems();
     setBump((b) => b + 1);
   }, [clearItems]);
@@ -215,6 +234,10 @@ export function CartProvider({ children }: { children: ReactNode }) {
   // Envia alterações do carrinho ao servidor (debounced), depois do arranque.
   useEffect(() => {
     if (!cartHeaders() || !booted.current || bootedSession.current !== sessionId || !hydrated) return;
+    if (suppressNextSync.current) {
+      suppressNextSync.current = false;
+      return;
+    }
     if (skipSync.current) {
       skipSync.current = false;
       return;
@@ -225,6 +248,14 @@ export function CartProvider({ children }: { children: ReactNode }) {
       if (syncTimer.current) clearTimeout(syncTimer.current);
     };
   }, [items, cartHeaders, syncToServer, sessionId, hydrated]);
+
+  // Retry do boot quando a rede volta (se o GET inicial falhou, o sync fica
+  // bloqueado para nunca sobrescrever o carrinho do servidor com dados locais).
+  useEffect(() => {
+    const onOnline = () => setBootRetry((k) => k + 1);
+    window.addEventListener("online", onOnline);
+    return () => window.removeEventListener("online", onOnline);
+  }, []);
 
   // Login/arranque com sessão ou convidado: busca o carrinho do servidor (fonte
   // da verdade com preços atuais do catálogo). Se o servidor estiver vazio mas
@@ -255,10 +286,13 @@ export function CartProvider({ children }: { children: ReactNode }) {
     // Nova sessão (login/arranque/convidado): recomeça a fase de boot para o
     // carrinho do servidor ser carregado antes de qualquer sync (não misturar).
     booted.current = false;
+    bootedSession.current = null;
     (async () => {
+      let loaded = false;
       try {
         const { data } = await apiGet<{ data: CartItem[] }>("/api/cart", 0, true, headers);
         if (!alive) return;
+        loaded = true;
         if (data && data.length > 0) {
           if (wasGuest && !isGuest && itemsRef.current.length > 0) {
             // Login com carrinho de convidado: funde-o com o da conta em vez
@@ -273,18 +307,24 @@ export function CartProvider({ children }: { children: ReactNode }) {
           syncToServer();
         }
       } catch {
-        // Offline — mantém o carrinho local.
+        // Offline — mantém o carrinho local e NÃO habilita o sync destrutivo.
+        loaded = false;
       } finally {
         if (alive) {
-          booted.current = true;
-          bootedSession.current = sessionId;
+          if (loaded) {
+            booted.current = true;
+            bootedSession.current = sessionId;
+          } else {
+            booted.current = false;
+            bootedSession.current = null;
+          }
         }
       }
     })();
     return () => {
       alive = false;
     };
-  }, [cartHeaders, clearItems, setItems, syncToServer, sessionId]);
+  }, [cartHeaders, clearItems, setItems, syncToServer, sessionId, bootRetry]);
 
   const { count, subtotal } = useMemo(() => {
     return {
@@ -294,8 +334,8 @@ export function CartProvider({ children }: { children: ReactNode }) {
   }, [items]);
 
   const value = useMemo(
-    () => ({ items, count, subtotal, addItem, removeItem, updateQty, clear, bump }),
-    [items, count, subtotal, addItem, removeItem, updateQty, clear, bump],
+    () => ({ items, count, subtotal, addItem, removeItem, updateQty, clear, clearLocalOnly, bump }),
+    [items, count, subtotal, addItem, removeItem, updateQty, clear, clearLocalOnly, bump],
   );
 
   return <CartContext.Provider value={value}>{children}</CartContext.Provider>;

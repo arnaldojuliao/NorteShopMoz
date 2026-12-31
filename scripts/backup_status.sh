@@ -188,18 +188,24 @@ if [[ -d "${BACKUP_DIR}" ]]; then
 fi
 echo ""
 
-# Destino off-site (sem mostrar segredos)
+# Destino off-site (sem mostrar segredos; verifica o objeto remoto quando possível)
 echo "☁️  Cópia off-site:"
 if [[ "${SKIP_OFFSITE_BACKUP:-0}" == "1" ]]; then
     warn "SKIP_OFFSITE_BACKUP=1 — backups só locais (NÃO recomendado)"
 elif [[ -n "${BACKUP_S3_BUCKET:-}" ]]; then
     if command -v aws >/dev/null 2>&1; then
-        echo "  ✅ S3 configurado: s3://${BACKUP_S3_BUCKET}/norteshop/"
+        latest_remote="$(aws s3api list-objects-v2 --bucket "${BACKUP_S3_BUCKET}" --prefix "norteshop/" \
+            --query 'sort_by(Contents,&LastModified)[-1].[LastModified,Key]' --output text 2>/dev/null || true)"
+        if [[ -n "$latest_remote" && "$latest_remote" != "None"* && "$latest_remote" != *$'\t'None* ]]; then
+            echo "  ✅ S3 acessível: s3://${BACKUP_S3_BUCKET}/norteshop/ — último: ${latest_remote}"
+        else
+            echo "  ❌ S3 configurado (${BACKUP_S3_BUCKET}), mas não foi possível listar/confirmar objetos em norteshop/ (credenciais/permissões/rede?)"
+        fi
     else
         echo "  ❌ BACKUP_S3_BUCKET definido, mas o CLI 'aws' não está no PATH"
     fi
 elif [[ -n "${OFFSITE_BACKUP_CMD:-}" ]]; then
-    echo "  ✅ OFFSITE_BACKUP_CMD definido"
+    echo "  ⚠️  OFFSITE_BACKUP_CMD configurado (destino definido pelo comando; confirme o último envio no log/fornecedor)"
 else
     echo "  ❌ Sem destino off-site (BACKUP_S3_BUCKET / OFFSITE_BACKUP_CMD)"
 fi

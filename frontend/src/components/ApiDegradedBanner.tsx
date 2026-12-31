@@ -112,7 +112,7 @@ export function ApiDegradedBanner() {
         type="button"
         onClick={() => setDismissed(true)}
         aria-label="Fechar aviso de ligação instável"
-        className="-m-1.5 flex size-10 shrink-0 items-center justify-center rounded-lg text-amber-700/70 transition hover:bg-amber-200/60 hover:text-amber-900 dark:text-amber-700/70 dark:hover:bg-amber-200/20 dark:hover:text-amber-500"
+        className="-m-1.5 flex size-11 shrink-0 items-center justify-center rounded-lg text-amber-700/70 transition hover:bg-amber-200/60 hover:text-amber-900 dark:text-amber-700/70 dark:hover:bg-amber-200/20 dark:hover:text-amber-500"
       >
         <X className="size-4" aria-hidden />
       </button>

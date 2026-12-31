@@ -1,163 +1,141 @@
-#!/bin/bash
-# NorteShopMoz - Point-in-Time Recovery (PITR) Setup (PostgreSQL LOCAL)
-#
-# NÃO se aplica ao Supabase: em produção a base é gerida (PostgreSQL no
-# Supabase) e o PITR/backups são configurados no painel (Database > Backups).
-# Este script configura WAL archiving no PostgreSQL self-hosted/local
-# (servidor PostgreSQL próprio; os compose do projeto usam Supabase externo).
-
+#!/usr/bin/env bash
 set -euo pipefail
+umask 077
+
+# =============================================================================
+# NorteShopMoz — PITR (Point-in-Time Recovery) — helper SEGURO e NÃO destrutivo
+#
+# Em produção a base é Supabase (gerido): use o painel (Database > Backups/PITR).
+# Este script destina-se apenas a PostgreSQL self-hosted/local e NÃO altera,
+# apaga, para nem arranca o PostgreSQL. Gera apenas a configuração de WAL
+# archiving validada e imprime o procedimento de recuperação.
+#
+# IMPORTANTE: PITR exige um BACKUP FÍSICO BASE (pg_basebackup) + arquivo de WAL.
+# Dumps lógicos (.sql.gz do backup.sh) NÃO servem para PITR.
+#
+# Uso:
+#   ./scripts/pitr_setup.sh --check
+#   ./scripts/pitr_setup.sh --write-config   # gera postgresql.wal_archive.conf
+# =============================================================================
 
 PGDATA="${PGDATA:-/var/lib/postgresql/data}"
 WAL_ARCHIVE_DIR="${WAL_ARCHIVE_DIR:-/backups/wal_archive}"
-PGDATA="${PGDATA:-/var/lib/postgresql/data}"
 
 log() { echo -e "\033[0;32m[$(date '+%Y-%m-%d %H:%M:%S')]\033[0m $1"; }
 warn() { echo -e "\033[1;33m[$(date '+%Y-%m-%d %H:%M:%S')] WARNING:\033[0m $1"; }
 error() { echo -e "\033[0;31m[$(date '+%Y-%m-%d %H:%M:%S')] ERROR:\033[0m $1"; }
 
-mkdir -p "${WAL_ARCHIVE_DIR}"
-chown -R postgres:postgres "${WAL_ARCHIVE_DIR}"
-chmod 700 "${WAL_ARCHIVE_DIR}"
+usage() {
+    cat <<'USAGE'
+Uso:
+  ./scripts/pitr_setup.sh --check
+  ./scripts/pitr_setup.sh --write-config
+  ./scripts/pitr_setup.sh --help
 
-log() { echo -e "\033[0;32m[$(date '+%Y-%m-%d %H:%M:%S')]\033[0m $1"; }
-warn() { echo -e "\033[1;33m[$(date '+%Y-%m-%d %H:%M:%S')] WARNING:\033[0m $1"; }
-error() { echo -e "\033[0;31m[$(date '+%Y-%m-%d %H:%M:%S')] ERROR:\033[0m $1"; }
+--check         valida ferramentas/diretórios e mostra o procedimento seguro
+                (não modifica PGDATA nem reinicia o PostgreSQL).
+--write-config  cria ${WAL_ARCHIVE_DIR}/postgresql.wal_archive.conf (600) com
+                archive_mode/wal_level/archive_command seguros; NÃO edita
+                postgresql.conf nem reinicia o serviço.
 
-log "Configurando WAL Archiving para Point-in-Time Recovery..."
+PITR só é válido com backup físico base (pg_basebackup) + arquivo de WAL.
+Dumps lógicos (backup.sh) não são base backup. O fluxo destrutivo antigo deste
+script foi removido (apagava PGDATA e gerava um restore inválido).
+USAGE
+}
 
-# Gerar configuração do postgresql.conf para WAL archiving
-cat > /tmp/wal_archive.conf <<EOF
-# === WAL Archiving para Point-in-Time Recovery ===
+MODE="${1:---check}"
+case "$MODE" in
+    --help|-h) usage; exit 0 ;;
+    --check|--write-config) ;;
+    --restore)
+        error "Restauro PITR automático/destrutivo removido por segurança."
+        error "Use pg_basebackup + recovery.signal (ficheiro VAZIO) + postgresql.auto.conf num diretório separado; ver --check."
+        exit 2
+        ;;
+    *) error "Opção desconhecida: ${MODE}"; usage >&2; exit 2 ;;
+esac
+
+if [[ "$WAL_ARCHIVE_DIR" == *"'"* || "$WAL_ARCHIVE_DIR" == *$'\n'* ]]; then
+    error "WAL_ARCHIVE_DIR não pode conter apóstrofo ou quebra de linha."
+    exit 1
+fi
+
+log "Verificando ferramentas para PITR (PostgreSQL self-hosted)..."
+missing=0
+for bin in pg_basebackup pg_ctl psql; do
+    if command -v "$bin" >/dev/null 2>&1; then
+        log "  ✔ ${bin}: $(command -v "$bin")"
+    else
+        warn "  ✘ ${bin} não encontrado no PATH"
+        missing=1
+    fi
+done
+if [[ -d "$PGDATA" ]]; then
+    log "  ✔ PGDATA existe: ${PGDATA}"
+else
+    warn "  ! PGDATA não encontrado: ${PGDATA} (esperado se não estiver neste host)"
+fi
+
+cat <<EOF
+
+Configuração recomendada para ${WAL_ARCHIVE_DIR} (rever antes de aplicar):
+  wal_level = replica
+  archive_mode = on
+  archive_command = 'test ! -f "${WAL_ARCHIVE_DIR}/%f" && cp "%p" "${WAL_ARCHIVE_DIR}/%f"'
+  archive_timeout = 300
+  max_wal_size = 2GB
+  min_wal_size = 512MB
+  checkpoint_timeout = 10min
+  checkpoint_completion_target = 0.9
+  log_checkpoints = on
+  log_lock_waits = on
+
+Backup físico base (obrigatório para PITR; dumps .sql.gz NÃO servem):
+  pg_basebackup -h <host> -U <user> -D /backups/base -Fp -Xs -P -R
+
+Restauro PITR (em diretório separado, NUNCA sobre o PGDATA ativo sem paragem
+controlada e confirmação):
+  1. Parar PostgreSQL e preservar o PGDATA atual (não apagar sem backup).
+  2. Copiar o backup físico base para o diretório de restauro.
+  3. Criar recovery.signal VAZIO no diretório de restauro.
+  4. Acrescentar a postgresql.auto.conf:
+       restore_command = 'cp "${WAL_ARCHIVE_DIR}/%f" "%p"'
+       recovery_target_time = '<YYYY-MM-DD HH:MM:SS+00>'
+       recovery_target_action = 'promote'
+  5. Arrancar PostgreSQL com pg_ctl -D <dir> -o "-p <porta_alternativa>" start.
+  6. Confirmar promoção com pg_isready/psql e validar dados antes de trocar de porta.
+
+Em Supabase gerido, ignore este script e use o painel (Database > Backups/PITR).
+EOF
+
+if [[ "$MODE" == "--write-config" ]]; then
+    mkdir -p -m 700 "$WAL_ARCHIVE_DIR"
+    chmod 700 "$WAL_ARCHIVE_DIR" 2>/dev/null || true
+    if [[ "$(id -u)" -eq 0 ]] && id postgres >/dev/null 2>&1; then
+        chown postgres:postgres "$WAL_ARCHIVE_DIR"
+    fi
+    CONFIG_FILE="${WAL_ARCHIVE_DIR}/postgresql.wal_archive.conf"
+    tmp_file="${CONFIG_FILE}.tmp.$$"
+    cat > "$tmp_file" <<EOF
+# Gerado por scripts/pitr_setup.sh --write-config
+# Incluir em postgresql.conf (ou copiar para conf.d) e reiniciar o PostgreSQL.
 wal_level = replica
 archive_mode = on
-archive_command = 'test ! -f ${WAL_ARCHIVE_DIR}/%f && cp %p ${WAL_ARCHIVE_DIR}/%f'
-archive_timeout = 300  # Força switch de WAL a cada 5 min se inativo
-
-# Configurações de Checkpoint para PITR
-checkpoint_timeout = 10min
+archive_command = 'test ! -f "${WAL_ARCHIVE_DIR}/%f" && cp "%p" "${WAL_ARCHIVE_DIR}/%f"'
+archive_timeout = 300
 max_wal_size = 2GB
 min_wal_size = 512MB
+checkpoint_timeout = 10min
 checkpoint_completion_target = 0.9
-
-# Hot Standby (para read replicas)
-hot_standby = on
-max_standby_streaming_delay = 30s
-wal_receiver_status_interval = 10s
-hot_standby_feedback = on
-
-# Logging para auditoria
-log_destination = 'stderr'
-logging_collector = on
-log_directory = 'log'
-log_filename = 'postgresql-%Y-%m-%d_%H%M%S.log'
-log_rotation_age = 1d
-log_rotation_size = 100MB
-log_min_duration_statement = 1000  # log queries > 1s
 log_checkpoints = on
-log_connections = on
-log_disconnections = on
 log_lock_waits = on
-log_temp_files = 0
-log_autovacuum_min_duration = 0
-log_line_prefix = '%t [%p]: [%l-1] user=%u,db=%d,app=%a,client=%h '
-
 EOF
-
-log "Arquivo de configuração WAL gerado em /tmp/wal_archive.conf"
-log "Copie para postgresql.conf e reinicie o PostgreSQL:"
-echo "  cat /tmp/wal_archive.conf >> \${PGDATA}/postgresql.conf"
-echo "  systemctl restart postgresql  # ou docker restart postgres"
-
-# Script de recuperação PITR
-cat > /tmp/restore_pitr.sh <<'EOF'
-#!/bin/bash
-# Restore to Point-in-Time
-# Uso: ./restore_pitr.sh <target_time> <backup_base_dir> <target_dir>
-
-TARGET_TIME="${1:-}"
-BACKUP_BASE="${2:-/backups/norteshop}"
-TARGET_DIR="${3:-/var/lib/postgresql/data_restore}"
-
-if [[ -z "$1" ]]; then
-    echo "Uso: \$0 'YYYY-MM-DD HH:MM:SS' [backup_base_dir] [target_dir]"
-    echo "Exemplo: \$0 '2026-08-25 14:30:00' /backups/norteshop /var/lib/postgresql/data_restore"
-    exit 1
+    chmod 600 "$tmp_file"
+    mv -f "$tmp_file" "$CONFIG_FILE"
+    log "Configuração gerada: ${CONFIG_FILE} (PGDATA não foi modificado)."
+    log "Aplique manualmente (include/postgresql.conf) e reinicie o serviço; teste com pg_switch_wal()."
+    if (( missing )); then
+        warn "Ferramentas em falta; instale postgresql-client antes de usar pg_basebackup."
+    fi
 fi
-
-log() { echo -e "\033[0;32m[\$(date '+%Y-%m-%d %H:%M:%S')]\033[0m \$1"; }
-error() { echo -e "\033[0;31m[\$(date '+%Y-%m-%d %H:%M:%S')] ERROR:\033[0m \$1"; }
-
-TARGET_TIME="\${1:-}"
-BACKUP_BASE="\${2:-/backups/norteshop}"
-TARGET_DIR="\${3:-\/var\/lib\/postgresql\/data_restore}"
-
-if [[ -z "\$1" ]]; then
-    echo "Uso: \$0 'YYYY-MM-DD HH:MM:SS' [backup_base_dir] [target_dir]"
-    echo "Exemplo: \$0 '2026-08-25 14:30:00' /backups/norteshop /var/lib/postgresql/data_restore"
-    exit 1
-fi
-
-log() { echo -e "\033[0;32m[\$(date '+%Y-%m-%d %H:%M:%S')]\033[0m \$1"; }
-error() { echo -e "\033[0;31m[\$(date '+%Y-%m-%d %H:%M:%S')] ERROR:\033[0m \$1"; }
-
-TARGET_TIMESTAMP=\$(date -d "\${TARGET_TIME}" +%s 2>/dev/null) || { error "Formato de data inválido. Use: 'YYYY-MM-DD HH:MM:SS'"; exit 1; }
-
-# Encontrar backup base mais próximo ANTES do target time
-LATEST_BACKUP=\$(find /backups/norteshop -name "norteshop_full_*.sql.gz" -type f -printf '%T@ %p\n' | awk -v target="\$TARGET_TIMESTAMP" '\$1 <= target {print \$2}' | tail -1)
-
-if [[ -z "\${LATEST_BACKUP}" ]]; then
-    error "Nenhum backup encontrado antes de \${TARGET_TIME}"
-    exit 1
-fi
-
-log "Backup base selecionado: \${LATEST_BACKUP}"
-log "Restaurando até: \${TARGET_TIME}"
-
-# Parar PostgreSQL
-systemctl stop postgresql || docker stop postgres
-
-# Limpar diretório de dados
-rm -rf /var/lib/postgresql/data/*
-
-# Restaurar backup base
-log "Restaurando backup base: \${LATEST_BACKUP}"
-gunzip -c "\${LATEST_BACKUP}" | pg_restore -d postgres -C -j 4
-
-# Configurar recovery.signal para PITR
-cat > /var/lib/postgresql/data/recovery.signal <<EOF
-# PITR Recovery
-recovery_target_time = '\${TARGET_TIME}'
-recovery_target_action = 'promote'
-EOF
-
-# Configurar restore_command para WAL archive
-cat > /var/lib/postgresql/data/postgresql.auto.conf <<EOF
-restore_command = 'cp /backups/wal_archive/%f %p'
-recovery_target_time = '\${TARGET_TIME}'
-recovery_target_action = 'promote'
-EOF
-
-# Iniciar PostgreSQL em modo recovery
-systemctl start postgresql
-
-log "Aguardando recuperação até \${TARGET_TIME}..."
-while systemctl is-active --quiet postgresql; do
-    sleep 5
-done
-
-log "Recuperação PITR concluída até \${TARGET_TIME}"
-log "Verificando banco..."
-psql -c "SELECT now(); SELECT count(*) FROM users;"
-
-EOF
-
-chmod +x /tmp/restore_pitr.sh
-
-log "Scripts PITR criados:"
-echo "  /tmp/restore_pitr.sh - Recuperação Point-in-Time"
-echo "  /tmp/wal_archive.conf - Configuração WAL archiving"
-echo ""
-echo "Para usar:"
-echo "  1. Copie /tmp/wal_archive.conf para postgresql.conf e reinicie PostgreSQL"
-echo "  2. Para PITR: ./restore_pitr.sh '2026-08-25 14:30:00'"

@@ -167,7 +167,7 @@ export default function CategoryPageClient({ initialCategory, initialProducts }:
               void load(0, { sort: e.target.value });
             }}
             aria-label="Ordenar produtos"
-            className="h-9 rounded-xl border border-slate-200 bg-surface px-3 text-xs font-medium text-slate-700"
+            className="h-12 rounded-xl border border-border-control bg-surface px-3 text-base font-medium text-slate-800 focus:border-primary-600 focus:outline-none focus:ring-4 focus:ring-primary-500/25 sm:h-11 sm:text-sm"
           >
             <option value="">Relevância</option>
             <option value="price-asc">Preço: menor primeiro</option>
@@ -192,42 +192,44 @@ export default function CategoryPageClient({ initialCategory, initialProducts }:
           onSubmit={applyFilters}
           className="mb-5 grid gap-3 rounded-2xl border border-slate-100 bg-slate-50/70 p-4 sm:grid-cols-2 lg:grid-cols-5"
         >
-          <label className="text-xs font-semibold text-slate-600">
+          <label className="text-[13px] font-semibold text-slate-700">
             Pesquisar
             <input
               value={q}
               onChange={(e) => setQ(e.target.value)}
               placeholder="Nome do produto…"
-              className="mt-1 h-9 w-full rounded-xl border border-slate-200 bg-surface px-3 text-sm font-normal text-slate-800"
+              className="mt-1 h-12 w-full rounded-xl border border-border-control bg-surface px-3 text-base font-normal text-slate-900 placeholder:text-slate-500 focus:border-primary-600 focus:outline-none focus:ring-4 focus:ring-primary-500/25 sm:h-11 sm:text-sm"
             />
           </label>
-          <label className="text-xs font-semibold text-slate-600">
+          <label className="text-[13px] font-semibold text-slate-700">
             Preço mínimo (MT)
             <input
               value={minPrice}
               onChange={(e) => setMinPrice(e.target.value)}
               type="number"
+              inputMode="numeric"
               min="0"
-              className="mt-1 h-9 w-full rounded-xl border border-slate-200 bg-surface px-3 text-sm font-normal text-slate-800"
+              className="mt-1 h-12 w-full rounded-xl border border-border-control bg-surface px-3 text-base font-normal text-slate-900 placeholder:text-slate-500 focus:border-primary-600 focus:outline-none focus:ring-4 focus:ring-primary-500/25 sm:h-11 sm:text-sm"
             />
           </label>
-          <label className="text-xs font-semibold text-slate-600">
+          <label className="text-[13px] font-semibold text-slate-700">
             Preço máximo (MT)
             <input
               value={maxPrice}
               onChange={(e) => setMaxPrice(e.target.value)}
               type="number"
+              inputMode="numeric"
               min="0"
-              className="mt-1 h-9 w-full rounded-xl border border-slate-200 bg-surface px-3 text-sm font-normal text-slate-800"
+              className="mt-1 h-12 w-full rounded-xl border border-border-control bg-surface px-3 text-base font-normal text-slate-900 placeholder:text-slate-500 focus:border-primary-600 focus:outline-none focus:ring-4 focus:ring-primary-500/25 sm:h-11 sm:text-sm"
             />
           </label>
-          <label className="text-xs font-semibold text-slate-600">
+          <label className="text-[13px] font-semibold text-slate-700">
             Marca
             <input
               value={brand}
               onChange={(e) => setBrand(e.target.value)}
               placeholder="Ex.: NSM"
-              className="mt-1 h-9 w-full rounded-xl border border-slate-200 bg-surface px-3 text-sm font-normal text-slate-800"
+              className="mt-1 h-12 w-full rounded-xl border border-border-control bg-surface px-3 text-base font-normal text-slate-900 placeholder:text-slate-500 focus:border-primary-600 focus:outline-none focus:ring-4 focus:ring-primary-500/25 sm:h-11 sm:text-sm"
             />
           </label>
           <div className="flex items-end gap-2">
@@ -246,10 +248,25 @@ export default function CategoryPageClient({ initialCategory, initialProducts }:
       )}
 
       {loading ? (
-        <div className="py-12 text-center text-sm text-slate-500">A carregar produtos…</div>
+        <div className="grid grid-cols-2 gap-1.5 max-sm:-mx-1 sm:gap-4 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5" aria-busy="true" aria-label="A carregar produtos">
+          {Array.from({ length: 8 }).map((_, i) => (
+            <div key={i} className="overflow-hidden rounded-2xl border border-border bg-surface">
+              <div className="aspect-square animate-pulse bg-slate-100" />
+              <div className="space-y-2 p-2 sm:p-2.5">
+                <div className="h-3.5 w-4/5 animate-pulse rounded bg-slate-100" />
+                <div className="h-3 w-3/5 animate-pulse rounded bg-slate-100" />
+                <div className="h-5 w-2/5 animate-pulse rounded bg-slate-100" />
+                <div className="h-10 w-full animate-pulse rounded-xl bg-slate-100" />
+              </div>
+            </div>
+          ))}
+        </div>
       ) : productsPage.items.length === 0 ? (
-        <div className="py-12 text-center">
-          <p className="text-slate-500">Nenhum produto nesta categoria.</p>
+        <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-slate-300 bg-slate-50/60 px-6 py-12 text-center">
+          <p className="font-medium text-slate-700">Nenhum produto nesta categoria.</p>
+          <Button href="/explore" variant="outline" size="sm" className="mt-4">
+            Explorar todo o catálogo
+          </Button>
         </div>
       ) : (
         <ProductListing products={productsPage.items} />

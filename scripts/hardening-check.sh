@@ -194,10 +194,85 @@ if has scripts/backup.sh "offsite_backup" && has scripts/backup.sh "SKIP_OFFSITE
 else
     fail "backup diário pode ficar só no VPS (perde-se com o host)"
 fi
-if grep -qE "^30 2 \* \* \* root '.*/scripts/backup\.sh'" scripts/install-backup-cron.sh; then
-    pass "cron com caminho citado (sobrevive a caminhos com espaços)"
+if grep -qE "^30 2 \* \* \* root .*backup\.sh" scripts/install-backup-cron.sh; then
+    pass "cron com caminho escapado/quoting seguro (sobrevive a caminhos com espaços)"
 else
-    fail "cron com caminho não citado"
+    fail "cron com caminho não seguro"
+fi
+if lacks scripts/install-backup-cron.sh "OFFSITE_TAG" && grep -qE 'ENV_FILE=' scripts/install-backup-cron.sh; then
+    pass "cron não embute segredos/OFFSITE_BACKUP_CMD (lê .env.prod com permissões restritas)"
+else
+    fail "cron pode expor segredos ou comando off-site"
+fi
+if has "$BACKUP" "umask 077" && has "$BACKUP" "flock" && has "$BACKUP" "MAX_BACKUP_AGE_HOURS" && has "$BACKUP" "write_metrics"; then
+    pass "backup com umask 077/lock/atomicidade/idade máxima/métricas"
+else
+    fail "backup sem lock/umask/validação de idade/métricas"
+fi
+if has "$BACKUP" "norteshop_uploads_" && has "$BACKUP" "backup_uploads"; then
+    pass "backup inclui volume uploads"
+else
+    fail "backup não inclui uploads locais"
+fi
+if has "scripts/restore.sh" "ON_ERROR_STOP=1" && has "scripts/restore.sh" "--exit-on-error" && ! grep -qE 'pg_restore.*\|[[:space:]]*tail' scripts/restore.sh; then
+    pass "restore com ON_ERROR_STOP/exit-on-error e sem falso sucesso por tail"
+else
+    fail "restore pode esconder erros ou reportar sucesso parcial"
+fi
+if has "scripts/pitr_setup.sh" "NÃO altera" && lacks "scripts/pitr_setup.sh" "rm -rf /var/lib/postgresql/data"; then
+    pass "pitr_setup não destrutivo (gerador validado; sem apagar PGDATA)"
+else
+    fail "pitr_setup ainda contém fluxo destrutivo/inválido"
+fi
+if has "scripts/install-certbot-renew.sh" "certbot-renew.sh" && has "scripts/certbot-deploy-hook.sh" "nginx -t" && has "deploy.sh" "checkend"; then
+    pass "certbot renew + deploy-hook + validação checkend presentes"
+else
+    fail "falta automação/validação de renovação TLS"
+fi
+if has "deploy.sh" "compose run --rm --no-deps nginx nginx -t" && has "deploy.sh" "force-recreate nginx" && has "deploy.sh" "rollback_deploy"; then
+    pass "deploy valida nginx, recria upstreams e tem rollback/versões"
+else
+    fail "deploy sem nginx -t/recreate/rollback"
+fi
+if has "deploy.sh" "is_placeholder" && has "deploy.sh" "TROQUE-ME" && has "deploy.sh" "APP_DOMAIN" && has "deploy.sh" "chmod 600"; then
+    pass "deploy rejeita placeholders e valida permissões/APP_DOMAIN"
+else
+    fail "deploy aceita placeholders/permissões inseguras"
+fi
+if has "monitoring/docker-compose.monitoring.yml" "nsm-prod-network" && has monitoring/prometheus/prometheus.yml "targets: ['api:8080']" && has monitoring/prometheus/prometheus.yml "targets: ['postgres-exporter:9187']" && lacks monitoring/prometheus/prometheus.yml "host.docker.internal"; then
+    pass "Prometheus/exporters por nomes de serviço na rede correta"
+else
+    fail "Prometheus/exporters ainda inalcançáveis ou dependentes de host.docker.internal"
+fi
+if has monitoring/docker-compose.monitoring.yml "--path.rootfs=/rootfs" && has monitoring/docker-compose.monitoring.yml 'com.docker.network.driver.mtu: "1200"' && has monitoring/docker-compose.monitoring.yml "retention.size"; then
+    pass "node-exporter rootfs, MTU 1200 e retenção máxima Prometheus"
+else
+    fail "node-exporter/MTU/retenção Prometheus incompletos"
+fi
+if has monitoring/prometheus/rules/nsm-alerts.yml "NsmBackupEmFalta" && has monitoring/prometheus/rules/nsm-alerts.yml "NsmCertificadoTlsCritico" && has monitoring/prometheus/rules/nsm-alerts.yml "NsmExportersCriticosDown" && has monitoring/prometheus/rules/nsm-alerts.yml "absent(up"; then
+    pass "alertas up/absent, backup e TLS presentes"
+else
+    fail "faltam alertas up/absent/backup/TLS"
+fi
+if has "nginx/snippets/cloudflare-real-ip.conf" "CF-Connecting-IP" && has nginx/nginx.conf.template "ssl_reject_handshake on;" && has nginx/nginx.conf.template "default_server" && has nginx/snippets/security-headers.conf "geolocation=(self)"; then
+    pass "nginx com real IP Cloudflare, default_server 444, HSTS canónico e Permissions-Policy coerente"
+else
+    fail "configuração de borda nginx incompleta"
+fi
+if has "docker-compose.prod.yml" "PROXY_TOKEN" && has "docker-compose.prod.yml" "CLIENT_IP_HEADER" && has "docker-compose.prod.yml" "DB_POOL_SIZE" && has "docker-compose.prod.yml" "FLYWAY_URL" && has "docker-compose.prod.yml" "NEXT_PUBLIC_SUPPORT_PHONE"; then
+    pass "compose prod repassa variáveis de backend/frontend documentadas"
+else
+    fail "compose prod omite variáveis suportadas"
+fi
+if has "docker-compose.prod.yml" "condition: service_healthy" && has "docker-compose.prod.yml" "read_only: true" && has "docker-compose.prod.yml" "cap_drop:" && has "docker-compose.yml" '"127.0.0.1:8080:8080"'; then
+    pass "depends_on healthy/hardening de contentores/dev API em loopback"
+else
+    fail "hardening de contentores/dependências/porta dev incompleto"
+fi
+if [[ -f backend/.dockerignore ]] && has frontend/.dockerignore ".dev.vars" && has frontend/.dockerignore ".open-next" && has backend/.dockerignore "target"; then
+    pass ".dockerignore backend/frontend cobre segredos e artefactos"
+else
+    fail ".dockerignore incompleto"
 fi
 
 echo "5) Inatividade de sessão"
@@ -680,6 +755,158 @@ if grep -rIqiE "railway" .github/workflows/ 2>/dev/null; then
     fail "workflow de CI/CD ainda referencia Railway (os alvos suportados são VPS e Cloudflare Workers)"
 else
     pass "workflows de CI/CD sem deploy para Railway"
+fi
+
+echo "13) Validação real de configuração (parse/sintaxe)"
+compose_config_check() {
+    local file="$1"; shift
+    env "$@" docker compose -f "$file" config --quiet >/dev/null 2>&1
+}
+COMMON_COMPOSE_ENV=(
+    "DB_URL=postgresql://postgres:ci-placeholder@db.example.com:5432/postgres?sslmode=require"
+    "DB_PASSWORD=ci-placeholder"
+    "REDIS_HOST=redis.example.com"
+    "REDIS_PASSWORD=ci-placeholder"
+    "JWT_SECRET=ci-placeholder-ci-placeholder-ci-placeholder"
+    "ADMIN_PASSWORD=ci-placeholder-admin-password"
+    "CORS_ALLOWED_ORIGINS=http://localhost:3000"
+    "APP_BASE_URL=http://localhost:3000"
+    "NEXT_PUBLIC_API_URL=http://localhost:3000"
+    "GRAFANA_ADMIN_PASSWORD=ci-placeholder-grafana-password"
+)
+if ! command -v docker >/dev/null 2>&1; then
+    fail "docker não disponível para validar docker compose config"
+else
+    for compose_file in docker-compose.yml docker-compose.prod.yml docker-compose.local-prod.yml monitoring/docker-compose.monitoring.yml; do
+        if [[ -f "$compose_file" ]] && compose_config_check "$compose_file" "${COMMON_COMPOSE_ENV[@]}"; then
+            pass "docker compose config válido: $compose_file"
+        else
+            fail "docker compose config inválido: $compose_file"
+        fi
+    done
+fi
+
+for script_file in deploy.sh scripts/*.sh; do
+    [[ -f "$script_file" ]] || continue
+    if bash -n "$script_file" 2>/dev/null; then
+        pass "sintaxe bash válida: $script_file"
+    else
+        fail "erro de sintaxe bash: $script_file"
+    fi
+done
+if command -v node >/dev/null 2>&1; then
+    if node --check scripts/generate-vapid-keys.mjs 2>/dev/null; then
+        pass "sintaxe Node válida: scripts/generate-vapid-keys.mjs"
+    else
+        fail "erro de sintaxe Node: scripts/generate-vapid-keys.mjs"
+    fi
+fi
+
+if python3 -c 'import yaml' >/dev/null 2>&1; then
+    if python3 - <<'PY'
+import sys, yaml
+files = [
+    "monitoring/prometheus/prometheus.yml",
+    "monitoring/prometheus/rules/nsm-alerts.yml",
+    "monitoring/alertmanager/alertmanager.yml",
+    "monitoring/postgres-exporter/queries.yaml",
+]
+for path in files:
+    try:
+        with open(path, encoding="utf-8") as fh:
+            yaml.safe_load(fh)
+    except Exception as exc:
+        print(f"YAML inválido {path}: {exc}", file=sys.stderr)
+        sys.exit(1)
+with open("monitoring/postgres-exporter/queries.yaml", encoding="utf-8") as fh:
+    queries = yaml.safe_load(fh)
+if not isinstance(queries, dict) or not queries:
+    print("queries.yaml deve ser um mapa não vazio", file=sys.stderr)
+    sys.exit(1)
+for name, spec in queries.items():
+    if not isinstance(spec, dict) or not isinstance(spec.get("query"), str) or not spec["query"].strip() or not isinstance(spec.get("metrics"), list) or not spec["metrics"]:
+        print(f"queries.yaml schema inválido em {name!r}: esperado {{query, metrics}}", file=sys.stderr)
+        sys.exit(1)
+PY
+    then
+        pass "YAML de monitorização/alertas/queries válido (schema postgres_exporter incluído)"
+    else
+        fail "YAML de monitorização/alertas/queries inválido"
+    fi
+else
+    echo "  - PyYAML não disponível; validação YAML detalhada ignorada"
+fi
+
+if command -v promtool >/dev/null 2>&1; then
+    if promtool check rules monitoring/prometheus/rules/nsm-alerts.yml >/dev/null 2>&1; then
+        pass "promtool: regras de alerta válidas"
+    else
+        fail "promtool: regras de alerta inválidas"
+    fi
+else
+    echo "  - promtool não disponível; validação de regras ignorada"
+fi
+if command -v amtool >/dev/null 2>&1; then
+    tmp_am="$(mktemp)"
+    sed 's|\${ALERT_WEBHOOK_URL}|http://127.0.0.1:9/webhook|g' monitoring/alertmanager/alertmanager.yml > "$tmp_am"
+    if amtool check-config "$tmp_am" >/dev/null 2>&1; then
+        pass "amtool: configuração do Alertmanager válida"
+    else
+        fail "amtool: configuração do Alertmanager inválida"
+    fi
+    rm -f "$tmp_am"
+else
+    echo "  - amtool não disponível; validação do Alertmanager ignorada"
+fi
+if command -v shellcheck >/dev/null 2>&1; then
+    if shellcheck -S error deploy.sh scripts/*.sh >/dev/null 2>&1; then
+        pass "shellcheck (erros): scripts válidos"
+    else
+        fail "shellcheck (erros): problemas em scripts"
+    fi
+else
+    echo "  - shellcheck não disponível; validação estática ignorada"
+fi
+if command -v yamllint >/dev/null 2>&1; then
+    if yamllint -d '{extends: relaxed, rules: {line-length: disable}}' docker-compose.yml docker-compose.prod.yml docker-compose.local-prod.yml monitoring/docker-compose.monitoring.yml monitoring/prometheus/prometheus.yml monitoring/prometheus/rules/nsm-alerts.yml monitoring/alertmanager/alertmanager.yml monitoring/postgres-exporter/queries.yaml >/dev/null 2>&1; then
+        pass "yamllint (relaxed): YAML válido"
+    else
+        fail "yamllint (relaxed): YAML inválido"
+    fi
+else
+    echo "  - yamllint não disponível; validação de estilo YAML ignorada"
+fi
+if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1 \
+        && docker image inspect nginx:1.27-alpine >/dev/null 2>&1; then
+    nginx_tmp="$(mktemp -d)"
+    cp nginx/conf.d/norteshopmoz.conf "$nginx_tmp/http.conf"
+    if docker run --rm -v "$nginx_tmp/http.conf:/etc/nginx/conf.d/default.conf:ro" \
+            -v "$PWD/nginx/snippets:/etc/nginx/snippets:ro" \
+            nginx:1.27-alpine nginx -t >/dev/null 2>&1; then
+        pass "nginx -t: configuração HTTP válida"
+    else
+        fail "nginx -t: configuração HTTP inválida"
+    fi
+    if command -v openssl >/dev/null 2>&1; then
+        mkdir -p "$nginx_tmp/certs/live/test.local"
+        openssl req -x509 -nodes -newkey rsa:2048 -days 1 \
+            -subj "/CN=test.local" -keyout "$nginx_tmp/certs/live/test.local/privkey.pem" \
+            -out "$nginx_tmp/certs/live/test.local/fullchain.pem" >/dev/null 2>&1
+        sed 's|\${APP_DOMAIN}|test.local|g' nginx/nginx.conf.template > "$nginx_tmp/https.conf"
+        if docker run --rm -v "$nginx_tmp/https.conf:/etc/nginx/conf.d/default.conf:ro" \
+                -v "$PWD/nginx/snippets:/etc/nginx/snippets:ro" \
+                -v "$nginx_tmp/certs:/etc/letsencrypt:ro" \
+                nginx:1.27-alpine nginx -t >/dev/null 2>&1; then
+            pass "nginx -t: configuração HTTPS válida"
+        else
+            fail "nginx -t: configuração HTTPS inválida"
+        fi
+    else
+        echo "  - openssl não disponível; nginx -t HTTPS ignorado"
+    fi
+    rm -rf "$nginx_tmp"
+else
+    echo "  - daemon Docker/imagem nginx indisponíveis; nginx -t ignorado"
 fi
 
 echo

@@ -4,7 +4,7 @@ import { forwardRef, useId, type InputHTMLAttributes, type ReactNode, type Selec
 import { cn } from "@/lib/utils";
 
 const fieldBase =
-  "w-full rounded-xl border border-slate-300 bg-surface px-4 text-sm text-slate-900 placeholder:text-slate-400 inset-shadow-2xs transition focus:border-primary-500 focus:ring-4 focus:ring-primary-500/15 focus:outline-none disabled:cursor-not-allowed disabled:bg-slate-50";
+  "w-full rounded-xl border border-border-control bg-surface px-4 text-base text-slate-900 placeholder:text-slate-500 transition focus:border-primary-600 focus:ring-4 focus:ring-primary-500/25 focus:outline-none disabled:cursor-not-allowed disabled:bg-slate-50 disabled:opacity-70 sm:text-sm";
 
 interface FieldWrapperProps {
   label?: string;
@@ -24,7 +24,7 @@ function FieldWrapper({ label, error, hint, children, id, required }: FieldWrapp
   return (
     <div className="flex flex-col gap-1.5">
       {label && (
-        <label htmlFor={fieldId} className="text-sm font-medium text-slate-700">
+        <label htmlFor={fieldId} className="text-sm font-semibold text-slate-800">
           {label}
           {/* `red-600` (4,8:1) em vez de `red-500` (3,8:1): o asterisco é
               conteúdo de texto, não decoração. */}
@@ -33,11 +33,11 @@ function FieldWrapper({ label, error, hint, children, id, required }: FieldWrapp
       )}
       {children(fieldId, describedBy, Boolean(error))}
       {error ? (
-        <p id={errorId} className="text-xs font-medium text-red-600">
+        <p id={errorId} role="alert" className="text-[13px] font-medium text-red-600">
           {error}
         </p>
       ) : hint ? (
-        <p id={hintId} className="text-xs text-slate-500">
+        <p id={hintId} className="text-[13px] text-slate-500">
           {hint}
         </p>
       ) : null}
@@ -79,10 +79,10 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
             aria-describedby={describedBy}
             className={cn(
               fieldBase,
-              "h-11",
+              "h-12 sm:h-11",
               Boolean(leadingIcon) && "pl-10",
               Boolean(trailing) && "pr-11",
-              error && "border-red-400 focus:border-red-500 focus:ring-red-500/15",
+              error && "border-red-600 focus:border-red-600 focus:ring-red-500/20",
               className,
             )}
             {...rest}
@@ -116,7 +116,12 @@ export const Textarea = forwardRef<HTMLTextAreaElement, TextareaProps>(function 
           required={required}
           aria-invalid={invalid || undefined}
           aria-describedby={describedBy}
-          className={cn(fieldBase, "py-2.5", error && "border-red-400 focus:border-red-500", className)}
+          className={cn(
+            fieldBase,
+            "min-h-24 py-2.5",
+            error && "border-red-600 focus:border-red-600 focus:ring-red-500/20",
+            className,
+          )}
           {...rest}
         />
       )}
@@ -143,7 +148,12 @@ export const Select = forwardRef<HTMLSelectElement, SelectProps>(function Select
           required={required}
           aria-invalid={invalid || undefined}
           aria-describedby={describedBy}
-          className={cn(fieldBase, "h-11 appearance-none bg-[url('data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2212%22%20height%3D%2212%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22%2364748b%22%20stroke-width%3D%222.5%22%3E%3Cpath%20d%3D%22m6%209%206%206%206-6%22%2F%3E%3C%2Fsvg%3E')] bg-[right_0.9rem_center] bg-no-repeat pr-10", error && "border-red-400", className)}
+          className={cn(
+            fieldBase,
+            "h-12 appearance-none bg-[url('data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2212%22%20height%3D%2212%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22%2355657a%22%20stroke-width%3D%222.5%22%3E%3Cpath%20d%3D%22m6%209%206%206%206-6%22%2F%3E%3C%2Fsvg%3E')] bg-[right_0.9rem_center] bg-no-repeat pr-10 sm:h-11",
+            error && "border-red-600 focus:border-red-600 focus:ring-red-500/20",
+            className,
+          )}
           {...rest}
         >
           {children}

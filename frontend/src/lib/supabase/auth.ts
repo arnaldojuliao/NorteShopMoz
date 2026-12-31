@@ -49,15 +49,44 @@ export function sanitizeNextPath(value: string | null | undefined, fallback = "/
   if (!value) return fallback;
   const trimmed = value.trim();
   if (
+    !trimmed ||
     !trimmed.startsWith("/") ||
     trimmed.startsWith("//") ||
     trimmed.startsWith("/\\") ||
-    trimmed.includes("\r") ||
-    trimmed.includes("\n")
+    // Controlos C0/DEL e barras invertidas: o parser WHATWG remove TAB/CR/LF
+    // e interpreta '\\' como '/', o que transformava "/\t/evil" em "//evil".
+    /[\u0000-\u001f\u007f\\]/.test(trimmed)
   ) {
     return fallback;
   }
+  try {
+    const base = new URL("https://norteshopmoz.invalid");
+    const parsed = new URL(trimmed, base);
+    if (parsed.origin !== base.origin || !parsed.pathname.startsWith("/") || parsed.pathname.startsWith("//")) {
+      return fallback;
+    }
+  } catch {
+    return fallback;
+  }
   return trimmed;
+}
+
+/**
+ * Resolve o destino interno do callback de autenticação, garantindo por
+ * construção que nunca sai da origem da loja. Defesa em profundidade sobre
+ * sanitizeNextPath (usada também no route handler /auth/callback).
+ */
+export function resolveInternalRedirect(origin: string, next: string | null | undefined): URL {
+  const base = new URL(origin);
+  const path = sanitizeNextPath(next, "/");
+  let target: URL;
+  try {
+    target = new URL(path, base);
+  } catch {
+    return new URL("/", base);
+  }
+  if (target.origin !== base.origin) return new URL("/", base);
+  return target;
 }
 
 /** URL absoluta `/auth/callback?next=…` (route handler que troca o código PKCE). */

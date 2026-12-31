@@ -284,7 +284,7 @@ export function DeliveryLoader({ enabled = true, journeyMs }: DeliveryLoaderProp
       {/* Confirmação: entra em foco depois de a viagem sair */}
       {arrived && (
         <div className="absolute inset-0 flex flex-col items-center justify-center gap-6">
-          <span className="relative flex size-24 animate-[nsm-check_.55s_cubic-bezier(.34,1.56,.64,1)_both] items-center justify-center rounded-full bg-emerald-500 text-white shadow-[0_0_60px_rgba(52,211,153,0.35)] sm:size-28">
+          <span className="relative flex size-24 animate-[nsm-check_.55s_cubic-bezier(.34,1.56,.64,1)_both] items-center justify-center rounded-full bg-success text-white shadow-[0_0_60px_rgba(52,211,153,0.35)] sm:size-28">
             <Check className="size-12 sm:size-14" strokeWidth={3} aria-hidden />
             <span className="absolute inset-0 animate-[nsm-ring_.9s_ease-out_forwards] rounded-full border-2 border-emerald-300" />
           </span>

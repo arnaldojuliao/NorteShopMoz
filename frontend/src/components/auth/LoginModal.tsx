@@ -220,7 +220,7 @@ function LoginModalDialog() {
     expiresLabel,
     codeExpired,
     startValidity,
-  } = useEmailVerificationCode({ email: registered?.email, notifyOnSuccess: false });
+  } = useEmailVerificationCode({ email: registered?.email, notifyOnSuccess: false, active: Boolean(registered) });
 
   useEffect(() => {
     if (registered) startValidity();
@@ -850,7 +850,7 @@ function LoginModalDialog() {
                           />
                           <span
                             aria-hidden
-                            className="flex size-5 shrink-0 items-center justify-center rounded-md border border-slate-300 bg-surface text-transparent transition peer-checked:border-primary-600 peer-checked:bg-primary-600 peer-checked:text-white peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-primary-600"
+                            className="flex size-5 shrink-0 items-center justify-center rounded-md border border-border-control bg-surface text-transparent transition peer-checked:border-brand peer-checked:bg-brand peer-checked:text-white peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-primary-600"
                           >
                             <Check className="size-3.5" strokeWidth={3} />
                           </span>
@@ -896,7 +896,7 @@ function LoginModalDialog() {
                               type="button"
                               onClick={() => void handleGoogleLogin()}
                               disabled={loading}
-                              className="inline-flex h-11 w-full items-center justify-center gap-2.5 rounded-xl border border-slate-300 bg-surface px-4 text-sm font-semibold text-slate-700 transition hover:border-primary-400 hover:bg-slate-50 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60"
+                              className="inline-flex h-11 w-full items-center justify-center gap-2.5 rounded-xl border border-border-control bg-surface px-4 text-sm font-semibold text-slate-700 transition hover:border-primary-400 hover:bg-slate-50 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60"
                             >
                               <GoogleIcon className="size-5" />
                               Continuar com Google
@@ -907,7 +907,7 @@ function LoginModalDialog() {
                               type="button"
                               onClick={() => void handleFacebookLogin()}
                               disabled={loading}
-                              className="inline-flex h-11 w-full items-center justify-center gap-2.5 rounded-xl border border-slate-300 bg-surface px-4 text-sm font-semibold text-slate-700 transition hover:border-primary-400 hover:bg-slate-50 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60"
+                              className="inline-flex h-11 w-full items-center justify-center gap-2.5 rounded-xl border border-border-control bg-surface px-4 text-sm font-semibold text-slate-700 transition hover:border-primary-400 hover:bg-slate-50 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60"
                             >
                               <FacebookIcon className="size-5 text-[#1877F2]" />
                               Continuar com Facebook

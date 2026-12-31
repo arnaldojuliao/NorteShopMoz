@@ -1,9 +1,13 @@
 package mz.norteshopmoz.api.security;
 
+import java.net.URI;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.Collection;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import mz.norteshopmoz.api.config.AppProperties;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -44,6 +48,15 @@ public class SupabaseJwtService {
     /** Timeouts curtos para o pedido JWKS não prender threads do Tomcat. */
     private static final Duration JWKS_CONNECT_TIMEOUT = Duration.ofSeconds(2);
     private static final Duration JWKS_READ_TIMEOUT = Duration.ofSeconds(3);
+
+    /**
+     * Provedores OAuth externos cujo email é confirmado pelo próprio provedor.
+     * Nunca se aceita "qualquer provider != email" (o claim app_metadata.provider
+     * é controlado pelo Supabase, mas restringir a allowlist reduz surpresas).
+     */
+    private static final Set<String> OAUTH_EMAIL_VERIFIED_PROVIDERS = Set.of(
+            "google", "facebook", "apple", "github", "gitlab", "azure", "linkedin",
+            "twitter", "discord", "twitch", "slack", "spotify", "notion");
 
     private final boolean enabled;
     private final JwtDecoder decoder;
@@ -90,12 +103,17 @@ public class SupabaseJwtService {
                     stringValue(appMetadata.get("provider")),
                     stringValue(userMetadata.get("provider")),
                     stringClaim(jwt, "provider"));
-            boolean emailVerified = booleanValue(jwt.getClaims().get("email_verified"))
+            boolean explicitVerified = booleanValue(jwt.getClaims().get("email_verified"))
                     || booleanValue(userMetadata.get("email_verified"))
-                    || (provider != null && !provider.equalsIgnoreCase("email"));
+                    || jwt.getClaims().get("email_confirmed_at") != null
+                    || jwt.getClaims().get("confirmed_at") != null;
+            String normalizedProvider = provider == null ? "" : provider.trim().toLowerCase(Locale.ROOT);
+            boolean emailVerified = explicitVerified
+                    || OAUTH_EMAIL_VERIFIED_PROVIDERS.contains(normalizedProvider);
             String sessionId = stringClaim(jwt, "session_id");
+            Instant issuedAt = jwt.getIssuedAt();
             return Optional.of(new SupabaseIdentity(sub, email, fullName, avatar, phone,
-                    provider, emailVerified, sessionId));
+                    provider, emailVerified, sessionId, issuedAt));
         } catch (JwtException | IllegalArgumentException ex) {
             log.debug("Token Supabase rejeitado: {}", ex.getMessage());
             return Optional.empty();
@@ -122,6 +140,11 @@ public class SupabaseJwtService {
         if (jwksUrl.isBlank()) {
             throw new IllegalStateException("app.supabase.url/jwks-url inválido: não foi possível determinar o JWKS.");
         }
+        requireSecureJwksUrl(jwksUrl);
+        if (issuer.isBlank()) {
+            throw new IllegalStateException("app.supabase.issuer obrigatório (ou defina app.supabase.url): "
+                    + "sem issuer esperado a validação de tokens fica incompleta.");
+        }
         SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
         requestFactory.setConnectTimeout(JWKS_CONNECT_TIMEOUT);
         requestFactory.setReadTimeout(JWKS_READ_TIMEOUT);
@@ -141,12 +164,25 @@ public class SupabaseJwtService {
                 .cache(new ConcurrentMapCache("supabase-jwks"))
                 .restOperations(new RestTemplate(requestFactory))
                 .build();
-        OAuth2TokenValidator<Jwt> issuerValidator = issuer.isBlank()
-                ? JwtValidators.createDefault()
-                : JwtValidators.createDefaultWithIssuer(issuer);
-        OAuth2TokenValidator<Jwt> audienceValidator = audienceValidator(audience);
-        nimbus.setJwtValidator(new DelegatingOAuth2TokenValidator<>(issuerValidator, audienceValidator));
+        nimbus.setJwtValidator(new DelegatingOAuth2TokenValidator<>(
+                JwtValidators.createDefaultWithIssuer(issuer), audienceValidator(audience)));
         return nimbus;
+    }
+
+    /** Em produção o JWKS tem de ser HTTPS; loopback é aceite apenas para testes locais. */
+    private static void requireSecureJwksUrl(String jwksUrl) {
+        URI uri;
+        try {
+            uri = URI.create(jwksUrl);
+        } catch (IllegalArgumentException e) {
+            throw new IllegalStateException("app.supabase.jwks-url inválido: " + jwksUrl, e);
+        }
+        String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(Locale.ROOT);
+        String host = uri.getHost() == null ? "" : uri.getHost().toLowerCase(Locale.ROOT);
+        boolean local = "localhost".equals(host) || "127.0.0.1".equals(host) || "::1".equals(host);
+        if (!"https".equals(scheme) && !(local && "http".equals(scheme))) {
+            throw new IllegalStateException("app.supabase.jwks-url tem de usar https:// (recebido: " + jwksUrl + ")");
+        }
     }
 
     private static OAuth2TokenValidator<Jwt> audienceValidator(String expected) {
