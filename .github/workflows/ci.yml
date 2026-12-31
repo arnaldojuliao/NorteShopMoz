@@ -177,7 +177,7 @@ jobs:
         run: mvn -B jacoco:report
 
       - name: Publicar cobertura do backend
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: backend-coverage
           path: backend/target/site/jacoco
@@ -187,7 +187,7 @@ jobs:
         run: mvn -B package -DskipTests
 
       - name: Upload JAR artifact
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: backend-jar
           path: backend/target/norteshopmoz-api-*.jar
@@ -237,7 +237,7 @@ jobs:
             --suppressionFile './.github/dependency-check-suppressions.xml'
 
       - name: Upload Dependency Check Report
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: dependency-check-report
@@ -257,7 +257,7 @@ jobs:
           ignore-unfixed: true
 
       - name: Upload Trivy SARIF artifact
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always() && hashFiles('backend/trivy-results.sarif') != ''
         with:
           name: backend-trivy-sarif
@@ -311,7 +311,7 @@ jobs:
           ignore-unfixed: true
 
       - name: Upload backend image scan SARIF artifact
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always() && hashFiles('backend-image-trivy-results.sarif') != ''
         with:
           name: backend-image-trivy-sarif
@@ -413,7 +413,7 @@ jobs:
         run: npm run test:coverage
 
       - name: Publicar cobertura do frontend
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: frontend-coverage
           path: frontend/coverage
@@ -429,7 +429,7 @@ jobs:
         run: npm run build
 
       - name: Upload build artifacts
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: frontend-build
           path: |
@@ -480,7 +480,7 @@ jobs:
           ignore-unfixed: true
 
       - name: Upload frontend Trivy SARIF artifact
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always() && hashFiles('frontend/trivy-results.sarif') != ''
         with:
           name: frontend-trivy-sarif
@@ -542,7 +542,7 @@ jobs:
           ignore-unfixed: true
 
       - name: Upload frontend image scan SARIF artifact
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always() && hashFiles('frontend-image-trivy-results.sarif') != ''
         with:
           name: frontend-image-trivy-sarif
@@ -775,7 +775,7 @@ jobs:
 
       - name: Upload Playwright report
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: playwright-report
           path: |
