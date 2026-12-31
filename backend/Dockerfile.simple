@@ -1,6 +1,6 @@
 # Dockerfile SIMPLES (local/legado) — usa o jar já compilado e corre como
 # utilizador não-root. Preferir backend/Dockerfile em produção.
-FROM eclipse-temurin:21-jre
+FROM eclipse-temurin:25-jre
 WORKDIR /app
 RUN groupadd --gid 1001 spring \
     && useradd --uid 1001 --gid spring --home-dir /app --shell /usr/sbin/nologin spring \
